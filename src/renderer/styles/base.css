@@ -1,0 +1,56 @@
+:root {
+  --bg: #0f1115;
+  --bg-panel: #171a21;
+  --bg-sidebar: #0c0e12;
+  --bg-active: #1d2430;
+  --border: #1d2129;
+  --border-strong: #262b35;
+  --text: #e6e9ef;
+  --text-weak: #aeb6c2;
+  --text-dim: #6b7480;
+  --text-faint: #4f5866;
+  --accent: #1d4d38;
+  --accent-border: #2f6f4f;
+  --danger: #a04b4b;
+  --danger-text: #d99a9a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+button,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #262b35;
+  border-radius: 6px;
+  border: 2px solid var(--bg);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #333a46;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

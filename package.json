@@ -1,11 +1,12 @@
 {
   "name": "my-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "自用桌面 agent：Electron 外壳 + opencode 引擎",
-  "main": "main.js",
+  "main": "src/main/index.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dev": "electron . --dev"
   },
   "devDependencies": {
     "electron": "^45.5.0"

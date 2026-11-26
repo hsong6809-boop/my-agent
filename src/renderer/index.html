@@ -7,15 +7,16 @@
       content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
     />
     <title>My Agent</title>
-    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="styles/base.css" />
+    <link rel="stylesheet" href="styles/layout.css" />
   </head>
   <body>
-    <div id="titlebar">
+    <header id="titlebar">
       <span class="brand">My Agent</span>
       <span id="projectPath" class="muted"></span>
       <div class="spacer"></div>
       <select id="modelSelect" title="模型"></select>
-    </div>
+    </header>
 
     <div id="layout">
       <aside id="sidebar">
@@ -32,6 +33,12 @@
       </main>
     </div>
 
-    <script src="renderer.js"></script>
+    <script src="js/core.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/models.js"></script>
+    <script src="js/messages.js"></script>
+    <script src="js/sessions.js"></script>
+    <script src="js/composer.js"></script>
+    <script src="js/main.js"></script>
   </body>
 </html>
