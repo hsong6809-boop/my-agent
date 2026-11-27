@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
+const { AtomicJsonStore } = require("./lib/atomic-json");
 
 /** 中立自由会话目录：不属于任何项目的默认会话落点 */
 function workbenchDir() {
@@ -25,26 +26,19 @@ function projectIdFor(p) {
 class ProjectStore {
   constructor(filePath) {
     this.filePath = filePath;
+    this.storage = new AtomicJsonStore(filePath, { version: 1, projects: [] });
     this.projects = [];
     this.load();
   }
 
   load() {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      this.projects = Array.isArray(raw) ? raw : raw.projects || [];
-    } catch {
-      this.projects = [];
-    }
+    const raw = this.storage.read();
+    this.projects = Array.isArray(raw) ? raw : raw.projects || [];
   }
 
   save() {
     try {
-      fs.writeFileSync(
-        this.filePath,
-        JSON.stringify({ version: 1, projects: this.projects }, null, 2),
-        "utf8",
-      );
+      this.storage.write({ version: 1, projects: this.projects });
     } catch (err) {
       console.error("[projects] 保存失败", err.message);
     }

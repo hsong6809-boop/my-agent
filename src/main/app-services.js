@@ -68,6 +68,7 @@ function toUiTask(task) {
       updatedAt: Date.parse(task.checkpoint?.updatedAt ?? task.updatedAt),
     },
     trigger: task.trigger,
+    requiresRecoveryConfirmation: Boolean(task.checkpoint?.recoveryConfirmation),
     error: task.error?.message ?? task.error ?? undefined,
     createdAt: Date.parse(task.createdAt),
     updatedAt: Date.parse(task.updatedAt),
@@ -121,7 +122,7 @@ class AppServices {
     this.getWindow = getWindow;
     this.logger = manager.logger;
     this.config = manager.config;
-    this.configStore = new ConfigStore(path.join(userData, "config.json"));
+    this.configStore = manager.configStore ?? new ConfigStore(path.join(userData, "config.json"));
     this.engineEvents = manager.engineEvents ?? new EventEmitter();
     this.readyPromise = null;
     this.closed = false;
@@ -144,10 +145,10 @@ class AppServices {
       filePath: path.join(userData, "runtime", "schedules.json"),
       logger: this.logger,
       globalConcurrency: this.config.budget.maxConcurrent,
-      projectConcurrency: this.config.runtime?.projectConcurrency ?? 1,
+      projectConcurrency: Math.max(2, this.config.runtime?.projectConcurrency ?? 1),
     });
     this.subagentStore = new SubagentStore({ filePath: path.join(userData, "runtime", "subagents.json"), logger: this.logger });
-    this.orchestrator = new Orchestrator({ store: this.taskStore, runner: this.runner, engine: this.engine, subagentStore: this.subagentStore, logger: this.logger });
+    this.orchestrator = new Orchestrator({ store: this.taskStore, runner: this.runner, engine: this.engine, subagentStore: this.subagentStore, scheduler: this.scheduler, logger: this.logger });
     this.embedding = new EmbeddingService({
       enabled: this.config.memory?.embedding !== false,
       modelId: this.config.memory?.modelId,
@@ -253,6 +254,7 @@ class AppServices {
         }
       }
       this.scheduler.start();
+      this.startRetentionSweep();
       void this.embedding.start().then((status) => {
         if (status.ready) {
           this.memoryStore.embedding = async (text) => {
@@ -354,10 +356,10 @@ class AppServices {
     return toUiTask(task);
   }
 
-  async controlTask(id, action) {
+  async controlTask(id, action, options = {}) {
     let task;
     if (action === "pause") task = await this.runner.pause(id);
-    else if (action === "resume") task = await this.runner.resume(id);
+    else if (action === "resume") task = await this.runner.resume(id, { confirmRecovery: options.confirmRecovery === true });
     else if (action === "cancel") {
       task = await this.runner.cancel(id);
     } else if (action === "start") {
@@ -715,6 +717,9 @@ class AppServices {
     }
     const saved = this.configStore.update(next);
     Object.assign(this.config, saved);
+    Object.assign(this.manager.config, saved);
+    this.manager.pool.configure?.(saved);
+    if (this.manager.budget) this.manager.budget.config = saved.budget;
     this.updateService.config = { updateUrl: saved.updates?.url };
     if (patch.remoteAccess) await this.applyRemoteAccess();
     return this.getSettings();
@@ -726,9 +731,11 @@ class AppServices {
     const host = settings.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
     const port = Number.isInteger(settings.port) && settings.port >= 0 && settings.port <= 65535 ? settings.port : 0;
     const token = settings.token || current.token || crypto.randomBytes(32).toString("base64url");
-    const saved = await this.saveSettings({ remoteAccess: { ...current, enabled, host, port, token, allowApprovals: settings.allowApprovals === true } });
+    const allowApprovals = settings.allowApprovals === true;
+    const approvalToken = allowApprovals ? settings.approvalToken || current.approvalToken || crypto.randomBytes(32).toString("base64url") : undefined;
+    const saved = await this.saveSettings({ remoteAccess: { ...current, enabled, host, port, token, allowApprovals, approvalToken } });
     await this.applyRemoteAccess();
-    return { ...saved.remoteAccess, port: this.remoteGateway?.port ?? port, token };
+    return { ...saved.remoteAccess, port: this.remoteGateway?.port ?? port, token, approvalToken };
   }
 
   async applyRemoteAccess() {
@@ -738,18 +745,23 @@ class AppServices {
       this.remoteGateway = null;
       return;
     }
-    if (this.remoteGateway) return;
+    if (this.remoteGateway) {
+      this.remoteGateway.stop();
+      this.remoteGateway = null;
+    }
     this.remoteGateway = new RemoteGateway({
       host: settings.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
       port: settings.port ?? 0,
       token: settings.token,
+      allowApprovals: settings.allowApprovals === true,
+      approvalToken: settings.approvalToken,
       logger: this.logger,
       taskService: {
         list: () => this.listTasks(),
         get: (id) => this.taskService.get({ id }),
         decide: async (id, action, body) => {
           if (action === "reject") return this.controlTask(id, "cancel");
-          if (!body.permissionId) return this.controlTask(id, "resume");
+          if (!body.permissionId) return this.controlTask(id, "resume", { confirmRecovery: body.confirmRecovery === true });
           return this.runner.replyPermission(id, body.permissionId, body.response ?? "once");
         },
       },
@@ -776,9 +788,23 @@ class AppServices {
     return this.governance.delete(scope, id);
   }
 
+  startRetentionSweep() {
+    const run = () => {
+      const result = this.governance.sweep({
+        taskDays: this.config.dataRetention?.tasksDays ?? 90,
+        memoryDays: this.config.dataRetention?.memoriesDays ?? 365,
+      });
+      if (result.tasks || result.memories) this.logger.info("retention sweep completed", result);
+    };
+    run();
+    this.retentionTimer = setInterval(run, 24 * 60 * 60 * 1000);
+    this.retentionTimer.unref?.();
+  }
+
   async close() {
     if (this.closed) return;
     this.closed = true;
+    if (this.retentionTimer) clearInterval(this.retentionTimer);
     await this.scheduler.stop({ drain: false });
     this.orchestrator.close();
     this.runner.close();

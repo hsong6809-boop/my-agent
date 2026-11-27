@@ -91,6 +91,16 @@ describe("reliability metrics and budgets", () => {
     expect(snapshot.usage.tasks.ses_1).toEqual({ tokens: 150, cost: 2 });
   });
 
+  it("prefers total tokens over component fields", () => {
+    const metrics = new Metrics();
+    metrics.recordUsage({
+      messageId: "msg_total",
+      tokens: { total: 100, input: 60, output: 40, reasoning: 10, cache: { read: 20, write: 5 } },
+      cost: 0,
+    });
+    expect(metrics.snapshot().usage.all.tokens).toBe(100);
+  });
+
   it("blocks concurrency, rate and token budget before engine access", () => {
     const metrics = new Metrics();
     const budget = new BudgetService({

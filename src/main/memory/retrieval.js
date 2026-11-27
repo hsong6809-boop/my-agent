@@ -136,6 +136,45 @@ class MemoryRetrieval {
 
   async _vectorCandidates(query, queryEmbedding, access, allowedIds, limit, identity) {
     if (!queryEmbedding || !this.store.vector.available || !this.store.hasVectorTable()) return new Map();
+    if (allowedIds.size <= 5000) {
+      const ids = [...allowedIds];
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = this.store.db.prepare(`
+        SELECT c.id AS chunk_id, c.memory_id, c.content AS chunk_content, c.embedding,
+          m.*, ${sourceSelect("s")}
+        FROM chunks c
+        JOIN memories m ON m.id = c.memory_id
+        LEFT JOIN sources s ON s.id = m.source_id
+        WHERE c.memory_id IN (${placeholders}) AND c.embedding IS NOT NULL AND ${access.sql}
+      `).all(...ids, ...access.params);
+      const scored = rows.map((row) => {
+        const vector = row.embedding instanceof Uint8Array
+          ? new Float32Array(row.embedding.buffer.slice(row.embedding.byteOffset, row.embedding.byteOffset + row.embedding.byteLength))
+          : new Float32Array(row.embedding);
+        let dot = 0;
+        let left = 0;
+        let right = 0;
+        if (vector.length !== queryEmbedding.length) return { row, similarity: 0 };
+        for (let i = 0; i < queryEmbedding.length; i++) {
+          dot += queryEmbedding[i] * vector[i];
+          left += queryEmbedding[i] * queryEmbedding[i];
+          right += vector[i] * vector[i];
+        }
+        const similarity = left && right ? dot / (Math.sqrt(left) * Math.sqrt(right)) : 0;
+        return { row, similarity };
+      }).sort((a, b) => b.similarity - a.similarity).slice(0, limit);
+      const candidates = new Map();
+      for (const { row, similarity } of scored) {
+        addCandidate(candidates, {
+          memory: rowToMemory(row),
+          snippet: makeSnippet(row.chunk_content, query),
+          source: sourceFromJoinedRow(row),
+          lexical: 0,
+          vector: 1 / (1 + Math.max(0, 1 - similarity)),
+        });
+      }
+      return candidates;
+    }
     const conditions = ["embedding MATCH ?", "owner_id = ?", "tenant_id = ?"];
     const params = [Buffer.from(queryEmbedding.buffer), identity.ownerId, identity.tenantId];
     if (identity.agentId) {

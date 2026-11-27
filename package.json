@@ -20,7 +20,7 @@
     "audit:deps": "npm audit --omit=dev",
     "scan:secrets": "node scripts/scan-secrets.js",
     "sbom": "cyclonedx-npm --output-file sbom.json",
-    "dist": "npm run check && electron-builder",
+    "dist": "npm run check && electron-builder && node scripts/postbuild.js",
     "dist:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {

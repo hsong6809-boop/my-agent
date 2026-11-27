@@ -135,6 +135,8 @@ describe("reliability sandboxed preload bridge", () => {
       "getMetrics", "getSettings", "saveSettings", "configureRemoteAccess", "checkForUpdates", "exportData", "deleteData",
       "onEvent",
     ].sort());
+    agent.resumeTask("task-1", true);
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith("runtime:task-control", { id: "task-1", action: "resume", confirmRecovery: true });
     const callback = vi.fn();
     const unsubscribe = agent.onEvent(callback);
     const payload = { type: "engine.event", properties: { projectId: "prj_test", eventId: "evt-1", event: {} } };

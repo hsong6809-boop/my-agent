@@ -25,7 +25,7 @@ export function SettingsPage() {
       setSettings(await window.agent.saveSettings(settings as Record<string, unknown>) as Settings);
       if (settings.remoteAccess?.enabled) {
         const remote = await window.agent.configureRemoteAccess(settings.remoteAccess);
-        setMessage(`远程访问已启用：http://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，令牌：${remote.token ?? "未返回"}`);
+        setMessage(`远程访问已启用：http://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，访问令牌：${remote.token ?? "未返回"}${remote.allowApprovals ? `，审批令牌：${remote.approvalToken ?? "未返回"}` : "，远程审批默认关闭"}`);
       } else {
         setMessage("设置已保存");
       }

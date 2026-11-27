@@ -19,7 +19,9 @@ function monthKey(now = Date.now()) {
 
 function tokenCount(tokens) {
   if (!tokens || typeof tokens !== "object") return 0;
-  return Object.values(tokens).reduce(
+  if (typeof tokens.total === "number" && Number.isFinite(tokens.total)) return Math.max(0, tokens.total);
+  const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {};
+  return [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write].reduce(
     (sum, value) => sum + (typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0),
     0,
   );

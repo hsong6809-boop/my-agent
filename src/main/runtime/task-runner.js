@@ -199,7 +199,7 @@ class TaskRunner extends EventEmitter {
     }, "task.failed");
     this.runs.get(taskId)?.controller.abort(error);
     if (task.sessionId) {
-      Promise.resolve(this.engine.abortSession(task.sessionId)).catch((abortFailure) => {
+      Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((abortFailure) => {
         this.logger.warn("engine.abort_failed", { taskId, error: abortFailure.message });
       });
     }
@@ -274,7 +274,7 @@ class TaskRunner extends EventEmitter {
         const result = await this.engine.sendMessage(
           latest.sessionId,
           { text, model, agent: latest.agent, idempotencyKey: step?.idempotencyKey },
-          { signal: controller.signal, timeoutMs: latest.stepTimeoutMs },
+          { signal: controller.signal, timeoutMs: latest.stepTimeoutMs, projectId: latest.projectId },
         );
         const after = this.store.get(task.id);
         if (!RUNNABLE_STATUSES.has(after.status) || after.status === "waiting_permission" || controller.signal.aborted) {
@@ -302,12 +302,13 @@ class TaskRunner extends EventEmitter {
   }
 
   async _ensureSession(task, controller, recovering) {
-    if (task.sessionId && (await this.engine.sessionExists(task.sessionId))) return task;
+    if (task.sessionId && (await this.engine.sessionExists(task.sessionId, { projectId: task.projectId }))) return task;
     const previousSessionId = task.sessionId;
     const session = await this.engine.createSession({
       title: task.title,
       model: task.model ?? this.defaultModel,
       agent: task.agent,
+      projectId: task.projectId,
     });
     if (!session?.id) throw new EngineError("创建会话失败：引擎未返回 session id");
     task = this._mutate(task.id, (current) => {
@@ -400,7 +401,7 @@ class TaskRunner extends EventEmitter {
     const purpose = forced ? "compact" : "summarize";
     this._route(task.id, { purpose, outcome: "started" });
     try {
-      const result = await this.engine.summarize(task.sessionId, task.model ?? this.defaultModel);
+      const result = await this.engine.summarize(task.sessionId, task.model ?? this.defaultModel, { projectId: task.projectId });
       const latest = this.store.get(task.id);
       if (!ACTIVE_STATUSES.has(latest.status) || controller.signal.aborted) {
         throw abortError(controller.signal.reason);
@@ -641,7 +642,7 @@ class TaskRunner extends EventEmitter {
     }, "task.paused");
     this.runs.get(taskId)?.controller.abort();
     if (task.sessionId) {
-      await Promise.resolve(this.engine.abortSession(task.sessionId)).catch((error) => {
+      await Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((error) => {
         this.logger.warn("engine.pause_abort_failed", { taskId, error: error.message });
       });
     }
@@ -696,7 +697,7 @@ class TaskRunner extends EventEmitter {
     }, "task.cancelled");
     this.runs.get(taskId)?.controller.abort();
     if (task.sessionId) {
-      await Promise.resolve(this.engine.abortSession(task.sessionId)).catch((error) => {
+      await Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((error) => {
         this.logger.warn("engine.cancel_abort_failed", { taskId, error: error.message });
       });
     }
@@ -712,7 +713,7 @@ class TaskRunner extends EventEmitter {
     if (!task.sessionId || !permissionId) {
       throw new RuntimeError("INVALID_PERMISSION", "权限参数无效", { status: 400 });
     }
-    await this.engine.replyPermission(task.sessionId, permissionId, response);
+    await this.engine.replyPermission(task.sessionId, permissionId, response, { projectId: task.projectId });
     const active = this.runs.has(taskId);
     const replied = this._mutate(taskId, (current) => {
       const next = transitionTask(current, current.resumeStatus ?? "running", { at: this.now() });

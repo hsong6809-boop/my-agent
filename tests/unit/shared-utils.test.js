@@ -4,6 +4,7 @@ const path = require("path");
 const { AtomicJsonStore } = require("../../src/main/lib/atomic-json");
 const { Logger, redact } = require("../../src/main/lib/logger");
 const { AppError, errorEnvelope } = require("../../src/main/lib/errors");
+const { ProjectStore } = require("../../src/main/projects");
 
 const dirs = [];
 function tempFile() {
@@ -27,6 +28,17 @@ describe("AtomicJsonStore", () => {
     expect(store.read().items).toEqual(["b"]);
     fs.writeFileSync(file, "{broken", "utf8");
     expect(store.read().items).toEqual(["a"]);
+  });
+});
+
+describe("ProjectStore", () => {
+  it("recovers the previous registry from its atomic backup", () => {
+    const file = tempFile();
+    const store = new ProjectStore(file);
+    const project = store.upsertByPath(path.dirname(file));
+    store.update(project.id, { name: "updated" });
+    fs.writeFileSync(file, "{broken", "utf8");
+    expect(new ProjectStore(file).get(project.id).name).toBe(path.basename(path.dirname(file)));
   });
 });
 

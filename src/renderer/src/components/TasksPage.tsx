@@ -53,14 +53,14 @@ export function TasksPage() {
     }
   };
 
-  const act = async (id: string, action: "pause" | "resume" | "cancel" | "delete") => {
+  const act = async (id: string, action: "pause" | "resume" | "cancel" | "delete", confirmRecovery = false) => {
     try {
       if (action === "delete") await window.agent.deleteTask(id);
       else {
         const task = action === "pause"
           ? await window.agent.pauseTask(id)
           : action === "resume"
-            ? await window.agent.resumeTask(id)
+            ? await window.agent.resumeTask(id, confirmRecovery)
             : await window.agent.cancelTask(id);
         setTasks((prev) => prev.map((item) => item.id === id ? task : item));
       }
@@ -109,6 +109,7 @@ export function TasksPage() {
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1"><h2 className="text-[14px] font-semibold">{current.title}</h2><p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-muted-foreground">{current.goal}</p></div>
                 <div className="flex gap-1">
+                  {current.requiresRecoveryConfirmation && <button title="确认非幂等步骤恢复" onClick={() => void act(current.id, "resume", true)} className="rounded-md border border-amber-500/40 px-2 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">确认恢复</button>}
                   {current.status === "paused" && <button title="继续" onClick={() => void act(current.id, "resume")} className="rounded-md border border-border p-1.5"><Play className="size-3.5" /></button>}
                   {["queued", "planning", "running", "waiting_permission"].includes(current.status) && <button title="暂停" onClick={() => void act(current.id, "pause")} className="rounded-md border border-border p-1.5"><Pause className="size-3.5" /></button>}
                   {!["succeeded", "failed", "cancelled"].includes(current.status) && <button title="取消" onClick={() => void act(current.id, "cancel")} className="rounded-md border border-border p-1.5"><StopCircle className="size-3.5" /></button>}

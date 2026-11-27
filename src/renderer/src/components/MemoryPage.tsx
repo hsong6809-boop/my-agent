@@ -84,6 +84,7 @@ export function MemoryPage() {
           <button disabled={indexing || !projectId} onClick={() => void indexSource({ type: "directory" })} className="rounded-lg border border-border px-3 py-1.5 text-[12px] disabled:opacity-40">索引当前项目</button>
           <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://允许的域名/文档" className="min-w-[240px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-[11.5px] outline-none" />
           <button disabled={indexing || !sourceUrl.trim()} onClick={() => void indexSource({ type: "url", url: sourceUrl.trim() })} className="rounded-lg border border-border px-3 py-1.5 text-[12px] disabled:opacity-40">索引 URL</button>
+          <button disabled={indexing} onClick={() => void window.agent.reindexMemories().then(() => setError("索引重建完成")).catch((err) => setError(err instanceof Error ? err.message : String(err)))} className="rounded-lg border border-border px-3 py-1.5 text-[12px] disabled:opacity-40">重建索引</button>
         </div>
 
         <div className="mt-4 rounded-xl border border-border bg-background p-4">

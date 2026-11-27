@@ -72,7 +72,7 @@ contextBridge.exposeInMainWorld("agent", Object.freeze({
   listTasks: () => ipcRenderer.invoke(IPC.TASKS_LIST),
   createTask: (input) => ipcRenderer.invoke(IPC.TASK_CREATE, input),
   pauseTask: (id) => ipcRenderer.invoke(IPC.TASK_CONTROL, { id, action: "pause" }),
-  resumeTask: (id) => ipcRenderer.invoke(IPC.TASK_CONTROL, { id, action: "resume" }),
+  resumeTask: (id, confirmRecovery = false) => ipcRenderer.invoke(IPC.TASK_CONTROL, { id, action: "resume", confirmRecovery }),
   cancelTask: (id) => ipcRenderer.invoke(IPC.TASK_CONTROL, { id, action: "cancel" }),
   deleteTask: (id) => ipcRenderer.invoke(IPC.TASK_DELETE, id),
 

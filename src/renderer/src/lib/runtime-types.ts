@@ -59,6 +59,7 @@ export interface TaskRecord {
   usage: TaskUsage;
   checkpoint: TaskCheckpoint;
   trigger?: { type: "manual" | "cron" | "event"; cron?: string; event?: string };
+  requiresRecoveryConfirmation?: boolean;
   error?: string;
   createdAt: number;
   updatedAt: number;
@@ -179,4 +180,5 @@ export interface RemoteAccessSettings {
   port: number;
   allowApprovals: boolean;
   token?: string;
+  approvalToken?: string;
 }

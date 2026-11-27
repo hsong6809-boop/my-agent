@@ -42,6 +42,7 @@ class Scheduler extends EventEmitter {
     this.storage = new AtomicJsonStore(filePath, { version: 1, schedules: [], fired: [] });
     this.queues = new Map();
     this.active = new Map();
+    this.completions = new Map();
     this.started = false;
     this.accepting = false;
     this.timer = null;
@@ -143,12 +144,24 @@ class Scheduler extends EventEmitter {
     if (!task) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${taskId}`, { status: 404 });
     if (this.active.has(taskId) || this.queues.get(task.projectId)?.includes(taskId)) return false;
     if (!this.accepting) throw new RuntimeError("SCHEDULER_STOPPED", "调度器已停止接收任务", { status: 409 });
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    promise.catch(() => {});
+    this.completions.set(taskId, { promise, resolve, reject });
     const queue = this.queues.get(task.projectId) ?? [];
     queue.push(taskId);
     this.queues.set(task.projectId, queue);
     this.emit("task.queued", { taskId, projectId: task.projectId });
     this._pump();
     return true;
+  }
+
+  waitFor(taskId) {
+    return this.completions.get(taskId)?.promise ?? Promise.resolve(this.store.get(taskId));
   }
 
   _projectActive(projectId) {
@@ -171,12 +184,18 @@ class Scheduler extends EventEmitter {
       if (!selected) break;
       const promise = Promise.resolve()
         .then(() => this.runner.run(selected.taskId))
+        .then((result) => {
+          this.completions.get(selected.taskId)?.resolve(result);
+          return result;
+        })
         .catch((error) => {
           this.logger.error("scheduler.run_failed", { taskId: selected.taskId, error: error.message });
           this.emit("task.failed", { taskId: selected.taskId, error });
+          this.completions.get(selected.taskId)?.reject(error);
         })
         .finally(() => {
           this.active.delete(selected.taskId);
+          this.completions.delete(selected.taskId);
           this._pump();
         });
       this.active.set(selected.taskId, promise);

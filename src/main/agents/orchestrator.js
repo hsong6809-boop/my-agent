@@ -141,10 +141,11 @@ class Orchestrator extends EventEmitter {
    * @param {*} [options.runner]
    * @param {*} [options.engine]
    * @param {*} [options.subagentStore]
+   * @param {*} [options.scheduler]
    * @param {import("../lib/logger").LoggerLike} [options.logger]
    * @param {() => number} [options.now]
    */
-  constructor({ store, runner, engine, subagentStore, logger = new Logger({ level: "error" }), now = Date.now } = {}) {
+  constructor({ store, runner, engine, subagentStore, scheduler = null, logger = new Logger({ level: "error" }), now = Date.now } = {}) {
     super();
     if (!store || !runner || !engine || typeof engine.request !== "function") {
       throw new RuntimeError("INVALID_CONFIG", "Orchestrator 需要 store、runner 和 engine.request", { status: 400 });
@@ -154,6 +155,7 @@ class Orchestrator extends EventEmitter {
     this.runner = runner;
     this.engine = engine;
     this.subagentStore = subagentStore;
+    this.scheduler = scheduler;
     this.logger = logger.child ? logger.child({ component: "orchestrator" }) : logger;
     this.now = now;
     this.pending = new Map();
@@ -173,8 +175,8 @@ class Orchestrator extends EventEmitter {
     this.emit(type, { subagentId: record.id, parentTaskId: record.parentTaskId, subagent: clone(record) });
   }
 
-  async _request(method, path, body) {
-    const response = await this.engine.request(method, path, body);
+  async _request(method, path, body, context = {}) {
+    const response = await this.engine.request(method, path, body, context);
     if (!response || typeof response.ok !== "boolean") {
       throw new EngineError("引擎返回了无效响应", { details: { path } });
     }
@@ -188,7 +190,7 @@ class Orchestrator extends EventEmitter {
 
   async listSubagents(actor = {}) {
     const identity = normalizeActor(actor);
-    const data = await this._request("GET", "/agent");
+    const data = await this._request("GET", "/agent", undefined, { projectId: identity.projectId });
     const definitions = Array.isArray(data) ? data : data?.agents;
     if (!Array.isArray(definitions)) throw new EngineError("Agent 目录格式无效");
     return definitions
@@ -347,12 +349,18 @@ class Orchestrator extends EventEmitter {
         },
       });
       record = this.subagentStore.setStatus(record.id, "creating", { childTaskId: childTask.id });
-      const session = await this._request("POST", "/session", { title, parentID: record.parentSessionId });
+      const session = await this._request("POST", "/session", { title, parentID: record.parentSessionId }, { projectId: parent.projectId });
       if (!session?.id) throw new EngineError("创建子会话失败：引擎未返回 session id");
       childTask = this.store.update(childTask.id, (task) => ({ ...task, sessionId: session.id }));
       record = this.subagentStore.setStatus(record.id, "queued", { childSessionId: session.id });
       this._emit("subagent.updated", record);
-      const pending = Promise.resolve(this.runner.run(childTask.id));
+      let pending;
+      if (this.scheduler) {
+        const queued = this.scheduler.enqueue(childTask.id);
+        pending = queued ? this.scheduler.waitFor(childTask.id) : Promise.resolve(this.store.get(childTask.id));
+      } else {
+        pending = Promise.resolve(this.runner.run(childTask.id));
+      }
       this.pending.set(record.id, pending);
       try {
         const finished = await pending;
@@ -483,7 +491,7 @@ class Orchestrator extends EventEmitter {
       });
       if (!accessible.length) throw forbidden("不能跨项目读取子会话");
     }
-    const data = await this._request("GET", `/session/${encodeURIComponent(parentSessionId)}/children`);
+    const data = await this._request("GET", `/session/${encodeURIComponent(parentSessionId)}/children`, undefined, { projectId: identity.projectId });
     const sessions = Array.isArray(data) ? data : data?.children;
     if (!Array.isArray(sessions)) throw new EngineError("children 响应格式无效");
     return sessions.filter((session) => {

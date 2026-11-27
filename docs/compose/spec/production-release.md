@@ -31,7 +31,7 @@ source: feature/general-agent-runtime
 
 ### S2.4 发布、更新与供应链
 
-electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩子、可配置更新源和自动更新。构建产物生成 SHA256、SBOM、依赖审计和密钥扫描报告。更新失败可回滚到上一版本；没有配置签名证书或更新源时明确降级，不伪装成功。
+electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩子、可配置更新源和自动更新。构建产物生成 SHA256、SBOM、依赖审计和密钥扫描报告。没有配置签名证书或更新源时明确降级，不伪装成功；应用内自动回滚依赖发布渠道保留上一版本，当前不内建回滚服务器。
 
 ### S2.5 隐私与数据治理
 
@@ -43,7 +43,7 @@ electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩
 
 ## [S3] Out of Scope
 
-- 不内置代码签名证书、商业更新服务器或公共插件市场。
+- 不内置代码签名证书、商业更新服务器、自动回滚服务或公共插件市场。
 - 不实现完整多租户 RBAC；存储模型预留 owner/tenant 字段。
 - 不默认开放公网访问。
 
@@ -52,7 +52,7 @@ electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩
 - [ ] T1: 建立 Vitest 单元/集成测试与 fake sidecar fixture — acceptance: `npm test` 覆盖核心 runtime 且不依赖真实模型。
 - [ ] T2: 补主进程 TypeScript 检查、ESLint 和 CI — acceptance: 任一检查失败时 CI 明确失败并输出可定位报告。
 - [ ] T3: 实现引擎版本/契约探针与可配置路径 — acceptance: 未知版本和不兼容端点被拦截并给出修复提示。
-- [ ] T4: 配置多平台构建、签名钩子、更新源、SBOM/审计/密钥扫描 — acceptance: 有证书时启用签名，无证书时明确提示；生成可核验发布清单。
+- [ ] T4: 配置多平台构建、签名钩子、更新源、SBOM/审计/密钥扫描 — acceptance: 有证书时启用签名，无证书时明确提示；生成 SHA256、SBOM 和审计报告。
 - [ ] T5: 实现数据保留/删除/脱敏与隐私设置 — acceptance: 用户可删除指定范围数据，日志和诊断包不包含明文密钥。
 - [ ] T6: 实现默认关闭的远程任务查看与审批网关 — acceptance: 无 token 请求返回 401，关闭远程访问后端口不可达。
 

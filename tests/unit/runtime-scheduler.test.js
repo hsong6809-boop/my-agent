@@ -104,6 +104,26 @@ describe("Scheduler", () => {
     await scheduler.stop({ drain: true });
   });
 
+  it("exposes completion promises without bypassing project concurrency", async () => {
+    const { store, runner, scheduler } = setup();
+    store.create(makeTask("p1-a"));
+    store.create(makeTask("p1-b"));
+    scheduler.start();
+    scheduler.enqueue("p1-a");
+    scheduler.enqueue("p1-b");
+    const first = scheduler.waitFor("p1-a");
+    const second = scheduler.waitFor("p1-b");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runner.calls).toEqual(["p1-a"]);
+    runner.gates[0].resolve({ id: "p1-a" });
+    await expect(first).resolves.toEqual({ id: "p1-a" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runner.calls).toEqual(["p1-a", "p1-b"]);
+    runner.gates[1].resolve({ id: "p1-b" });
+    await expect(second).resolves.toEqual({ id: "p1-b" });
+    await scheduler.stop({ drain: true });
+  });
+
   it("fires a due cron schedule once and persists it across restart", async () => {
     let now = Date.parse("2026-01-01T00:00:00Z");
     const { store, runner, scheduler } = setup(() => now);

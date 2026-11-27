@@ -62,6 +62,7 @@ class ProjectManager {
     this.sendToRenderer = sendToRenderer;
     this.engineEvents = new EventEmitter();
     const configStore = config ? null : getConfigStore();
+    this.configStore = configStore;
     this.config = resolveConfig(config ?? configStore?.read());
     this.pool.configure?.(this.config);
     const userData = getUserDataDir();
@@ -267,8 +268,8 @@ class ProjectManager {
   /** @param {Record<string, *>} [context] */
   async request(method = "GET", rawPath, body, context = {}) {
     const requestId = context.requestId ?? crypto.randomUUID();
-    const project = this.active;
-    if (!project) return requestFailure(new AppError("ENGINE_UNAVAILABLE", "当前项目引擎未就绪", { status: 503 }), requestId);
+    const project = context.projectId ? this.store.get(context.projectId) : this.active;
+    if (!project) return requestFailure(new AppError("ENGINE_UNAVAILABLE", context.projectId ? "后台任务项目不存在" : "当前项目引擎未就绪", { status: 503 }), requestId);
     let lease;
     try {
       lease = this.budget.acquire({
@@ -281,7 +282,7 @@ class ProjectManager {
       if (!sidecar) sidecar = await this.pool.getOrCreate(project);
       const sessionId = sessionIdFromPath(rawPath);
       if (sessionId) await this.assertSessionOwnership(sessionId, { sidecar, project, context: { ...context, requestId } });
-      if (this.active?.id !== project.id) {
+      if (!context.projectId && this.active?.id !== project.id) {
         throw new AppError("PROJECT_SWITCHED", "请求期间项目已切换，请重试", { status: 409 });
       }
       const result = await sidecar.request(method, rawPath, body, {

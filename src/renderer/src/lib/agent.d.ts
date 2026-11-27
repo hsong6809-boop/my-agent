@@ -103,7 +103,7 @@ export interface AgentBridge {
     trigger?: TaskRecord["trigger"];
   }): Promise<TaskRecord>;
   pauseTask(id: string): Promise<TaskRecord>;
-  resumeTask(id: string): Promise<TaskRecord>;
+  resumeTask(id: string, confirmRecovery?: boolean): Promise<TaskRecord>;
   cancelTask(id: string): Promise<TaskRecord>;
   deleteTask(id: string): Promise<{ ok: boolean }>;
 

@@ -224,7 +224,7 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     const value = requireObject(payload);
     requireString(value.id, "id");
     if (!["pause", "resume", "cancel", "start"].includes(value.action)) throw new AppError("INVALID_SCHEMA", "action 不合法");
-    return services.controlTask(value.id, value.action);
+    return services.controlTask(value.id, value.action, { confirmRecovery: value.confirmRecovery === true });
   });
   serviceHandle(IPC.TASK_DELETE, (_event, id) => services.deleteTask(requireString(id, "id")));
 

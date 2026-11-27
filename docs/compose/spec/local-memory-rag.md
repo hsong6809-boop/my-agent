@@ -35,11 +35,11 @@ source: feature/general-agent-runtime
 
 ### S2.5 知识源接入
 
-支持本地文本/Markdown/PDF 目录、URL 抓取和会话导出。索引任务后台运行，支持增量哈希、失败重试、暂停和删除。PDF 文本提取使用现有 PDF 工具链；URL 抓取遵守 robots、超时、大小和域名允许列表。
+支持当前项目内的文本/Markdown/代码目录和允许域名 URL。索引使用增量哈希去重，失败可由用户重新触发；URL 抓取遵守超时、大小、DNS/私网阻断和域名 allowlist。PDF/会话批量导入与 robots 策略留作后续扩展。
 
 ### S2.6 管理与模型治理
 
-记忆页支持搜索、按 scope 查看、编辑、删除、过期、导出和重建索引。设置页显示 embedding 模型、维度、存储位置、远程模型开关和模型权重许可。切换 embedding 模型必须重建索引；`allowRemoteModels=false` 时只使用本地模型。
+记忆页支持搜索、按 scope 查看、编辑、删除、过期、导出和手动重建索引。设置页显示 embedding 模型、维度、存储位置、远程模型开关和模型权重许可。修改 embedding 模型后必须手动重建索引；`allowRemoteModels=false` 时只使用本地模型。
 
 ### S2.7 研究依据
 

@@ -267,6 +267,20 @@ describe("FTS5 and optional vector retrieval", () => {
     expect(results.map((result) => result.memory.id)).toContain(memory.id);
   });
 
+  it("filters vector candidates by project ACL before scoring", async () => {
+    const embedding = (text) => {
+      if (/secret/i.test(text)) return [1, 0, 0];
+      if (/public/i.test(text)) return [0.6, 0.8, 0];
+      return [1, 0, 0];
+    };
+    const store = createStore({ embedding, embeddingModel: "test-vector" });
+    await store.upsert({ content: "orbit secret closer", scope: "project", projectId: "project-b" }, { ...actor, projectId: "project-b" });
+    const allowed = await store.upsert({ content: "orbit public farther", scope: "project", projectId: "project-a" }, actor);
+    if (!store.vector.available) return;
+    const results = await store.search({ query: "orbit", topK: 1 }, actor);
+    expect(results.map((result) => result.memory.id)).toEqual([allowed.id]);
+  });
+
   it("uses injected embeddings for vector-only matches when sqlite-vec is available", async () => {
     const embedding = (text) => {
       if (/astronomy|orbit|lunar|moon/i.test(text)) return [1, 0, 0];

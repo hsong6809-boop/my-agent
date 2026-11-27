@@ -43,11 +43,11 @@ class DataGovernanceService {
     return { ok: true, deleted };
   }
 
-  sweep({ olderThanDays = 30 } = {}) {
-    const cutoff = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+  sweep({ olderThanDays = 30, taskDays = olderThanDays, memoryDays = olderThanDays } = {}) {
+    const now = Date.now();
     return {
-      tasks: this.taskService?.sweep?.(cutoff) ?? 0,
-      memories: this.memoryService?.sweep?.(cutoff) ?? 0,
+      tasks: this.taskService?.sweep?.(now - taskDays * 24 * 60 * 60 * 1000) ?? 0,
+      memories: this.memoryService?.sweep?.(now - memoryDays * 24 * 60 * 60 * 1000) ?? 0,
     };
   }
 }

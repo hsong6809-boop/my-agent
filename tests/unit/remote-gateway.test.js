@@ -31,15 +31,37 @@ describe("RemoteGateway", () => {
     expect(await res.json()).toEqual([{ id: "t1", status: "running" }]);
   });
 
-  it("rejects oversized or invalid json", async () => {
+  it("denies remote approvals by default", async () => {
     gateway = new RemoteGateway({
       token: "secret",
-      taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
+      taskService: { list: async () => [], get: async () => ({}), decide: async () => ({ ok: true }) },
     });
     const { port } = await gateway.start();
     const res = await request(port, "/tasks/t1/approve", {
       method: "POST",
       headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("requires a separate approval token and rejects invalid json", async () => {
+    gateway = new RemoteGateway({
+      token: "secret",
+      allowApprovals: true,
+      approvalToken: "approval-secret",
+      taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
+    });
+    const { port } = await gateway.start();
+    const denied = await request(port, "/tasks/t1/approve", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(denied.status).toBe(403);
+    const res = await request(port, "/tasks/t1/approve", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "X-Approval-Token": "approval-secret", "Content-Type": "application/json" },
       body: "{bad",
     });
     expect(res.status).toBe(400);

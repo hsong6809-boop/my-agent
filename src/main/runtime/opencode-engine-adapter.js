@@ -133,10 +133,10 @@ class OpenCodeEngineAdapter extends EventEmitter {
     session.text.set(`${part.messageID}:${part.id}`, part.text ?? "");
   }
 
-  async _call(method, path, body) {
+  async _call(method, path, body, context = {}) {
     let response;
     try {
-      response = await this.request(method, path, body);
+      response = await this.request(method, path, body, context);
     } catch (error) {
       if (error instanceof EngineError) throw error;
       throw new EngineError(engineMessage(error), { details: errorRecord(error) });
@@ -147,8 +147,8 @@ class OpenCodeEngineAdapter extends EventEmitter {
     return response;
   }
 
-  async _request(method, path, body, { allowNotFound = false } = {}) {
-    const response = await this._call(method, path, body);
+  async _request(method, path, body, { allowNotFound = false, context = {} } = {}) {
+    const response = await this._call(method, path, body, context);
     if (response.ok) return response.data;
     if (allowNotFound && response.status === 404) return null;
     throw new EngineError(engineMessage(response), {
@@ -157,10 +157,10 @@ class OpenCodeEngineAdapter extends EventEmitter {
   }
 
   /**
-   * @param {{ title?: string, summary?: string, model?: *, agent?: string, signal?: AbortSignal }} [options]
+   * @param {{ title?: string, summary?: string, model?: *, agent?: string, signal?: AbortSignal, projectId?: string }} [options]
    */
-  async createSession({ title = "Autonomous task", summary = "", model, agent, signal } = {}) {
-    const data = await this._request("POST", "/session", { title });
+  async createSession({ title = "Autonomous task", summary = "", model, agent, signal, projectId } = {}) {
+    const data = await this._request("POST", "/session", { title }, { context: { projectId } });
     if (!data?.id) throw new EngineError("创建会话失败：引擎未返回 session id");
     this._session(data.id);
     if (summary) {
@@ -171,16 +171,18 @@ class OpenCodeEngineAdapter extends EventEmitter {
           model,
           agent,
         },
-        { signal },
+        { signal, projectId },
       );
     }
     return data;
   }
 
-  async sessionExists(sessionId) {
+  /** @param {string} sessionId @param {{ projectId?: string }} [options] */
+  async sessionExists(sessionId, { projectId } = {}) {
     if (!sessionId) return false;
     const data = await this._request("GET", `/session/${encodeURIComponent(sessionId)}`, undefined, {
       allowNotFound: true,
+      context: { projectId },
     });
     if (data) this._session(sessionId);
     return Boolean(data);
@@ -189,9 +191,9 @@ class OpenCodeEngineAdapter extends EventEmitter {
   /**
    * @param {string} sessionId
    * @param {{ text: string, model?: *, agent?: string, idempotencyKey?: string }} message
-   * @param {{ signal?: AbortSignal, timeoutMs?: number }} [options]
+   * @param {{ signal?: AbortSignal, timeoutMs?: number, projectId?: string }} [options]
    */
-  async sendMessage(sessionId, { text, model, agent, idempotencyKey }, { signal, timeoutMs } = {}) {
+  async sendMessage(sessionId, { text, model, agent, idempotencyKey }, { signal, timeoutMs, projectId } = {}) {
     if (!sessionId || typeof text !== "string") {
       throw new RuntimeError("INVALID_ENGINE_REQUEST", "sendMessage 需要 sessionId 和 text", { status: 400 });
     }
@@ -250,7 +252,7 @@ class OpenCodeEngineAdapter extends EventEmitter {
       ...(agent ? { agent } : {}),
       parts: [{ type: "text", text }],
     };
-    const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body);
+    const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body, { projectId });
     const terminal = Promise.race([request, idle]);
     const pending = terminal
       .then(async (response) => {
@@ -285,26 +287,35 @@ class OpenCodeEngineAdapter extends EventEmitter {
     };
   }
 
-  async abortSession(sessionId) {
+  /** @param {string} sessionId @param {{ projectId?: string }} [options] */
+  async abortSession(sessionId, { projectId } = {}) {
     if (!sessionId) return;
-    await this._request("POST", `/session/${encodeURIComponent(sessionId)}/abort`, {});
+    await this._request("POST", `/session/${encodeURIComponent(sessionId)}/abort`, {}, { context: { projectId } });
   }
 
-  async replyPermission(sessionId, permissionId, response) {
+  /**
+   * @param {string} sessionId
+   * @param {string} permissionId
+   * @param {string} response
+   * @param {{ projectId?: string }} [options]
+   */
+  async replyPermission(sessionId, permissionId, response, { projectId } = {}) {
     await this._request(
       "POST",
       `/session/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(permissionId)}`,
       { response },
+      { context: { projectId } },
     );
     const session = this._session(sessionId);
     session.permission = null;
   }
 
-  async summarize(sessionId, model) {
+  /** @param {string} sessionId @param {*} model @param {{ projectId?: string }} [options] */
+  async summarize(sessionId, model, { projectId } = {}) {
     const data = await this._request("POST", `/session/${encodeURIComponent(sessionId)}/summarize`, {
       providerID: model?.providerID,
       modelID: model?.modelID,
-    });
+    }, { context: { projectId } });
     return data;
   }
 

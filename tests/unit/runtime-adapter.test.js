@@ -16,8 +16,8 @@ function setup(request, idleTimeoutMs = 1000) {
 describe("OpenCodeEngineAdapter", () => {
   it("uses the injected request contract and waits for session.idle", async () => {
     const calls = [];
-    const { adapter, eventSource } = setup(async (method, path, body) => {
-      calls.push({ method, path, body });
+    const { adapter, eventSource } = setup(async (method, path, body, context) => {
+      calls.push({ method, path, body, context });
       if (path === "/session") return response({ id: "session-1" });
       if (path.endsWith("/message")) {
         eventSource.emit("event", {
@@ -36,7 +36,7 @@ describe("OpenCodeEngineAdapter", () => {
       }
       throw new Error(`Unexpected path ${path}`);
     });
-    const created = await adapter.createSession({ title: "task" });
+    const created = await adapter.createSession({ title: "task", projectId: "prj_a" });
     expect(created.id).toBe("session-1");
     const usage = [];
     adapter.on("usage", (event) => usage.push(event));
@@ -45,8 +45,9 @@ describe("OpenCodeEngineAdapter", () => {
       model: { providerID: "provider", modelID: "model" },
       agent: "build",
       idempotencyKey: "effect-1",
-    });
+    }, { projectId: "prj_a" });
     expect(result.text).toBe("done");
+    expect(calls[0].context).toEqual({ projectId: "prj_a" });
     expect(calls[1]).toEqual({
       method: "POST",
       path: "/session/session-1/message",
@@ -55,6 +56,7 @@ describe("OpenCodeEngineAdapter", () => {
         agent: "build",
         parts: [{ type: "text", text: "execute" }],
       },
+      context: { projectId: "prj_a" },
     });
     expect(usage).toEqual([
       expect.objectContaining({ inputTokens: 15, contextTokens: 15, costUsd: 0.02 }),

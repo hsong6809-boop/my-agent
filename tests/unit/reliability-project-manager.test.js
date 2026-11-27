@@ -4,10 +4,11 @@ const { ProjectManager } = require("../../src/main/project-manager");
 const { Metrics } = require("../../src/main/metrics");
 
 const project = { id: "prj_0123456789ab", name: "demo", path: process.cwd() };
+const projectB = { id: "prj_abcdef012345", name: "other", path: path.join(process.cwd(), "other") };
 const logger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
 
 function setup() {
-  const projects = new Map([[project.id, { ...project }]]);
+  const projects = new Map([[project.id, { ...project }], [projectB.id, { ...projectB }]]);
   const store = {
     get: (id) => projects.get(id),
     list: () => [...projects.values()],
@@ -34,12 +35,19 @@ function setup() {
       return { ok: true, status: 200, data: [] };
     }),
   };
+  const sidecarB = {
+    healthy: true,
+    port: 5678,
+    baseUrl: "http://127.0.0.1:5678",
+    snapshot: () => ({ state: "running", healthy: true }),
+    request: vi.fn(async () => ({ ok: true, status: 200, data: [] })),
+  };
   const pool = {
-    get: vi.fn(() => sidecar),
-    peek: vi.fn(() => sidecar),
-    getOrCreate: vi.fn(async () => sidecar),
-    activate: vi.fn(async () => sidecar),
-    all: vi.fn(() => [sidecar]),
+    get: vi.fn((id) => id === projectB.id ? sidecarB : sidecar),
+    peek: vi.fn((id) => id === projectB.id ? sidecarB : sidecar),
+    getOrCreate: vi.fn(async (item) => item.id === projectB.id ? sidecarB : sidecar),
+    activate: vi.fn(async (item) => item.id === projectB.id ? sidecarB : sidecar),
+    all: vi.fn(() => [sidecar, sidecarB]),
     stop: vi.fn(async () => {}),
     stopAll: vi.fn(async () => {}),
     startReaper: vi.fn(),
@@ -48,7 +56,7 @@ function setup() {
   const metrics = new Metrics();
   const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: () => true });
   manager.startEventStream = vi.fn();
-  return { manager, sidecar, pool, calls, metrics };
+  return { manager, sidecar, sidecarB, pool, calls, metrics };
 }
 
 describe("reliability project request governance", () => {
@@ -73,6 +81,15 @@ describe("reliability project request governance", () => {
     expect(result.status).toBe(403);
     expect(result.error.code).toBe("SESSION_PROJECT_MISMATCH");
     expect(calls.map((call) => call.path)).toEqual(["/session/ses_other"]);
+  });
+
+  it("routes background task requests to their explicit project", async () => {
+    const { manager, sidecar, sidecarB } = setup();
+    await manager.activate(project.id);
+    const result = await manager.request("POST", "/session", { title: "background" }, { projectId: projectB.id });
+    expect(result.ok).toBe(true);
+    expect(sidecarB.request).toHaveBeenCalledWith("POST", "/session", { title: "background" }, expect.objectContaining({ projectId: projectB.id }));
+    expect(sidecar.request).not.toHaveBeenCalled();
   });
 
   it("blocks over-budget requests before any engine call", async () => {

@@ -50,12 +50,14 @@ function escapeHtml(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&
 
 class RemoteGateway {
   /**
-   * @param {{ host?: string, port?: number, token?: string, taskService?: *, logger?: import("./lib/logger").LoggerLike }} [options]
+   * @param {{ host?: string, port?: number, token?: string, allowApprovals?: boolean, approvalToken?: string, taskService?: *, logger?: import("./lib/logger").LoggerLike }} [options]
    */
-  constructor({ host = "127.0.0.1", port = 0, token, taskService, logger } = {}) {
+  constructor({ host = "127.0.0.1", port = 0, token, allowApprovals = false, approvalToken, taskService, logger } = {}) {
     this.host = host;
     this.port = port;
     this.token = token || crypto.randomBytes(32).toString("base64url");
+    this.allowApprovals = allowApprovals === true;
+    this.approvalToken = this.allowApprovals ? approvalToken || crypto.randomBytes(32).toString("base64url") : null;
     this.taskService = taskService;
     this.logger = logger;
     this.server = null;
@@ -108,6 +110,11 @@ class RemoteGateway {
         return;
       }
       if (match && req.method === "POST" && match[2]) {
+        if (!this.allowApprovals || !this.approvalToken || !safeEqual(req.headers["x-approval-token"] || "", this.approvalToken)) {
+          res.writeHead(403);
+          res.end(JSON.stringify({ error: "远程审批未授权" }));
+          return;
+        }
         const body = await readJson(req);
         res.end(JSON.stringify(await this.taskService.decide(match[1], match[2], body)));
         return;
