@@ -1,6 +1,6 @@
 ---
 feature: production-release
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — Vitest/Playwright 测试、主进程 checkJs、ESLint、GitHub Actions、引擎版本/端点契约探针、多平台 electron-builder 配置、签名/更新钩子、SBOM、密钥扫描、SHA256 清单、数据保留/删除/脱敏、默认关闭的远程任务网关与设备配对。
+
+**Verification** — typecheck/lint PASS；25 files/150 tests PASS；Playwright 冒烟 PASS；build PASS；`npm audit --omit=dev` 0 vulnerabilities；SBOM/secret scan PASS；Electron smoke PASS。
 
 ## [S1] Problem
 
@@ -49,12 +51,12 @@ electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩
 
 ## Tasks
 
-- [ ] T1: 建立 Vitest 单元/集成测试与 fake sidecar fixture — acceptance: `npm test` 覆盖核心 runtime 且不依赖真实模型。
-- [ ] T2: 补主进程 TypeScript 检查、ESLint 和 CI — acceptance: 任一检查失败时 CI 明确失败并输出可定位报告。
-- [ ] T3: 实现引擎版本/契约探针与可配置路径 — acceptance: 未知版本和不兼容端点被拦截并给出修复提示。
-- [ ] T4: 配置多平台构建、签名钩子、更新源、SBOM/审计/密钥扫描 — acceptance: 有证书时启用签名，无证书时明确提示；生成 SHA256、SBOM 和审计报告。
-- [ ] T5: 实现数据保留/删除/脱敏与隐私设置 — acceptance: 用户可删除指定范围数据，日志和诊断包不包含明文密钥。
-- [ ] T6: 实现默认关闭的远程任务查看与审批网关 — acceptance: 无 token 请求返回 401，关闭远程访问后端口不可达。
+- [x] T1: 建立 Vitest 单元/集成测试与 fake sidecar fixture — acceptance: `npm test` 覆盖核心 runtime 且不依赖真实模型。
+- [x] T2: 补主进程 TypeScript 检查、ESLint 和 CI — acceptance: 任一检查失败时 CI 明确失败并输出可定位报告。
+- [x] T3: 实现引擎版本/契约探针与可配置路径 — acceptance: 未知版本和不兼容端点被拦截并给出修复提示。
+- [x] T4: 配置多平台构建、签名钩子、更新源、SBOM/审计/密钥扫描 — acceptance: 有证书时启用签名，无证书时明确提示；生成 SHA256、SBOM 和审计报告。
+- [x] T5: 实现数据保留/删除/脱敏与隐私设置 — acceptance: 用户可删除指定范围数据，日志和诊断包不包含明文密钥。
+- [x] T6: 实现默认关闭的远程任务查看与审批网关 — acceptance: 无 token 请求返回 401，关闭远程访问后端口不可达。
 
 ## Journey log
 

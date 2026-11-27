@@ -1,6 +1,6 @@
 ---
 feature: reliable-secure-foundation
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — sidecar Basic Auth、状态机与崩溃重启、请求硬超时/响应上限/幂等重试、SSE 游标重放去重、IPC 端点 allowlist 与 sender 校验、renderer sandbox、结构化日志/指标/预算、原子配置与项目存储。
+
+**Verification** — `npm run typecheck` PASS；`npm run lint` PASS；`npm test` 25 files/150 tests PASS；`npm run build` PASS；Electron 真实启动 smoke PASS。
 
 ## [S1] Problem
 
@@ -49,12 +51,12 @@ source: feature/general-agent-runtime
 
 ## Tasks
 
-- [ ] T1: 建立共享错误信封、请求 Schema 和 IPC 端点 allowlist — acceptance: 未注册路径、非法会话 ID、过大 body 和伪造 sender 均被拒绝且有 requestId。
-- [ ] T2: 重构 Sidecar 状态机、Basic Auth、硬超时、响应上限和健康重启 — acceptance: 注入假 sidecar 退出后，池自动创建新代际实例；GET 可重试，POST 不盲目重试。
-- [ ] T3: 为 EventStream 增加游标、Last-Event-ID、事件缓冲、去重和心跳 — acceptance: 断线重放不丢事件且 renderer 不重复应用 delta。
-- [ ] T4: 启用 renderer sandbox 并修复导航 origin 校验 — acceptance: preload 在 sandbox 下工作，非应用 origin 导航被阻断。
-- [ ] T5: 实现结构化日志、指标和预算/限流服务 — acceptance: 任一请求可查询 trace，超预算任务在引擎调用前返回明确错误。
-- [ ] T6: 实现原子 JSON 存储与版本化配置 — acceptance: 写入中断后原文件仍可读，旧配置自动迁移。
+- [x] T1: 建立共享错误信封、请求 Schema 和 IPC 端点 allowlist — acceptance: 未注册路径、非法会话 ID、过大 body 和伪造 sender 均被拒绝且有 requestId。
+- [x] T2: 重构 Sidecar 状态机、Basic Auth、硬超时、响应上限和健康重启 — acceptance: 注入假 sidecar 退出后，池自动创建新代际实例；GET 可重试，POST 不盲目重试。
+- [x] T3: 为 EventStream 增加游标、Last-Event-ID、事件缓冲、去重和心跳 — acceptance: 断线重放不丢事件且 renderer 不重复应用 delta。
+- [x] T4: 启用 renderer sandbox 并修复导航 origin 校验 — acceptance: preload 在 sandbox 下工作，非应用 origin 导航被阻断。
+- [x] T5: 实现结构化日志、指标和预算/限流服务 — acceptance: 任一请求可查询 trace，超预算任务在引擎调用前返回明确错误。
+- [x] T6: 实现原子 JSON 存储与版本化配置 — acceptance: 写入中断后原文件仍可读，旧配置自动迁移。
 
 ## Journey log
 

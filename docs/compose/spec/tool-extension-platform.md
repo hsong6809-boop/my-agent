@@ -1,6 +1,6 @@
 ---
 feature: tool-extension-platform
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — ToolRegistry（Schema/权限/预算/超时/重试/输出上限）、带 Bearer token 的 loopback MCP 原生工具、MCP/Skills/插件配置与审计门禁、HTTP SSRF 防护、opencode 1.x inline config、MCP/Skills 管理 UI。
+
+**Verification** — `tools-*.test.js` 23 tests PASS；真实 opencode `/mcp` 能发现 `my-agent-native`；typecheck/lint/test/build/smoke PASS。
 
 ## [S1] Problem
 
@@ -49,12 +51,12 @@ MCP 配置保存在 userData，不在项目中散落密钥。每个 sidecar 启�
 
 ## Tasks
 
-- [ ] T1: 实现 ToolRegistry、Schema 校验、权限/预算/超时/输出限制 — acceptance: 非法参数和超预算工具调用在执行前被拒绝并记录原因。
-- [ ] T2: 实现带 token 的 loopback MCP HTTP 服务与原生工具 — acceptance: opencode 可发现 memory/task/http 工具，未授权请求返回 401。
-- [ ] T3: 实现 MCP 配置存储、inline config 注入与生命周期管理 — acceptance: 页面增删启停后重启 sidecar，`/mcp` 返回一致状态。
-- [ ] T4: 实现应用级 Skills CRUD、版本与显式执行 — acceptance: 新建 skill 后 opencode `/skill` 可见，删除后不可见，越界路径被拒绝。
-- [ ] T5: 实现 MCP/Skills 管理 UI 与连接器模板 — acceptance: 用户可完成新增、编辑、启停、重连和风险确认。
-- [ ] T6: 实现插件配置与依赖审计 — acceptance: 未审计或权限声明不合法的插件不能启用。
+- [x] T1: 实现 ToolRegistry、Schema 校验、权限/预算/超时/输出限制 — acceptance: 非法参数和超预算工具调用在执行前被拒绝并记录原因。
+- [x] T2: 实现带 token 的 loopback MCP HTTP 服务与原生工具 — acceptance: opencode 可发现 memory/task/http 工具，未授权请求返回 401。
+- [x] T3: 实现 MCP 配置存储、inline config 注入与生命周期管理 — acceptance: 页面增删启停后重启 sidecar，`/mcp` 返回一致状态。
+- [x] T4: 实现应用级 Skills CRUD、版本与显式执行 — acceptance: 新建 skill 后 opencode `/skill` 可见，删除后不可见，越界路径被拒绝。
+- [x] T5: 实现 MCP/Skills 管理 UI 与连接器模板 — acceptance: 用户可完成新增、编辑、启停、重连和风险确认。
+- [x] T6: 实现插件配置与依赖审计 — acceptance: 未审计或权限声明不合法的插件不能启用。
 
 ## Journey log
 

@@ -1,6 +1,6 @@
 ---
 feature: multi-agent-orchestration
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — subagent 目录、独立子会话创建、委派/取消/重试、children 查询、上下文/记忆/ACL 隔离、父子成本汇总、子会话跳转与子 Agent 管理页；子任务统一经 Scheduler 入队。
+
+**Verification** — `agents-orchestration.test.js` 7 tests PASS；`runtime-scheduler.test.js` 覆盖子任务并发排队；typecheck/lint/test/build/smoke PASS。
 
 ## [S1] Problem
 
@@ -45,12 +47,12 @@ source: feature/general-agent-runtime
 
 ## Tasks
 
-- [ ] T1: 扩展会话索引与类型，保留 parentID/childSessionID — acceptance: 子会话可查询且不会混入主会话列表。
-- [ ] T2: 实现子 Agent 目录与委派策略 — acceptance: 可选择 subagent、并行度和超时，非法配置被拒绝。
-- [ ] T3: 实现 Orchestrator 与 TaskRunner 集成 — acceptance: 子任务可创建、取消、重试，结果和成本汇总到父任务。
-- [ ] T4: 实现 children 拉取与子会话只读查看 — acceptance: 点击子任务可加载真实子会话消息与工具输出。
-- [ ] T5: 实现上下文/记忆/权限隔离 — acceptance: 子 Agent 检索不到未授权项目记忆，高风险操作仍需父任务审批。
-- [ ] T6: 实现多 Agent UI 与成本聚合 — acceptance: 父子任务树、状态和总成本一致。
+- [x] T1: 扩展会话索引与类型，保留 parentID/childSessionID — acceptance: 子会话可查询且不会混入主会话列表。
+- [x] T2: 实现子 Agent 目录与委派策略 — acceptance: 可选择 subagent、并行度和超时，非法配置被拒绝。
+- [x] T3: 实现 Orchestrator 与 TaskRunner 集成 — acceptance: 子任务可创建、取消、重试，结果和成本汇总到父任务。
+- [x] T4: 实现 children 拉取与子会话只读查看 — acceptance: 点击子任务可加载真实子会话消息与工具输出。
+- [x] T5: 实现上下文/记忆/权限隔离 — acceptance: 子 Agent 检索不到未授权项目记忆，高风险操作仍需父任务审批。
+- [x] T6: 实现多 Agent UI 与成本聚合 — acceptance: 父子任务树、状态和总成本一致。
 
 ## Journey log
 

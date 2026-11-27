@@ -1,6 +1,6 @@
 ---
 feature: autonomous-task-runtime
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — 任务/计划/预算/checkpoint 状态机、原子 TaskStore、cron/事件调度、依赖步骤执行与重试、暂停/继续/取消、恢复确认、自动压缩和模型 fallback、任务视图与按 session 并发锁。
+
+**Verification** — runtime 单测覆盖状态转换、依赖、预算停止、恢复、取消、fallback；`npm test` 25 files/150 tests PASS；Agent eval fixture PASS（预期 2/3 成功率）。
 
 ## [S1] Problem
 
@@ -49,12 +51,12 @@ source: feature/general-agent-runtime
 
 ## Tasks
 
-- [ ] T1: 实现任务/计划/预算/checkpoint 的纯领域模型与状态机 — acceptance: 非法状态转换和循环依赖被拒绝，序列化后可无损恢复。
-- [ ] T2: 实现原子 TaskStore 与后台 Scheduler — acceptance: 重启后 queued/running 任务恢复，定时任务只触发一次且遵守并发上限。
-- [ ] T3: 实现 TaskRunner 与 opencode 适配器 — acceptance: 多步骤任务按依赖执行，失败重试、暂停/继续/取消和预算停止均可观测。
-- [ ] T4: 接入自动上下文压缩与模型 fallback — acceptance: 达到阈值自动 summarize；主模型失败后使用配置 fallback 并记录轨迹。
-- [ ] T5: 实现任务 IPC、preload 契约和 runtime store — acceptance: renderer 可创建、查询、暂停、继续、取消任务并收到实时领域事件。
-- [ ] T6: 实现任务视图与按会话并发锁 — acceptance: 两个 tab 可同时运行不同会话，abort 不影响另一个会话。
+- [x] T1: 实现任务/计划/预算/checkpoint 的纯领域模型与状态机 — acceptance: 非法状态转换和循环依赖被拒绝，序列化后可无损恢复。
+- [x] T2: 实现原子 TaskStore 与后台 Scheduler — acceptance: 重启后 queued/running 任务恢复，定时任务只触发一次且遵守并发上限。
+- [x] T3: 实现 TaskRunner 与 opencode 适配器 — acceptance: 多步骤任务按依赖执行，失败重试、暂停/继续/取消和预算停止均可观测。
+- [x] T4: 接入自动上下文压缩与模型 fallback — acceptance: 达到阈值自动 summarize；主模型失败后使用配置 fallback 并记录轨迹。
+- [x] T5: 实现任务 IPC、preload 契约和 runtime store — acceptance: renderer 可创建、查询、暂停、继续、取消任务并收到实时领域事件。
+- [x] T6: 实现任务视图与按会话并发锁 — acceptance: 两个 tab 可同时运行不同会话，abort 不影响另一个会话。
 
 ## Journey log
 

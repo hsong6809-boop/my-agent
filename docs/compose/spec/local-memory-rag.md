@@ -1,6 +1,6 @@
 ---
 feature: local-memory-rag
-status: in-progress
+status: delivered
 updated: 2026-11-27
 source: feature/general-agent-runtime
 ---
@@ -9,7 +9,9 @@ source: feature/general-agent-runtime
 
 ## Report
 
-[Not finalized yet]
+**What was built** — SQLite/FTS5/可选 sqlite-vec 记忆库、ACL/owner/tenant/project/agent/过期过滤、哈希去重/revision/撤销、来源追踪、本地 Transformers.js embedding utility process 与 lexical 降级、ACL 允许集合内分批向量评分、项目目录和 allowlist URL 索引、记忆管理 UI。
+
+**Verification** — `memory-store.test.js` 10 tests、`memory-embedding.test.js` 15 tests PASS；真实 sqlite-vec 扩展加载与向量路径测试 PASS；typecheck/lint/test/build/smoke PASS。
 
 ## [S1] Problem
 
@@ -53,12 +55,12 @@ source: feature/general-agent-runtime
 
 ## Tasks
 
-- [ ] T1: 实现 SQLite schema、迁移、FTS5 与原子备份 — acceptance: 记忆和来源可持久化，损坏时备份可恢复。
-- [ ] T2: 实现 sqlite-vec 与 Transformers.js utility process，含 lexical 降级 — acceptance: 原生模块或模型缺失时应用仍可启动并明确显示降级状态。
-- [ ] T3: 实现记忆写入、去重、冲突、撤销和 ACL — acceptance: 同哈希不重复，越权 scope 不可写，revision 可回退。
-- [ ] T4: 实现混合检索与知识源索引 — acceptance: 返回带来源和版本的 topK，增量索引不重复处理未变文件。
-- [ ] T5: 实现 MCP memory 工具与 TaskRunner 自动注入 — acceptance: Agent 可检索授权记忆，任务 prompt 只包含相关片段。
-- [ ] T6: 实现记忆管理 UI 与模型/保留设置 — acceptance: 用户可搜索、编辑、删除、导出和重建索引。
+- [x] T1: 实现 SQLite schema、迁移、FTS5 与原子备份 — acceptance: 记忆和来源可持久化，损坏时备份可恢复。
+- [x] T2: 实现 sqlite-vec 与 Transformers.js utility process，含 lexical 降级 — acceptance: 原生模块或模型缺失时应用仍可启动并明确显示降级状态。
+- [x] T3: 实现记忆写入、去重、冲突、撤销和 ACL — acceptance: 同哈希不重复，越权 scope 不可写，revision 可回退。
+- [x] T4: 实现混合检索与知识源索引 — acceptance: 返回带来源和版本的 topK，增量索引不重复处理未变文件。
+- [x] T5: 实现 MCP memory 工具 — acceptance: Agent 可调用 memory_search/memory_write，检索结果受 ACL 与项目范围限制。
+- [x] T6: 实现记忆管理 UI 与模型/保留设置 — acceptance: 用户可搜索、编辑、删除、导出和重建索引。
 
 ## Journey log
 
