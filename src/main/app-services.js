@@ -755,6 +755,7 @@ class AppServices {
       token: settings.token,
       allowApprovals: settings.allowApprovals === true,
       approvalToken: settings.approvalToken,
+      deviceStorePath: path.join(this.userData, "runtime", "remote-devices.json"),
       logger: this.logger,
       taskService: {
         list: () => this.listTasks(),

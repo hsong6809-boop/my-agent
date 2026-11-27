@@ -134,11 +134,13 @@ class MemoryRetrieval {
     return candidates;
   }
 
-  async _vectorCandidates(query, queryEmbedding, access, allowedIds, limit, identity) {
+  async _vectorCandidates(query, queryEmbedding, access, allowedIds, limit) {
     if (!queryEmbedding || !this.store.vector.available || !this.store.hasVectorTable()) return new Map();
-    if (allowedIds.size <= 5000) {
-      const ids = [...allowedIds];
-      const placeholders = ids.map(() => "?").join(", ");
+    const ids = [...allowedIds];
+    const scored = [];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const batch = ids.slice(offset, offset + 500);
+      const placeholders = batch.map(() => "?").join(", ");
       const rows = this.store.db.prepare(`
         SELECT c.id AS chunk_id, c.memory_id, c.content AS chunk_content, c.embedding,
           m.*, ${sourceSelect("s")}
@@ -146,83 +148,33 @@ class MemoryRetrieval {
         JOIN memories m ON m.id = c.memory_id
         LEFT JOIN sources s ON s.id = m.source_id
         WHERE c.memory_id IN (${placeholders}) AND c.embedding IS NOT NULL AND ${access.sql}
-      `).all(...ids, ...access.params);
-      const scored = rows.map((row) => {
+      `).all(...batch, ...access.params);
+      for (const row of rows) {
         const vector = row.embedding instanceof Uint8Array
           ? new Float32Array(row.embedding.buffer.slice(row.embedding.byteOffset, row.embedding.byteOffset + row.embedding.byteLength))
           : new Float32Array(row.embedding);
+        if (vector.length !== queryEmbedding.length) continue;
         let dot = 0;
         let left = 0;
         let right = 0;
-        if (vector.length !== queryEmbedding.length) return { row, similarity: 0 };
         for (let i = 0; i < queryEmbedding.length; i++) {
           dot += queryEmbedding[i] * vector[i];
           left += queryEmbedding[i] * queryEmbedding[i];
           right += vector[i] * vector[i];
         }
         const similarity = left && right ? dot / (Math.sqrt(left) * Math.sqrt(right)) : 0;
-        return { row, similarity };
-      }).sort((a, b) => b.similarity - a.similarity).slice(0, limit);
-      const candidates = new Map();
-      for (const { row, similarity } of scored) {
-        addCandidate(candidates, {
-          memory: rowToMemory(row),
-          snippet: makeSnippet(row.chunk_content, query),
-          source: sourceFromJoinedRow(row),
-          lexical: 0,
-          vector: 1 / (1 + Math.max(0, 1 - similarity)),
-        });
+        scored.push({ row, similarity });
       }
-      return candidates;
     }
-    const conditions = ["embedding MATCH ?", "owner_id = ?", "tenant_id = ?"];
-    const params = [Buffer.from(queryEmbedding.buffer), identity.ownerId, identity.tenantId];
-    if (identity.agentId) {
-      conditions.push("(agent_id = '' OR agent_id = ?)");
-      params.push(identity.agentId);
-    }
-    let rows;
-    try {
-      rows = this.store.db.prepare(`
-        SELECT chunk_id, memory_id, distance
-        FROM ${this.store.vector.table}
-        WHERE ${conditions.join(" AND ")}
-        ORDER BY distance ASC
-        LIMIT ?
-      `).all(...params, limit);
-    } catch (error) {
-      this.store.vector.available = false;
-      this.store.vector.error = String(error?.message ?? error);
-      return new Map();
-    }
-
-    const authorized = rows.filter((row) => allowedIds.has(row.memory_id));
-    if (!authorized.length) return new Map();
-    const ids = [...new Set(authorized.map((row) => row.memory_id))];
-    const placeholders = ids.map(() => "?").join(", ");
-    const memories = this.store.db.prepare(`
-      SELECT m.*, ${sourceSelect("s")}
-      FROM memories m LEFT JOIN sources s ON s.id = m.source_id
-      WHERE m.id IN (${placeholders}) AND ${access.sql}
-    `).all(...ids, ...access.params);
-    const memoryRows = new Map(memories.map((row) => [row.id, row]));
-    const chunkIds = [...new Set(authorized.map((row) => row.chunk_id))];
-    const chunkPlaceholders = chunkIds.map(() => "?").join(", ");
-    const chunks = this.store.db.prepare(`SELECT id, memory_id, content FROM chunks WHERE id IN (${chunkPlaceholders})`)
-      .all(...chunkIds);
-    const chunkRows = new Map(chunks.map((row) => [row.id, row]));
-
+    scored.sort((a, b) => b.similarity - a.similarity);
     const candidates = new Map();
-    for (const row of authorized) {
-      const memoryRow = memoryRows.get(row.memory_id);
-      if (!memoryRow) continue;
-      const distance = Math.max(0, Number(row.distance) || 0);
+    for (const { row, similarity } of scored.slice(0, limit)) {
       addCandidate(candidates, {
-        memory: rowToMemory(memoryRow),
-        snippet: makeSnippet(chunkRows.get(row.chunk_id)?.content ?? memoryRow.content, query),
-        source: sourceFromJoinedRow(memoryRow),
+        memory: rowToMemory(row),
+        snippet: makeSnippet(row.chunk_content, query),
+        source: sourceFromJoinedRow(row),
         lexical: 0,
-        vector: 1 / (1 + distance),
+        vector: 1 / (1 + Math.max(0, 1 - similarity)),
       });
     }
     return candidates;
@@ -260,7 +212,7 @@ class MemoryRetrieval {
     const candidateLimit = Math.min(1000, Math.max(50, topK * this.candidateMultiplier * 10));
     const lexical = this._ftsCandidates(options.query, ftsQuery, access, candidateLimit);
     const queryEmbedding = await this._queryEmbedding(options.query);
-    const vector = await this._vectorCandidates(options.query, queryEmbedding, access, allowedIds, candidateLimit, identity);
+    const vector = await this._vectorCandidates(options.query, queryEmbedding, access, allowedIds, candidateLimit);
     for (const candidate of vector.values()) addCandidate(lexical, candidate);
 
     normalizeChannel(lexical, "lexical");

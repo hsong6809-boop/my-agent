@@ -53,17 +53,25 @@ describe("RemoteGateway", () => {
       taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
     });
     const { port } = await gateway.start();
+    const device = gateway.pairDevice("device-1", "phone");
     const denied = await request(port, "/tasks/t1/approve", {
       method: "POST",
-      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer secret", "X-Approval-Token": "approval-secret", "Content-Type": "application/json" },
       body: "{}",
     });
     expect(denied.status).toBe(403);
     const res = await request(port, "/tasks/t1/approve", {
       method: "POST",
-      headers: { Authorization: "Bearer secret", "X-Approval-Token": "approval-secret", "Content-Type": "application/json" },
+      headers: {
+        Authorization: "Bearer secret",
+        "X-Approval-Token": "approval-secret",
+        "X-Device-Id": device.id,
+        "X-Device-Token": device.token,
+        "Content-Type": "application/json",
+      },
       body: "{bad",
     });
     expect(res.status).toBe(400);
+    expect(gateway.revokeDevice(device.id)).toBe(true);
   });
 });

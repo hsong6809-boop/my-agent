@@ -34,6 +34,7 @@ class SidecarPool {
     this.environmentProvider = environmentProvider;
     this.entries = new Map();
     this.starting = new Map();
+    this.leases = new Map();
     this.activeId = null;
     this.reaper = null;
   }
@@ -53,6 +54,25 @@ class SidecarPool {
 
   peek(projectId) {
     return this.entries.get(projectId)?.sidecar ?? null;
+  }
+
+  touch(projectId) {
+    const entry = this.entries.get(projectId);
+    if (entry) entry.lastUsed = Date.now();
+  }
+
+  acquire(projectId) {
+    this.touch(projectId);
+    this.leases.set(projectId, (this.leases.get(projectId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.leases.get(projectId) ?? 1) - 1;
+      if (next <= 0) this.leases.delete(projectId);
+      else this.leases.set(projectId, next);
+      this.touch(projectId);
+    };
   }
 
   getActive() {
@@ -76,7 +96,7 @@ class SidecarPool {
     const promise = Promise.resolve().then(async () => {
       if (this.entries.size + this.starting.size >= this.max) {
         const candidates = [...this.entries.entries()]
-          .filter(([id]) => id !== this.activeId)
+          .filter(([id]) => id !== this.activeId && !this.leases.has(id))
           .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
         const victimId = candidates[0]?.[0];
         if (victimId) await this.stop(victimId);
@@ -125,6 +145,7 @@ class SidecarPool {
     if (!entry) return;
     await entry.sidecar.stop();
     this.entries.delete(projectId);
+    this.leases.delete(projectId);
     if (this.activeId === projectId) this.activeId = null;
     this.metrics?.setSidecarHealth(projectId, { state: "stopped", healthy: false });
   }
@@ -134,7 +155,7 @@ class SidecarPool {
     this.reaper = setInterval(() => {
       const cutoff = Date.now() - this.idleMs;
       for (const [id, entry] of this.entries) {
-        if (id !== this.activeId && entry.lastUsed < cutoff) {
+        if (id !== this.activeId && !this.leases.has(id) && entry.lastUsed < cutoff) {
           this.logger?.info("sidecar idle eviction", {
             event: "sidecar.idle_eviction",
             projectId: id,
@@ -161,6 +182,7 @@ class SidecarPool {
     }));
     await Promise.allSettled([...this.entries.values()].map((entry) => entry.sidecar.stop()));
     this.entries.clear();
+    this.leases.clear();
     this.activeId = null;
   }
 }

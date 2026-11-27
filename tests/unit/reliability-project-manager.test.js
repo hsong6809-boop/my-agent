@@ -1,6 +1,7 @@
 /* global describe, it, expect, vi */
 const path = require("path");
 const { ProjectManager } = require("../../src/main/project-manager");
+const { EventStream } = require("../../src/main/events");
 const { Metrics } = require("../../src/main/metrics");
 
 const project = { id: "prj_0123456789ab", name: "demo", path: process.cwd() };
@@ -52,10 +53,13 @@ function setup() {
     stopAll: vi.fn(async () => {}),
     startReaper: vi.fn(),
     configure: vi.fn(),
+    touch: vi.fn(),
+    acquire: vi.fn(() => vi.fn()),
   };
   const metrics = new Metrics();
   const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: () => true });
   manager.startEventStream = vi.fn();
+  manager.ensureEventStream = vi.fn(() => ({ stop: vi.fn(), start: vi.fn() }));
   return { manager, sidecar, sidecarB, pool, calls, metrics };
 }
 
@@ -84,12 +88,26 @@ describe("reliability project request governance", () => {
   });
 
   it("routes background task requests to their explicit project", async () => {
-    const { manager, sidecar, sidecarB } = setup();
+    const { manager, sidecar, sidecarB, pool } = setup();
     await manager.activate(project.id);
     const result = await manager.request("POST", "/session", { title: "background" }, { projectId: projectB.id });
     expect(result.ok).toBe(true);
+    expect(manager.ensureEventStream).toHaveBeenCalledWith(projectB.id);
+    expect(pool.acquire).toHaveBeenCalledWith(projectB.id);
     expect(sidecarB.request).toHaveBeenCalledWith("POST", "/session", { title: "background" }, expect.objectContaining({ projectId: projectB.id }));
     expect(sidecar.request).not.toHaveBeenCalled();
+  });
+
+  it("starts an independent event stream for background projects", () => {
+    const { manager } = setup();
+    manager.ensureEventStream = ProjectManager.prototype.ensureEventStream.bind(manager);
+    const start = vi.spyOn(EventStream.prototype, "start").mockImplementation(function () { return this; });
+    const stream = manager.ensureEventStream(projectB.id);
+    expect(stream.projectId).toBe(projectB.id);
+    expect(manager.eventStreams.get(projectB.id)).toBe(stream);
+    expect(start).toHaveBeenCalledOnce();
+    stream.stop();
+    start.mockRestore();
   });
 
   it("blocks over-budget requests before any engine call", async () => {

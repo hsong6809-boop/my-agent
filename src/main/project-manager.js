@@ -177,7 +177,10 @@ class ProjectManager {
 
   startEventStream() {
     if (!this.active) return;
-    const projectId = this.active.id;
+    this.eventStream = this.ensureEventStream(this.active.id);
+  }
+
+  ensureEventStream(projectId) {
     let stream = this.eventStreams.get(projectId);
     if (!stream) {
       stream = new EventStream({
@@ -206,8 +209,8 @@ class ProjectManager {
       });
       this.eventStreams.set(projectId, stream);
     }
-    this.eventStream = stream;
     stream.start();
+    return stream;
   }
 
   #handleEngineEvent(projectId, payload, meta) {
@@ -271,6 +274,7 @@ class ProjectManager {
     const project = context.projectId ? this.store.get(context.projectId) : this.active;
     if (!project) return requestFailure(new AppError("ENGINE_UNAVAILABLE", context.projectId ? "后台任务项目不存在" : "当前项目引擎未就绪", { status: 503 }), requestId);
     let lease;
+    let releaseLease = null;
     try {
       lease = this.budget.acquire({
         projectId: project.id,
@@ -280,6 +284,8 @@ class ProjectManager {
       });
       let sidecar = this.pool.get(project.id);
       if (!sidecar) sidecar = await this.pool.getOrCreate(project);
+      this.ensureEventStream(project.id);
+      releaseLease = this.pool.acquire?.(project.id) ?? null;
       const sessionId = sessionIdFromPath(rawPath);
       if (sessionId) await this.assertSessionOwnership(sessionId, { sidecar, project, context: { ...context, requestId } });
       if (!context.projectId && this.active?.id !== project.id) {
@@ -320,6 +326,7 @@ class ProjectManager {
       return requestFailure(err, requestId);
     } finally {
       lease?.release();
+      releaseLease?.();
     }
   }
 
