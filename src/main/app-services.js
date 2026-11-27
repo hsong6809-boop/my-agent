@@ -139,6 +139,7 @@ class AppServices {
       logger: this.logger,
       contextLimit: this.config.runtime?.contextLimit ?? 128000,
     });
+    this.taskLeases = new Map();
     this.scheduler = new Scheduler({
       store: this.taskStore,
       runner: this.runner,
@@ -253,6 +254,7 @@ class AppServices {
           if (firstProvider && firstModel) this.runner.defaultModel = { providerID: firstProvider.id, modelID: firstModel, limit: firstProvider.models[firstModel]?.limit };
         }
       }
+      for (const task of this.taskStore.list({ statuses: ["queued", "planning", "running", "waiting_permission"] })) this.ensureTaskLease(task);
       this.scheduler.start();
       this.startRetentionSweep();
       void this.embedding.start().then((status) => {
@@ -295,11 +297,36 @@ class AppServices {
     return event;
   }
 
+  ensureTaskLease(task) {
+    if (!task?.id) return;
+    if (["succeeded", "failed", "cancelled"].includes(task.status)) {
+      this.releaseTaskLease(task.id);
+      return;
+    }
+    if (!this.taskLeases.has(task.id)) {
+      const release = this.manager.pool.acquire?.(task.projectId);
+      if (release) this.taskLeases.set(task.id, release);
+    }
+  }
+
+  releaseTaskLease(taskId) {
+    const release = this.taskLeases.get(taskId);
+    if (!release) return;
+    release();
+    this.taskLeases.delete(taskId);
+  }
+
   bindEvents() {
     const forward = (source, names) => {
       for (const name of names) source.on(name, (payload) => this.emit(name, payload));
     };
-    forward(this.runner, ["task.updated", "task.removed", "task.failed", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "context.compacted", "model.routed"]);
+    for (const name of ["task.updated", "task.removed", "task.failed", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "context.compacted", "model.routed"]) {
+      this.runner.on(name, (payload) => {
+        const task = payload.task ?? this.taskStore.get(payload.taskId);
+        if (task) this.ensureTaskLease(task);
+        this.emit(name, payload);
+      });
+    }
     forward(this.scheduler, ["schedule.registered", "schedule.triggered", "task.queued"]);
     forward(this.orchestrator, ["subagent.created", "subagent.updated", "subagent.succeeded", "subagent.failed", "subagent.cancelled", "subagent.retried"]);
   }
@@ -347,6 +374,7 @@ class AppServices {
       },
       trigger: input.trigger ?? { type: "manual" },
     });
+    this.ensureTaskLease(task);
     if (task.trigger?.type === "cron") {
       this.scheduler.register({ name: task.id, projectId: task.projectId, trigger: task.trigger, task: { title: task.title, goal: task.goal, budget: task.budget } });
     } else {
@@ -366,6 +394,7 @@ class AppServices {
       task = this.taskStore.update(id, (current) => transitionTask(current, "queued"));
       this.scheduler.enqueue(id);
     } else throw new AppError("INVALID_TASK_ACTION", "不支持的任务操作", { status: 400 });
+    this.ensureTaskLease(task);
     this.emit("task.updated", { task: toUiTask(task) });
     return toUiTask(task);
   }
@@ -377,6 +406,7 @@ class AppServices {
     const raw = this.taskStore.storage.read();
     raw.tasks = raw.tasks.filter((item) => item.id !== id);
     this.taskStore.storage.write(raw);
+    this.releaseTaskLease(id);
     this.emit("task.removed", { taskId: id });
     return { ok: true };
   }
@@ -806,6 +836,8 @@ class AppServices {
     if (this.closed) return;
     this.closed = true;
     if (this.retentionTimer) clearInterval(this.retentionTimer);
+    for (const release of this.taskLeases.values()) release();
+    this.taskLeases.clear();
     await this.scheduler.stop({ drain: false });
     this.orchestrator.close();
     this.runner.close();

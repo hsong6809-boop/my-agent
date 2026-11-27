@@ -1,4 +1,5 @@
 /* global describe, it, expect, vi */
+const fs = require("fs");
 const path = require("path");
 const { ProjectManager } = require("../../src/main/project-manager");
 const { EventStream } = require("../../src/main/events");
@@ -108,6 +109,17 @@ describe("reliability project request governance", () => {
     expect(start).toHaveBeenCalledOnce();
     stream.stop();
     start.mockRestore();
+  });
+
+  it("keeps background event streams alive when switching projects", async () => {
+    const { manager } = setup();
+    const background = { stop: vi.fn(), start: vi.fn() };
+    manager.eventStreams.set(project.id, background);
+    manager.eventStream = background;
+    const exists = vi.spyOn(fs, "existsSync").mockReturnValue(true);
+    await manager.activate(projectB.id);
+    expect(background.stop).not.toHaveBeenCalled();
+    exists.mockRestore();
   });
 
   it("blocks over-budget requests before any engine call", async () => {

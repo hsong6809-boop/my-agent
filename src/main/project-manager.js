@@ -161,8 +161,6 @@ class ProjectManager {
     }
 
     const sequence = ++this.activationSeq;
-    this.eventStream?.stop();
-    this.eventStream = null;
     await this.pool.activate(project);
     if (sequence !== this.activationSeq) return this.snapshot();
     this.active = project;

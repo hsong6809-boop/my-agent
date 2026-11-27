@@ -43,6 +43,12 @@ describe("RemoteGateway", () => {
       body: "{}",
     });
     expect(res.status).toBe(403);
+    const pair = await request(port, "/devices", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "device-1" }),
+    });
+    expect(pair.status).toBe(403);
   });
 
   it("requires a separate approval token and rejects invalid json", async () => {
@@ -53,7 +59,13 @@ describe("RemoteGateway", () => {
       taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
     });
     const { port } = await gateway.start();
-    const device = gateway.pairDevice("device-1", "phone");
+    const paired = await request(port, "/devices", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "X-Approval-Token": "approval-secret", "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "device-1", name: "phone" }),
+    });
+    expect(paired.status).toBe(200);
+    const device = await paired.json();
     const denied = await request(port, "/tasks/t1/approve", {
       method: "POST",
       headers: { Authorization: "Bearer secret", "X-Approval-Token": "approval-secret", "Content-Type": "application/json" },

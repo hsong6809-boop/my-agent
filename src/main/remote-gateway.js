@@ -86,6 +86,7 @@ class RemoteGateway {
 
   pairDevice(deviceId, name = "") {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(deviceId)) throw new Error("deviceId 不合法");
+    if (!this.devices.has(deviceId) && this.devices.size >= 10) throw new Error("设备数量已达上限");
     const device = {
       id: deviceId,
       name: String(name).slice(0, 100),
@@ -101,6 +102,10 @@ class RemoteGateway {
     const removed = this.devices.delete(deviceId);
     this.deviceStore?.write({ version: 1, devices: [...this.devices.values()] });
     return removed;
+  }
+
+  isAdmin(req) {
+    return this.allowApprovals && Boolean(this.approvalToken) && safeEqual(req.headers["x-approval-token"] || "", this.approvalToken);
   }
 
   async handle(req, res) {
@@ -127,12 +132,22 @@ class RemoteGateway {
         return;
       }
       if (req.method === "POST" && url.pathname === "/devices") {
+        if (!this.isAdmin(req)) {
+          res.writeHead(403);
+          res.end(JSON.stringify({ error: "设备管理需要管理员令牌" }));
+          return;
+        }
         const body = await readJson(req);
         res.end(JSON.stringify(this.pairDevice(body.deviceId, body.name)));
         return;
       }
       const deviceMatch = /^\/devices\/([^/]+)$/.exec(url.pathname);
       if (req.method === "DELETE" && deviceMatch) {
+        if (!this.isAdmin(req)) {
+          res.writeHead(403);
+          res.end(JSON.stringify({ error: "设备管理需要管理员令牌" }));
+          return;
+        }
         res.end(JSON.stringify({ ok: this.revokeDevice(deviceMatch[1]) }));
         return;
       }
