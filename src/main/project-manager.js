@@ -83,6 +83,11 @@ class ProjectManager {
     this.active = null;
     this.eventStream = null;
     this.eventStreams = new Map();
+    this.pool.on?.("stopped", (projectId) => {
+      if (this.active?.id === projectId) return;
+      this.eventStreams.get(projectId)?.stop();
+      this.eventStreams.delete(projectId);
+    });
     this.sessionOwnership = new Map();
     this.readyPromise = null;
     this.activationSeq = 0;

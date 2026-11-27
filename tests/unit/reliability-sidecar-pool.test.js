@@ -6,13 +6,23 @@ function fakeSidecar() {
     stopped: false,
     port: 1,
     start: async () => {},
-    stop: async () => { this.stopped = true; this.healthy = false; },
-    ensureRunning: async () => { this.healthy = true; },
-    snapshot: () => ({ state: this.healthy ? "running" : "stopped", healthy: this.healthy }),
+    stop: async function () { this.stopped = true; this.healthy = false; },
+    ensureRunning: async function () { this.healthy = true; },
+    snapshot() { return { state: this.healthy ? "running" : "stopped", healthy: this.healthy }; },
   };
 }
 
 describe("SidecarPool leases", () => {
+  it("emits a lifecycle event when a sidecar stops", async () => {
+    const pool = new SidecarPool({ max: 1, sidecarFactory: () => fakeSidecar() });
+    const project = { id: "a", name: "a", path: process.cwd() };
+    await pool.getOrCreate(project);
+    const stopped = vi.fn();
+    pool.on("stopped", stopped);
+    await pool.stop("a");
+    expect(stopped).toHaveBeenCalledWith("a");
+  });
+
   it("does not evict a sidecar while a background request holds a lease", async () => {
     const pool = new SidecarPool({ max: 1, sidecarFactory: () => fakeSidecar() });
     const projectA = { id: "a", name: "a", path: process.cwd() };

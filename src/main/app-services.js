@@ -299,7 +299,7 @@ class AppServices {
 
   ensureTaskLease(task) {
     if (!task?.id) return;
-    if (["succeeded", "failed", "cancelled"].includes(task.status)) {
+    if (["succeeded", "failed", "cancelled", "paused"].includes(task.status)) {
       this.releaseTaskLease(task.id);
       return;
     }
@@ -320,25 +320,33 @@ class AppServices {
     const forward = (source, names) => {
       for (const name of names) source.on(name, (payload) => this.emit(name, payload));
     };
-    for (const name of ["task.updated", "task.removed", "task.failed", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "context.compacted", "model.routed"]) {
+    for (const name of ["task.updated", "task.removed", "task.failed", "task.cancelled", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "context.compacted", "model.routed"]) {
       this.runner.on(name, (payload) => {
         const task = payload.task ?? this.taskStore.get(payload.taskId);
         if (task) this.ensureTaskLease(task);
         this.emit(name, payload);
       });
     }
-    forward(this.scheduler, ["schedule.registered", "schedule.triggered", "task.queued"]);
+    forward(this.scheduler, ["schedule.registered", "schedule.triggered"]);
+    this.scheduler.on("task.queued", (payload) => {
+      const task = this.taskStore.get(payload.taskId);
+      if (task) this.ensureTaskLease(task);
+      this.emit("task.queued", payload);
+    });
     forward(this.orchestrator, ["subagent.created", "subagent.updated", "subagent.succeeded", "subagent.failed", "subagent.cancelled", "subagent.retried"]);
   }
 
   async restartActiveSidecar() {
     const project = this.manager.activeProject;
     if (!project) return;
+    const tasks = this.taskStore.list({ projectId: project.id }).filter((task) => ["queued", "planning", "running", "waiting_permission"].includes(task.status));
+    for (const task of tasks) this.releaseTaskLease(task.id);
     await this.manager.pool.stop(project.id);
     this.manager.eventStream?.stop();
     this.manager.eventStream = null;
     this.manager.active = null;
     await this.manager.activate(project.id);
+    for (const task of tasks) this.ensureTaskLease(this.taskStore.get(task.id) ?? task);
   }
 
   projectEnvironment(_projectId) {

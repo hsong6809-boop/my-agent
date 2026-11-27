@@ -1,7 +1,8 @@
+const { EventEmitter } = require("events");
 const { Sidecar } = require("./sidecar");
 const { createDefaultConfig, getConfigStore } = require("./config-store");
 
-class SidecarPool {
+class SidecarPool extends EventEmitter {
   /**
    * @param {object} options
    * @param {number} [options.max]
@@ -23,6 +24,7 @@ class SidecarPool {
     sidecarFactory = null,
     environmentProvider = null,
   } = {}) {
+    super();
     const resolved = config ?? getConfigStore()?.read() ?? createDefaultConfig();
     this.max = max ?? resolved.sidecar.poolSize;
     this.idleMs = idleMs ?? resolved.sidecar.idleMs;
@@ -138,7 +140,10 @@ class SidecarPool {
       void pending.then(async (sidecar) => {
         await sidecar.stop();
         const current = this.entries.get(projectId);
-        if (current?.sidecar === sidecar) this.entries.delete(projectId);
+        if (current?.sidecar === sidecar) {
+          this.entries.delete(projectId);
+          this.emit("stopped", projectId);
+        }
       }).catch(() => {});
     }
     const entry = this.entries.get(projectId);
@@ -148,6 +153,7 @@ class SidecarPool {
     this.leases.delete(projectId);
     if (this.activeId === projectId) this.activeId = null;
     this.metrics?.setSidecarHealth(projectId, { state: "stopped", healthy: false });
+    this.emit("stopped", projectId);
   }
 
   startReaper() {

@@ -1,6 +1,7 @@
 /* global describe, it, expect, vi */
 const fs = require("fs");
 const path = require("path");
+const { EventEmitter } = require("events");
 const { ProjectManager } = require("../../src/main/project-manager");
 const { EventStream } = require("../../src/main/events");
 const { Metrics } = require("../../src/main/metrics");
@@ -44,7 +45,7 @@ function setup() {
     snapshot: () => ({ state: "running", healthy: true }),
     request: vi.fn(async () => ({ ok: true, status: 200, data: [] })),
   };
-  const pool = {
+  const pool = Object.assign(new EventEmitter(), {
     get: vi.fn((id) => id === projectB.id ? sidecarB : sidecar),
     peek: vi.fn((id) => id === projectB.id ? sidecarB : sidecar),
     getOrCreate: vi.fn(async (item) => item.id === projectB.id ? sidecarB : sidecar),
@@ -56,7 +57,7 @@ function setup() {
     configure: vi.fn(),
     touch: vi.fn(),
     acquire: vi.fn(() => vi.fn()),
-  };
+  });
   const metrics = new Metrics();
   const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: () => true });
   manager.startEventStream = vi.fn();
@@ -120,6 +121,15 @@ describe("reliability project request governance", () => {
     await manager.activate(projectB.id);
     expect(background.stop).not.toHaveBeenCalled();
     exists.mockRestore();
+  });
+
+  it("stops a background event stream when its sidecar is evicted", () => {
+    const { manager, pool } = setup();
+    const stream = { stop: vi.fn(), start: vi.fn() };
+    manager.eventStreams.set(projectB.id, stream);
+    pool.emit("stopped", projectB.id);
+    expect(stream.stop).toHaveBeenCalledOnce();
+    expect(manager.eventStreams.has(projectB.id)).toBe(false);
   });
 
   it("blocks over-budget requests before any engine call", async () => {

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Bot, GitBranch, StopCircle } from "lucide-react";
+import { Bot, GitBranch, StopCircle, ExternalLink } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import type { SubagentInfo, SubagentRun } from "@/lib/runtime-types";
 
 export function AgentsPage() {
   const sessionId = useApp((s) => s.sessionId);
+  const projectId = useApp((s) => s.projectId);
+  const openSessionIn = useApp((s) => s.openSessionIn);
   const [agents, setAgents] = useState<SubagentInfo[]>([]);
   const [runs, setRuns] = useState<SubagentRun[]>([]);
   const [agentName, setAgentName] = useState("");
@@ -55,7 +57,7 @@ export function AgentsPage() {
           {runs.map((run) => (
             <div key={run.id} className="flex items-start gap-3 rounded-xl border border-border bg-background p-3">
               <Bot className="mt-0.5 size-4 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1"><div className="flex items-center gap-2 text-[12.5px]"><span className="font-mono font-medium">{run.agentName}</span><span className="text-[10.5px] text-muted-foreground">{run.status}</span></div><p className="mt-1 line-clamp-2 text-[12px] text-muted-foreground">{run.prompt}</p><div className="mt-1.5 text-[10.5px] text-muted-foreground">{run.usage.tokens} tokens · ${run.usage.cost.toFixed(3)}</div></div>
+              <div className="min-w-0 flex-1"><div className="flex items-center gap-2 text-[12.5px]"><span className="font-mono font-medium">{run.agentName}</span><span className="text-[10.5px] text-muted-foreground">{run.status}</span>{run.childSessionId && projectId && <button onClick={() => void openSessionIn(projectId, run.childSessionId)} className="ml-auto flex items-center gap-1 text-[10.5px] text-brand hover:underline">查看子会话<ExternalLink className="size-3" /></button>}</div><p className="mt-1 line-clamp-2 text-[12px] text-muted-foreground">{run.prompt}</p><div className="mt-1.5 text-[10.5px] text-muted-foreground">{run.usage.tokens} tokens · ${run.usage.cost.toFixed(3)}</div></div>
               {!["succeeded", "failed", "cancelled"].includes(run.status) && (
                 <button
                   title="取消"
