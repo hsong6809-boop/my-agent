@@ -1,85 +1,545 @@
 const net = require("net");
+const crypto = require("crypto");
 const { spawn, execFile } = require("child_process");
 const {
   DEFAULT_OPENCODE_CLI,
   SIDECAR_POLL_INTERVAL_MS,
   SIDECAR_READY_TIMEOUT_MS,
+  SIDECAR_REQUEST_TIMEOUT_MS,
+  SIDECAR_RESPONSE_MAX_BYTES,
+  SIDECAR_GET_MAX_RETRIES,
+  SIDECAR_RESTART_BASE_MS,
+  SIDECAR_RESTART_MAX_MS,
+  IPC_MAX_BODY_BYTES,
 } = require("../shared/constants");
+const { AppError, normalizeError } = require("./lib/errors");
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const silentLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = /** @type {import("net").AddressInfo} */ (server.address());
+      server.close(() => resolve(port));
     });
   });
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function failureResult(err, requestId, fallbackStatus = 0) {
+  const error = normalizeError(err);
+  const status = error.status === 500 ? fallbackStatus || 500 : error.status;
+  return {
+    ok: false,
+    status,
+    data: error.message,
+    error: {
+      code: error.code,
+      message: error.message,
+      status,
+      details: error.details,
+      requestId: error.requestId ?? requestId,
+    },
+  };
+}
 
 class Sidecar {
-  constructor({ exe = DEFAULT_OPENCODE_CLI, cwd } = {}) {
+  /**
+   * @param {object} options
+   * @param {string} [options.exe]
+   * @param {string} [options.cwd]
+   * @param {Record<string, *>} [options.config]
+   * @param {import("./lib/logger").LoggerLike} [options.logger]
+   * @param {*} [options.metrics]
+   * @param {string | null} [options.projectId]
+   * @param {Record<string, string | undefined>} [options.environment]
+   * @param {typeof spawn} [options.spawnImpl]
+   * @param {typeof fetch} [options.fetchImpl]
+   * @param {(ms: number) => Promise<void>} [options.sleepImpl]
+   * @param {((child: import("child_process").ChildProcess) => void) | null} [options.killImpl]
+   */
+  constructor({
+    exe = DEFAULT_OPENCODE_CLI,
+    cwd,
+    config = {},
+    logger = silentLogger,
+    metrics = null,
+    projectId = null,
+    environment = {},
+    spawnImpl = spawn,
+    fetchImpl = globalThis.fetch,
+    sleepImpl = sleep,
+    killImpl = null,
+  } = {}) {
     this.exe = exe;
     this.cwd = cwd;
+    this.config = { ...config };
+    this.logger = logger;
+    this.metrics = metrics;
+    this.projectId = projectId;
+    this.environment = { ...environment };
+    this.spawnImpl = spawnImpl;
+    this.fetchImpl = fetchImpl;
+    this.sleepImpl = sleepImpl;
+    this.killImpl = killImpl;
     this.port = 0;
     this.child = null;
+    this.childGeneration = 0;
+    this.generation = 0;
+    this.state = "stopped";
+    /** @type {Record<string, *> | null} */
+    this.exitReason = null;
+    this.restartAttempt = 0;
+    this.startPromise = null;
+    this.stopPromise = null;
+    this.restartTimer = null;
+    this.restartPromise = null;
+    this.resolveRestart = null;
+    this.rejectRestart = null;
+    this.stopping = false;
+    this.password = crypto.randomBytes(24).toString("base64url");
   }
 
   get baseUrl() {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  async start() {
-    if (this.child) return this.port;
+  get healthy() {
+    return this.state === "running" && Boolean(this.child) && !this.child.killed && this.child.exitCode === null;
+  }
+
+  get authHeaders() {
+    const credentials = Buffer.from(`opencode:${this.password}`, "utf8").toString("base64");
+    return { Authorization: `Basic ${credentials}` };
+  }
+
+  snapshot() {
+    return {
+      state: this.state,
+      generation: this.generation,
+      exitReason: this.exitReason,
+      restartAttempt: this.restartAttempt,
+      healthy: this.healthy,
+      port: this.port,
+    };
+  }
+
+  start() {
+    return this.ensureRunning();
+  }
+
+  ensureRunning() {
+    if (this.healthy) return Promise.resolve(this.port);
+    if (this.stopping) {
+      return Promise.reject(new AppError("SIDECAR_STOPPING", "sidecar 正在停止", { status: 503 }));
+    }
+    if (this.stopPromise) this.stopPromise = null;
+    if (this.startPromise) return this.startPromise;
+    if (this.restartTimer && this.restartPromise) return this.restartPromise;
+    const promise = this.#spawnAndReady().finally(() => {
+      if (this.startPromise === promise) this.startPromise = null;
+    });
+    this.startPromise = promise;
+    return promise;
+  }
+
+  async #spawnAndReady() {
+    if (this.stopping) throw new AppError("SIDECAR_STOPPING", "sidecar 正在停止", { status: 503 });
+    const generation = ++this.generation;
+    this.state = "starting";
+    this.exitReason = null;
     this.port = await findFreePort();
-    this.child = spawn(
+    if (this.stopping || generation !== this.generation) {
+      throw new AppError("SIDECAR_STOPPING", "sidecar 启动已取消", { status: 503 });
+    }
+
+    const child = this.spawnImpl(
       this.exe,
       ["serve", "--port", String(this.port), "--hostname", "127.0.0.1"],
-      { cwd: this.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+      {
+        cwd: this.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, ...this.environment, OPENCODE_SERVER_PASSWORD: this.password },
+      },
     );
-    this.child.stderr.on("data", (d) => process.stderr.write(`[sidecar] ${d}`));
-    this.child.on("exit", (code) => {
-      console.log(`[sidecar] exited ${code}`);
+    this.child = child;
+    this.childGeneration = generation;
+    /** @type {Error | null} */
+    let spawnError = null;
+    let exited = false;
+
+    child.on("error", (err) => {
+      if (this.child !== child) return;
+      spawnError = err;
+      this.logger.error("sidecar spawn failed", {
+        event: "sidecar.spawn_failed",
+        projectId: this.projectId,
+        generation,
+        error: err.message,
+      });
+      if (this.state === "running") this.#handleConnectionFailure(err, generation);
+    });
+    child.stderr?.on("data", (chunk) => {
+      const text = String(chunk).trim();
+      if (text) this.logger.warn("sidecar stderr", {
+        event: "sidecar.stderr",
+        projectId: this.projectId,
+        generation,
+        detail: text.slice(0, 2000),
+      });
+    });
+    child.on("exit", (code, signal) => {
+      if (this.child !== child) return;
       this.child = null;
+      const wasRunning = this.state === "running";
+      const reason = { type: "exit", code, signal, generation };
+      this.exitReason = reason;
+      exited = true;
+      if (this.stopping || this.state === "stopping") {
+        this.state = "stopped";
+        this.#updateHealth();
+        return;
+      }
+      this.state = "failed";
+      this.logger.error("sidecar exited", {
+        event: "sidecar.exit",
+        projectId: this.projectId,
+        generation,
+        status: code ?? 0,
+        reason: signal ?? String(code),
+      });
+      this.#updateHealth();
+      if (wasRunning || this.restartAttempt > 0) this.#scheduleRestart(reason);
     });
 
-    const deadline = Date.now() + SIDECAR_READY_TIMEOUT_MS;
+    const timeoutMs = this.config.readyTimeoutMs ?? SIDECAR_READY_TIMEOUT_MS;
+    const pollMs = this.config.pollIntervalMs ?? SIDECAR_POLL_INTERVAL_MS;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (this.stopping || generation !== this.generation || this.child !== child) {
+        throw new AppError("SIDECAR_STOPPING", "sidecar 启动已取消", { status: 503 });
+      }
+      if (spawnError) {
+        this.state = "failed";
+        this.exitReason = { type: "spawn-error", message: spawnError.message, generation };
+        this.child = null;
+        this.#updateHealth();
+        throw new AppError("SIDECAR_START_FAILED", `无法启动 opencode（${this.exe}）：${spawnError.message}`, { status: 503 });
+      }
+      if (exited) {
+        this.state = "failed";
+        this.exitReason ??= { type: "early-exit", generation };
+        this.#updateHealth();
+        throw new AppError("SIDECAR_START_FAILED", "opencode 在就绪前退出", {
+          status: 503,
+          details: this.exitReason,
+        });
+      }
       try {
-        const res = await fetch(`${this.baseUrl}/provider`);
-        if (res.ok) return this.port;
+        const ready = await this.#probe(generation);
+        if (ready) {
+          this.state = "running";
+          this.restartAttempt = 0;
+          this.logger.info("sidecar ready", {
+            event: "sidecar.ready",
+            projectId: this.projectId,
+            generation,
+            status: 200,
+            port: this.port,
+          });
+          this.#updateHealth();
+          return this.port;
+        }
       } catch {}
-      await sleep(SIDECAR_POLL_INTERVAL_MS);
+      await this.sleepImpl(pollMs);
     }
-    throw new Error("sidecar 启动超时");
+
+    this.state = "failed";
+    this.exitReason = { type: "start-timeout", timeoutMs, generation };
+    this.#killCurrentChild();
+    this.#updateHealth();
+    throw new AppError("SIDECAR_START_TIMEOUT", `opencode 启动超时（${timeoutMs}ms 内未就绪）`, { status: 503 });
   }
 
-  stop() {
-    if (!this.child) return;
-    execFile("taskkill", ["/PID", String(this.child.pid), "/T", "/F"], () => {});
-    this.child = null;
-  }
-
-  async request(method = "GET", path, body) {
+  async #probe(generation) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(2000, this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS));
     try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method,
-        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
+      const response = await this.fetchImpl(`${this.baseUrl}/provider`, {
+        method: "GET",
+        headers: { ...this.authHeaders, Accept: "application/json" },
+        signal: controller.signal,
+        redirect: "error",
       });
-      const text = await res.text();
-      let data = text;
-      try {
-        data = JSON.parse(text);
-      } catch {}
-      return { ok: res.ok, status: res.status, data };
+      await response.body?.cancel?.();
+      return generation === this.generation && response.ok;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #killCurrentChild() {
+    const child = this.child;
+    if (!child) return;
+    this.child = null;
+    try {
+      if (this.killImpl) this.killImpl(child);
+      else if (process.platform === "win32") {
+        execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {});
+      } else child.kill("SIGKILL");
+    } catch {}
+  }
+
+  #handleConnectionFailure(err, generation) {
+    if (this.stopping || generation !== this.generation || this.state !== "running") return;
+    this.state = "failed";
+    this.exitReason = { type: "connection", message: String(err?.message ?? err), generation };
+    this.#killCurrentChild();
+    this.#updateHealth();
+    this.#scheduleRestart(this.exitReason);
+  }
+
+  #scheduleRestart(reason) {
+    if (this.stopping || this.restartTimer) return;
+    const base = this.config.restartBaseMs ?? SIDECAR_RESTART_BASE_MS;
+    const max = this.config.restartMaxMs ?? SIDECAR_RESTART_MAX_MS;
+    const delay = Math.min(base * 2 ** this.restartAttempt, max);
+    this.restartAttempt += 1;
+    if (!this.restartPromise) {
+      this.restartPromise = new Promise((resolve, reject) => {
+        this.resolveRestart = resolve;
+        this.rejectRestart = reject;
+      });
+      void this.restartPromise.catch(() => {});
+    }
+    this.logger.warn("sidecar restart scheduled", {
+      event: "sidecar.restart_scheduled",
+      projectId: this.projectId,
+      generation: this.generation,
+      durationMs: delay,
+      reason,
+    });
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.ensureRunning().then(
+        () => {
+          this.restartPromise = null;
+          this.resolveRestart?.(this.port);
+          this.resolveRestart = null;
+          this.rejectRestart = null;
+        },
+        (err) => {
+          this.state = "failed";
+          this.#updateHealth();
+          this.logger.error("sidecar restart failed", {
+            event: "sidecar.restart_failed",
+            projectId: this.projectId,
+            generation: this.generation,
+            error: err.message,
+          });
+          this.#scheduleRestart(err.message);
+        },
+      );
+    }, delay);
+    this.restartTimer.unref?.();
+  }
+
+  async stop() {
+    if (this.stopPromise) return this.stopPromise;
+    this.stopping = true;
+    this.state = "stopping";
+    this.generation += 1;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.rejectRestart?.(new AppError("SIDECAR_STOPPED", "sidecar 已停止", { status: 503 }));
+    this.restartPromise = null;
+    this.resolveRestart = null;
+    this.rejectRestart = null;
+    this.#killCurrentChild();
+    const pending = this.startPromise;
+    this.stopPromise = (async () => {
+      if (pending) await pending.catch(() => {});
+      this.state = "stopped";
+      this.stopping = false;
+      this.#updateHealth();
+    })();
+    return this.stopPromise;
+  }
+
+  #updateHealth() {
+    this.metrics?.setSidecarHealth(this.projectId, this.snapshot());
+  }
+
+  async #readResponse(response, maxBytes) {
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel?.();
+      throw new AppError("RESPONSE_TOO_LARGE", "sidecar 响应超过大小上限", {
+        status: 413,
+        details: { limit: maxBytes },
+      });
+    }
+    if (!response.body?.getReader) {
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > maxBytes) {
+        throw new AppError("RESPONSE_TOO_LARGE", "sidecar 响应超过大小上限", { status: 413 });
+      }
+      return text;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new AppError("RESPONSE_TOO_LARGE", "sidecar 响应超过大小上限", {
+            status: 413,
+            details: { limit: maxBytes },
+          });
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+      return text;
+    } finally {
+      reader.releaseLock?.();
+    }
+  }
+
+  /** @param {Record<string, *>} [options] */
+  async request(method = "GET", path, body, options = {}) {
+    const startedAt = Date.now();
+    const normalizedMethod = String(method).toUpperCase();
+    const requestId = options.requestId ?? crypto.randomUUID();
+    const log = this.logger.child({
+      requestId,
+      traceId: options.traceId,
+      projectId: options.projectId ?? this.projectId,
+      sessionId: options.sessionId,
+      windowId: options.windowId,
+    });
+    log.debug("sidecar request", { event: "sidecar.request", method: normalizedMethod, path });
+    try {
+      if (!this.healthy) await this.ensureRunning();
+      const serializedBody = body === undefined ? undefined : JSON.stringify(body);
+      if (serializedBody !== undefined && Buffer.byteLength(serializedBody, "utf8") > (options.maxBodyBytes ?? IPC_MAX_BODY_BYTES)) {
+        throw new AppError("BODY_TOO_LARGE", "sidecar 请求体超过大小上限", { status: 413 });
+      }
+      const maxRetries = normalizedMethod === "GET" ? (this.config.getMaxRetries ?? SIDECAR_GET_MAX_RETRIES) : 0;
+      const timeoutMs = options.timeoutMs ?? this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
+      const deadline = startedAt + timeoutMs;
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) {
+          return failureResult(new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", {
+            status: 408,
+            details: { timeoutMs },
+          }), requestId);
+        }
+        if (!this.healthy) await this.ensureRunning();
+        const generation = this.generation;
+        let responseStatus = 0;
+        const controller = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, Math.max(1, deadline - Date.now()));
+        const onExternalAbort = () => controller.abort();
+        if (options.signal?.aborted) controller.abort();
+        else options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+        try {
+          const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+            method: normalizedMethod,
+            headers: {
+              ...(options.headers ?? {}),
+              ...this.authHeaders,
+              Accept: "application/json",
+              ...(serializedBody === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+            body: serializedBody,
+            signal: controller.signal,
+            redirect: "error",
+          });
+          responseStatus = response.status;
+          const maxBytes = options.responseMaxBytes ?? this.config.responseMaxBytes ?? SIDECAR_RESPONSE_MAX_BYTES;
+          const text = await this.#readResponse(response, maxBytes);
+          let data = text;
+          try {
+            data = JSON.parse(text);
+          } catch {}
+          const retryable = normalizedMethod === "GET" && attempt < maxRetries && (response.status === 429 || response.status >= 500);
+          if (!retryable) {
+            log.info("sidecar response", {
+              event: "sidecar.response",
+              durationMs: Date.now() - startedAt,
+              status: response.status,
+              generation,
+              retries: attempt,
+            });
+            return { ok: response.ok, status: response.status, data, requestId, generation, retries: attempt };
+          }
+        } catch (err) {
+          if (options.signal?.aborted) {
+            return failureResult(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }), requestId);
+          }
+          if (timedOut) {
+            return failureResult(new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", {
+              status: 408,
+              details: { timeoutMs },
+            }), requestId);
+          }
+          if (err instanceof AppError && err.status === 413) throw err;
+          const connectionFailed = generation !== this.generation || !this.healthy || err?.name === "TypeError";
+          if (attempt < maxRetries) {
+            this.metrics?.incrementRetry({ requestId, projectId: this.projectId, method: normalizedMethod });
+            log.warn("sidecar GET retry", {
+              event: "sidecar.retry",
+              method: normalizedMethod,
+              status: 0,
+              attempt: attempt + 1,
+              error: err.message,
+            });
+            await this.sleepImpl(Math.max(0, Math.min(100 * 2 ** attempt, 2000, deadline - Date.now())));
+            continue;
+          }
+          if (connectionFailed) this.#handleConnectionFailure(err, generation);
+          throw err;
+        } finally {
+          clearTimeout(timer);
+          options.signal?.removeEventListener("abort", onExternalAbort);
+        }
+
+        this.metrics?.incrementRetry({ requestId, projectId: this.projectId, method: normalizedMethod });
+        log.warn("sidecar GET retry", {
+          event: "sidecar.retry",
+          method: normalizedMethod,
+          status: responseStatus,
+          attempt: attempt + 1,
+        });
+        await this.sleepImpl(Math.max(0, Math.min(100 * 2 ** attempt, 2000, deadline - Date.now())));
+      }
+      throw new AppError("SIDECAR_REQUEST_FAILED", "sidecar 请求失败", { status: 502 });
     } catch (err) {
-      return { ok: false, status: 0, data: String(err) };
+      const result = failureResult(err, requestId, 502);
+      log.error("sidecar request failed", {
+        event: "sidecar.request_failed",
+        durationMs: Date.now() - startedAt,
+        status: result.status,
+        error: err.message,
+      });
+      return result;
     }
   }
 }
 
-module.exports = { Sidecar };
+module.exports = { Sidecar, findFreePort };

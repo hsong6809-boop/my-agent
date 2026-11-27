@@ -1,0 +1,77 @@
+import { useEffect, useState } from "react";
+import { Bot, GitBranch, StopCircle } from "lucide-react";
+import { useApp } from "@/store/app-store";
+import type { SubagentInfo, SubagentRun } from "@/lib/runtime-types";
+
+export function AgentsPage() {
+  const sessionId = useApp((s) => s.sessionId);
+  const [agents, setAgents] = useState<SubagentInfo[]>([]);
+  const [runs, setRuns] = useState<SubagentRun[]>([]);
+  const [agentName, setAgentName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const [nextAgents, nextRuns] = await Promise.all([window.agent.listSubagents(), window.agent.listSubagentRuns()]);
+      setAgents(nextAgents);
+      setRuns(nextRuns);
+      setAgentName((prev) => prev || nextAgents[0]?.name || "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
+
+  const delegate = async () => {
+    if (!sessionId || !agentName || !prompt.trim()) return;
+    try {
+      const run = await window.agent.delegateTask({ parentSessionId: sessionId, agentName, prompt: prompt.trim() });
+      setRuns((prev) => [run, ...prev]);
+      setPrompt("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[900px] px-8 py-6">
+        <h1 className="text-[17px] font-semibold tracking-tight">子 Agent</h1>
+        <p className="mb-5 mt-1 text-[12.5px] text-muted-foreground">委派独立任务，查看子会话并汇总成本。</p>
+        {error && <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12.5px] text-destructive">{error}</div>}
+
+        <div className="rounded-xl border border-border bg-background p-4">
+          <div className="mb-2 flex items-center gap-2 text-[13px] font-medium"><GitBranch className="size-4 text-brand" />委派任务</div>
+          <select value={agentName} onChange={(e) => setAgentName(e.target.value)} className="mb-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-[13px] outline-none">
+            {agents.map((agent) => <option key={agent.name} value={agent.name}>{agent.name} — {agent.description ?? "子 Agent"}</option>)}
+          </select>
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} placeholder="子任务目标与交付要求" className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-[13px] outline-none focus:border-brand/50" />
+          <div className="mt-2 text-right"><button disabled={!sessionId || !agentName || !prompt.trim()} onClick={() => void delegate()} className="rounded-lg bg-primary px-3 py-1.5 text-[12.5px] text-primary-foreground disabled:opacity-40">开始委派</button></div>
+        </div>
+
+        <div className="mt-5 space-y-2">
+          {runs.map((run) => (
+            <div key={run.id} className="flex items-start gap-3 rounded-xl border border-border bg-background p-3">
+              <Bot className="mt-0.5 size-4 shrink-0 text-brand" />
+              <div className="min-w-0 flex-1"><div className="flex items-center gap-2 text-[12.5px]"><span className="font-mono font-medium">{run.agentName}</span><span className="text-[10.5px] text-muted-foreground">{run.status}</span></div><p className="mt-1 line-clamp-2 text-[12px] text-muted-foreground">{run.prompt}</p><div className="mt-1.5 text-[10.5px] text-muted-foreground">{run.usage.tokens} tokens · ${run.usage.cost.toFixed(3)}</div></div>
+              {!["succeeded", "failed", "cancelled"].includes(run.status) && (
+                <button
+                  title="取消"
+                  onClick={async () => {
+                    const updated = await window.agent.cancelSubagent(run.id);
+                    setRuns((prev) => prev.map((item) => item.id === run.id ? updated : item));
+                  }}
+                  className="rounded-md p-1 text-muted-foreground hover:text-destructive"
+                >
+                  <StopCircle className="size-3.5" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -5,3 +5,9 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+release*/
+coverage/
+test-results/
+playwright-report/
+sbom.json
+.worktrees/

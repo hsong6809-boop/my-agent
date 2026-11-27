@@ -1,11 +1,307 @@
-const { ipcMain } = require("electron");
+const crypto = require("crypto");
+const { ipcMain, dialog } = require("electron");
+const fs = require("fs");
 const { IPC } = require("../shared/constants");
+const {
+  DEFAULT_LIMITS,
+  validateEngineRequest,
+  validateProjectId,
+  validateProjectOpen,
+  validateProjectPatch,
+  validateMarkSession,
+  validateExport,
+  isTrustedSender,
+} = require("./validation");
+const { AppError, normalizeError } = require("./lib/errors");
 
-function registerIpc({ sidecar, meta }) {
-  ipcMain.handle(IPC.REQUEST, async (_event, { method = "GET", path, body }) =>
-    sidecar.request(method, path, body),
-  );
-  ipcMain.handle(IPC.META, () => meta);
+const silentLogger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
+
+function rejection(err, requestId) {
+  const error = normalizeError(err);
+  const status = error.status === 500 ? 500 : error.status;
+  return {
+    ok: false,
+    status,
+    data: error.message,
+    error: {
+      code: error.code,
+      message: error.message,
+      status,
+      details: error.details,
+      requestId: error.requestId ?? requestId,
+    },
+    requestId: error.requestId ?? requestId,
+  };
+}
+
+function registerIpc({ manager, services = null, getWindow, dev = false, logger = null, metrics = null, config = null }) {
+  const logRoot = logger ?? manager.logger ?? silentLogger;
+  const metricsService = metrics ?? manager.metrics;
+  const limits = { ...DEFAULT_LIMITS, ...(config?.ipc ?? manager.config?.ipc ?? {}) };
+
+  const secureHandle = (channel, handler, { measure = false, rejectErrors = false } = {}) => {
+    ipcMain.handle(channel, async (event, payload) => {
+      const requestId = crypto.randomUUID();
+      const win = getWindow();
+      const startedAt = Date.now();
+      const projectId = manager.activeProject?.id ?? null;
+      const sessionId = payload?.sessionId ?? (typeof payload?.path === "string" ? payload.path.match(/^\/session\/([^/]+)/)?.[1] : undefined);
+      const log = logRoot.child({
+        requestId,
+        traceId: requestId,
+        projectId,
+        sessionId,
+        windowId: win?.id,
+      });
+      if (!isTrustedSender(event, win, dev)) {
+        log.warn("IPC sender rejected", {
+          event: "ipc.sender_rejected",
+          channel,
+          status: 403,
+        });
+        const result = rejection(new AppError("UNTRUSTED_SENDER", "IPC sender 不属于当前主窗口或 origin 非法", { status: 403 }), requestId);
+        if (measure) metricsService?.recordRequest({ requestId, projectId, sessionId, windowId: win?.id, event: channel, durationMs: Date.now() - startedAt, status: 403, ok: false });
+        return result;
+      }
+      try {
+        const result = await handler(event, payload, { requestId, log, win });
+        const status = result?.status ?? (result?.ok === false ? 400 : 200);
+        if (measure) metricsService?.recordRequest({
+          requestId,
+          projectId,
+          sessionId,
+          windowId: win.id,
+          event: channel,
+          durationMs: Date.now() - startedAt,
+          status,
+          ok: result?.ok !== false,
+        });
+        log.info("IPC completed", {
+          event: "ipc.completed",
+          channel,
+          durationMs: Date.now() - startedAt,
+          status,
+        });
+        return result;
+      } catch (err) {
+        const result = rejection(err, requestId);
+        log.error("IPC failed", {
+          event: "ipc.failed",
+          channel,
+          durationMs: Date.now() - startedAt,
+          status: result.status,
+          error: String(err?.message ?? err),
+        });
+        if (measure) metricsService?.recordRequest({
+          requestId,
+          projectId,
+          sessionId,
+          windowId: win.id,
+          event: channel,
+          durationMs: Date.now() - startedAt,
+          status: result.status,
+          ok: false,
+        });
+        if (rejectErrors) {
+          const error = normalizeError(err);
+          error.requestId = result.requestId;
+          throw error;
+        }
+        return result;
+      }
+    });
+  };
+
+  secureHandle(IPC.REQUEST, async (_event, payload, { requestId, win }) => {
+    const request = validateEngineRequest(payload, limits);
+    return manager.request(request.method, request.path, request.body, {
+      requestId,
+      traceId: requestId,
+      windowId: win.id,
+      sessionId: request.params.sessionId,
+    });
+  }, { measure: true });
+
+  secureHandle(IPC.META, () => {
+    const project = manager.activeProject;
+    return {
+      dev,
+      projectId: project?.id ?? null,
+      projectDir: project?.path ?? "",
+      enginePort: manager.activeSidecar?.port ?? null,
+    };
+  });
+
+  secureHandle(IPC.READY, () => services?.ready() ?? manager.ready());
+  secureHandle(IPC.SESSIONS_ALL, (_event, _payload, { requestId, win }) => manager.listAllSessions({
+    requestId,
+    traceId: requestId,
+    windowId: win.id,
+  }), { measure: true });
+  secureHandle(IPC.PROJECT_LIST, () => manager.list());
+
+  secureHandle(IPC.PROJECT_OPEN, async (_event, dir) => manager.open(validateProjectOpen(dir)), { rejectErrors: true });
+  secureHandle(IPC.PROJECT_ACTIVATE, async (_event, id) => manager.activate(validateProjectId(id)), { rejectErrors: true });
+
+  secureHandle(IPC.PROJECT_UPDATE, (_event, payload) => {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new AppError("INVALID_SCHEMA", "项目更新请求必须是对象");
+    }
+    const keys = Object.keys(payload);
+    if (keys.some((key) => !["id", "patch"].includes(key))) {
+      throw new AppError("INVALID_SCHEMA", "项目更新请求包含未知字段");
+    }
+    return manager.update(validateProjectId(payload.id), validateProjectPatch(payload.patch));
+  });
+
+  secureHandle(IPC.PROJECT_REMOVE, async (_event, id) => {
+    await manager.remove(validateProjectId(id));
+    return { ok: true };
+  });
+
+  secureHandle(IPC.PROJECT_MARK_SESSION, (_event, payload) => {
+    const input = validateMarkSession(payload);
+    if (input.id !== manager.activeProject?.id) {
+      throw new AppError("PROJECT_NOT_ACTIVE", "只能标记活跃项目的会话", { status: 403 });
+    }
+    manager.markSession(input.id, input.sessionId);
+    return { ok: true };
+  });
+
+  secureHandle(IPC.PROJECT_PICK, async (_event, _payload, { win }) => {
+    if (!win || win.isDestroyed()) return { ok: false, error: "窗口不可用" };
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: "选择项目目录",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths[0]) return { ok: false, canceled: true };
+    return { ok: true, dir: filePaths[0] };
+  });
+
+  secureHandle(IPC.SET_THEME, (_event, dark, { win }) => {
+    if (typeof dark !== "boolean") throw new AppError("INVALID_SCHEMA", "dark 必须是布尔值");
+    if (!win || win.isDestroyed()) return { ok: false };
+    win.setBackgroundColor(dark ? "#0a0a0a" : "#ffffff");
+    win.setTitleBarOverlay({
+      color: dark ? "#0a0a0a" : "#ffffff",
+      symbolColor: dark ? "#a1a1a1" : "#525252",
+      height: 44,
+    });
+    return { ok: true };
+  });
+
+  secureHandle(IPC.EXPORT, async (_event, payload, { win }) => {
+    const { filename, content } = validateExport(payload, limits);
+    if (!win || win.isDestroyed()) return { ok: false, error: "窗口不可用" };
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      defaultPath: filename,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    await fs.promises.writeFile(filePath, content, "utf8");
+    return { ok: true, filePath };
+  });
+
+  if (!services) return;
+  const serviceHandle = (channel, handler) => secureHandle(channel, handler, { rejectErrors: true });
+  const requireObject = (value, label = "请求体") => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("INVALID_SCHEMA", `${label} 必须是对象`);
+    return value;
+  };
+  const requireString = (value, label) => {
+    if (typeof value !== "string" || !value.trim()) throw new AppError("INVALID_SCHEMA", `${label} 不能为空`);
+    return value;
+  };
+
+  serviceHandle(IPC.TASKS_LIST, () => services.listTasks());
+  serviceHandle(IPC.TASK_CREATE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.projectId, "projectId");
+    requireString(value.goal, "goal");
+    return services.createTask(value);
+  });
+  serviceHandle(IPC.TASK_CONTROL, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    if (!["pause", "resume", "cancel", "start"].includes(value.action)) throw new AppError("INVALID_SCHEMA", "action 不合法");
+    return services.controlTask(value.id, value.action);
+  });
+  serviceHandle(IPC.TASK_DELETE, (_event, id) => services.deleteTask(requireString(id, "id")));
+
+  serviceHandle(IPC.MEMORY_STATUS, () => services.memoryStatus());
+  serviceHandle(IPC.MEMORY_LIST, () => services.listMemories());
+  serviceHandle(IPC.MEMORY_SEARCH, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.query, "query");
+    return services.searchMemories(value.query, value.options ?? {});
+  });
+  serviceHandle(IPC.MEMORY_CREATE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.content, "content");
+    return services.createMemory(value);
+  });
+  serviceHandle(IPC.MEMORY_UPDATE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    return services.updateMemory(value.id, requireObject(value.patch, "patch"));
+  });
+  serviceHandle(IPC.MEMORY_DELETE, (_event, id) => services.deleteMemory(requireString(id, "id")));
+  serviceHandle(IPC.MEMORY_REINDEX, () => services.reindexMemories());
+  serviceHandle(IPC.MEMORY_SOURCES_LIST, () => services.listMemorySources());
+  serviceHandle(IPC.MEMORY_SOURCE_INDEX, (_event, input) => {
+    const value = requireObject(input);
+    if (!["directory", "url"].includes(value.type)) throw new AppError("INVALID_SCHEMA", "type 必须是 directory 或 url");
+    if (value.type === "url") requireString(value.url, "url");
+    return services.indexMemorySource(value);
+  });
+
+  serviceHandle(IPC.MCP_LIST, () => services.listMcpServers());
+  serviceHandle(IPC.MCP_SAVE, (_event, input) => services.saveMcpServer(requireObject(input)));
+  serviceHandle(IPC.MCP_DELETE, (_event, name) => services.deleteMcpServer(requireString(name, "name")));
+  serviceHandle(IPC.MCP_TOGGLE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.name, "name");
+    if (typeof value.disabled !== "boolean") throw new AppError("INVALID_SCHEMA", "disabled 必须是布尔值");
+    return services.toggleMcpServer(value.name, value.disabled);
+  });
+  serviceHandle(IPC.MCP_RECONNECT, (_event, name) => services.reconnectMcpServer(requireString(name, "name")));
+
+  serviceHandle(IPC.SKILLS_LIST, () => services.listSkills());
+  serviceHandle(IPC.SKILLS_SAVE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.name, "name");
+    requireString(value.content, "content");
+    return services.saveSkill(value);
+  });
+  serviceHandle(IPC.SKILLS_DELETE, (_event, name) => services.deleteSkill(requireString(name, "name")));
+  serviceHandle(IPC.SKILLS_RUN, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.name, "name");
+    return services.runSkill(value.name, value.args ?? "");
+  });
+
+  serviceHandle(IPC.AGENTS_LIST, () => services.listSubagents());
+  serviceHandle(IPC.SUBAGENT_RUNS_LIST, () => services.listSubagentRuns());
+  serviceHandle(IPC.SUBAGENT_DELEGATE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.parentSessionId, "parentSessionId");
+    requireString(value.agentName, "agentName");
+    requireString(value.prompt, "prompt");
+    return services.delegateTask(value);
+  });
+  serviceHandle(IPC.SUBAGENT_CANCEL, (_event, id) => services.cancelSubagent(requireString(id, "id")));
+
+  serviceHandle(IPC.METRICS_GET, () => services.metricsSnapshot());
+  serviceHandle(IPC.SETTINGS_GET, () => services.getSettings());
+  serviceHandle(IPC.SETTINGS_SAVE, (_event, patch) => services.saveSettings(requireObject(patch, "settings")));
+  serviceHandle(IPC.REMOTE_CONFIG, (_event, settings) => services.configureRemoteAccess(requireObject(settings, "remoteAccess")));
+  serviceHandle(IPC.UPDATE_CHECK, () => services.updateService.check());
+  serviceHandle(IPC.DATA_EXPORT, () => services.exportData());
+  serviceHandle(IPC.DATA_DELETE, (_event, payload) => {
+    const value = requireObject(payload);
+    if (!["task", "memory", "session", "logs"].includes(value.scope)) throw new AppError("INVALID_SCHEMA", "scope 不合法");
+    return services.deleteData(value.scope, value.id);
+  });
 }
 
 module.exports = { registerIpc };

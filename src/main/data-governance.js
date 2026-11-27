@@ -1,0 +1,55 @@
+const fs = require("fs");
+const path = require("path");
+const { redact } = require("./lib/logger");
+
+class DataGovernanceService {
+  /**
+   * @param {{ userDataDir?: string, taskService?: *, memoryService?: *, sessionService?: *, logger?: import("./lib/logger").LoggerLike }} [options]
+   */
+  constructor({ userDataDir, taskService, memoryService, sessionService, logger } = {}) {
+    this.userDataDir = userDataDir;
+    this.taskService = taskService;
+    this.memoryService = memoryService;
+    this.sessionService = sessionService;
+    this.logger = logger;
+  }
+
+  async export() {
+    const [tasks, memories, sessions] = await Promise.all([
+      this.taskService?.list?.() ?? [],
+      this.memoryService?.list?.() ?? [],
+      this.sessionService?.list?.() ?? [],
+    ]);
+    return redact({ exportedAt: new Date().toISOString(), tasks, memories, sessions });
+  }
+
+  async delete(scope, id) {
+    if (scope === "task") return this.taskService?.delete?.(id);
+    if (scope === "memory") return this.memoryService?.delete?.(id);
+    if (scope === "session") return this.sessionService?.delete?.(id);
+    if (scope === "logs") return this.deleteLogs();
+    throw new Error(`不支持的删除范围: ${scope}`);
+  }
+
+  deleteLogs() {
+    const logDir = path.join(this.userDataDir, "logs");
+    if (!fs.existsSync(logDir)) return { ok: true, deleted: 0 };
+    let deleted = 0;
+    for (const name of fs.readdirSync(logDir)) {
+      if (!name.endsWith(".jsonl")) continue;
+      fs.unlinkSync(path.join(logDir, name));
+      deleted += 1;
+    }
+    return { ok: true, deleted };
+  }
+
+  sweep({ olderThanDays = 30 } = {}) {
+    const cutoff = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+    return {
+      tasks: this.taskService?.sweep?.(cutoff) ?? 0,
+      memories: this.memoryService?.sweep?.(cutoff) ?? 0,
+    };
+  }
+}
+
+module.exports = { DataGovernanceService };

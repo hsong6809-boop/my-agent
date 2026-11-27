@@ -1,0 +1,88 @@
+/* global describe, it, expect, vi */
+const path = require("path");
+const { ProjectManager } = require("../../src/main/project-manager");
+const { Metrics } = require("../../src/main/metrics");
+
+const project = { id: "prj_0123456789ab", name: "demo", path: process.cwd() };
+const logger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
+
+function setup() {
+  const projects = new Map([[project.id, { ...project }]]);
+  const store = {
+    get: (id) => projects.get(id),
+    list: () => [...projects.values()],
+    touch: vi.fn(),
+    markSession: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    upsertByPath: vi.fn(() => ({ ...project })),
+  };
+  const calls = [];
+  const sidecar = {
+    healthy: true,
+    port: 1234,
+    baseUrl: "http://127.0.0.1:1234",
+    snapshot: () => ({ state: "running", healthy: true }),
+    request: vi.fn(async (method, requestPath, body) => {
+      calls.push({ method, path: requestPath, body });
+      if (method === "GET" && requestPath.startsWith("/session/") && !requestPath.includes("/message")) {
+        const id = requestPath.split("/")[2];
+        return id === "ses_other"
+          ? { ok: true, status: 200, data: { id, directory: path.join(process.cwd(), "other") } }
+          : { ok: true, status: 200, data: { id, directory: project.path } };
+      }
+      return { ok: true, status: 200, data: [] };
+    }),
+  };
+  const pool = {
+    get: vi.fn(() => sidecar),
+    peek: vi.fn(() => sidecar),
+    getOrCreate: vi.fn(async () => sidecar),
+    activate: vi.fn(async () => sidecar),
+    all: vi.fn(() => [sidecar]),
+    stop: vi.fn(async () => {}),
+    stopAll: vi.fn(async () => {}),
+    startReaper: vi.fn(),
+    configure: vi.fn(),
+  };
+  const metrics = new Metrics();
+  const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: () => true });
+  manager.startEventStream = vi.fn();
+  return { manager, sidecar, pool, calls, metrics };
+}
+
+describe("reliability project request governance", () => {
+  it("verifies session ownership before forwarding and caches successful checks", async () => {
+    const { manager, calls } = setup();
+    await manager.activate(project.id);
+    const first = await manager.request("GET", "/session/ses_123/message", undefined, { requestId: "r1" });
+    const second = await manager.request("GET", "/session/ses_123/todo", undefined, { requestId: "r2" });
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    expect(calls.map((call) => call.path)).toEqual([
+      "/session/ses_123",
+      "/session/ses_123/message",
+      "/session/ses_123/todo",
+    ]);
+  });
+
+  it("blocks a session belonging to another project before the mutation", async () => {
+    const { manager, calls } = setup();
+    await manager.activate(project.id);
+    const result = await manager.request("POST", "/session/ses_other/abort", {}, { requestId: "r1" });
+    expect(result.status).toBe(403);
+    expect(result.error.code).toBe("SESSION_PROJECT_MISMATCH");
+    expect(calls.map((call) => call.path)).toEqual(["/session/ses_other"]);
+  });
+
+  it("blocks over-budget requests before any engine call", async () => {
+    const { manager, sidecar, metrics } = setup();
+    await manager.activate(project.id);
+    manager.config.budget.dailyTokens = 1;
+    metrics.recordUsage({ messageId: "msg_1", tokens: { input: 1, output: 0 }, cost: 0 });
+    const result = await manager.request("POST", "/session", { title: "new task" }, { requestId: "r1" });
+    expect(result.status).toBe(429);
+    expect(result.error.code).toBe("BUDGET_EXCEEDED");
+    expect(sidecar.request).not.toHaveBeenCalled();
+  });
+});

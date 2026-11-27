@@ -1,0 +1,172 @@
+/* global describe, it, expect */
+const { EventEmitter } = require("events");
+const { Sidecar } = require("../../src/main/sidecar");
+const { SidecarPool } = require("../../src/main/sidecar-pool");
+
+class FakeChild extends EventEmitter {
+  constructor(pid) {
+    super();
+    this.pid = pid;
+    this.stderr = new EventEmitter();
+    this.killed = false;
+    this.exitCode = null;
+  }
+
+  kill() {
+    this.killed = true;
+    queueMicrotask(() => {
+      this.exitCode = 0;
+      this.emit("exit", 0, null);
+    });
+    return true;
+  }
+
+  crash() {
+    this.killed = true;
+    this.exitCode = 1;
+    this.emit("exit", 1, null);
+  }
+}
+
+function harness(fetchImpl, overrides = {}) {
+  const children = [];
+  const spawnCalls = [];
+  const logs = [];
+  const logger = {
+    child() { return this; },
+    debug(message, fields) { logs.push({ level: "debug", message, ...fields }); },
+    info(message, fields) { logs.push({ level: "info", message, ...fields }); },
+    warn(message, fields) { logs.push({ level: "warn", message, ...fields }); },
+    error(message, fields) { logs.push({ level: "error", message, ...fields }); },
+  };
+  const sidecar = new Sidecar({
+    cwd: process.cwd(),
+    projectId: "prj_test",
+    logger,
+    spawnImpl(_exe, args, options) {
+      const child = new FakeChild(1000 + children.length);
+      children.push(child);
+      spawnCalls.push({ args, options });
+      return child;
+    },
+    fetchImpl,
+    killImpl(child) { child.kill(); },
+    config: {
+      pollIntervalMs: 5,
+      readyTimeoutMs: 500,
+      requestTimeoutMs: 200,
+      responseMaxBytes: 1024,
+      getMaxRetries: 2,
+      restartBaseMs: 5,
+      restartMaxMs: 20,
+    },
+    ...overrides,
+  });
+  return { sidecar, children, spawnCalls, logs };
+}
+
+function okResponse(data = {}) {
+  return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+async function waitFor(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("condition timed out");
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+describe("reliability sidecar supervision", () => {
+  it("injects Basic Auth and exposes state and generation", async () => {
+    const calls = [];
+    const { sidecar, children, spawnCalls } = harness(async (url, options) => {
+      calls.push({ url, options });
+      return okResponse();
+    });
+    expect(sidecar.state).toBe("stopped");
+    await sidecar.start();
+    expect(sidecar.state).toBe("running");
+    expect(sidecar.generation).toBe(1);
+    expect(spawnCalls[0].options.env.OPENCODE_SERVER_PASSWORD).toBe(sidecar.password);
+    expect(spawnCalls[0].args).toContain("127.0.0.1");
+    const result = await sidecar.request("GET", "/session");
+    expect(result.ok).toBe(true);
+    const expected = `Basic ${Buffer.from(`opencode:${sidecar.password}`).toString("base64")}`;
+    expect(calls[0].options.headers.Authorization).toBe(expected);
+    expect(calls[1].options.headers.Authorization).toBe(expected);
+    await sidecar.stop();
+    expect(sidecar.state).toBe("stopped");
+    expect(sidecar.generation).toBe(2);
+    expect(children[0].killed).toBe(true);
+    await sidecar.start();
+    expect(sidecar.state).toBe("running");
+    expect(sidecar.generation).toBe(3);
+    await sidecar.stop();
+  });
+
+  it("retries only GET and reports retry counts", async () => {
+    let gets = 0;
+    let posts = 0;
+    const { sidecar } = harness(async (url, options) => {
+      if (url.endsWith("/provider")) return okResponse();
+      if (options.method === "GET") {
+        gets += 1;
+        return gets === 1 ? new Response("busy", { status: 503 }) : okResponse([{ id: "ses_1" }]);
+      }
+      posts += 1;
+      return new Response("busy", { status: 503 });
+    });
+    await sidecar.start();
+    const get = await sidecar.request("GET", "/value");
+    const post = await sidecar.request("POST", "/value", {});
+    expect(get.ok).toBe(true);
+    expect(get.retries).toBe(1);
+    expect(gets).toBe(2);
+    expect(post.ok).toBe(false);
+    expect(post.status).toBe(503);
+    expect(posts).toBe(1);
+    await sidecar.stop();
+  });
+
+  it("enforces hard timeout and streamed response limits", async () => {
+    const { sidecar } = harness(async (url, options) => {
+      if (url.endsWith("/provider")) return okResponse();
+      if (url.endsWith("/slow")) {
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("12345"));
+          controller.close();
+        },
+      }), { status: 200 });
+    }, { config: { requestTimeoutMs: 15, responseMaxBytes: 4, getMaxRetries: 0, readyTimeoutMs: 500, pollIntervalMs: 5 } });
+    await sidecar.start();
+    const timeout = await sidecar.request("GET", "/slow");
+    const capped = await sidecar.request("GET", "/large");
+    expect(timeout.status).toBe(408);
+    expect(timeout.error.code).toBe("REQUEST_TIMEOUT");
+    expect(capped.status).toBe(413);
+    expect(capped.error.code).toBe("RESPONSE_TOO_LARGE");
+    await sidecar.stop();
+  });
+
+  it("restarts a crashed process with a new generation and the pool hides it while unhealthy", async () => {
+    const { sidecar, children } = harness(async () => okResponse());
+    const pool = new SidecarPool({ max: 1, sidecarFactory: () => sidecar });
+    const project = { id: "prj_test", path: process.cwd() };
+    const first = await pool.getOrCreate(project);
+    expect(first.generation).toBe(1);
+    children[0].crash();
+    expect(pool.get(project.id)).toBe(null);
+    await waitFor(() => sidecar.healthy && sidecar.generation === 2);
+    expect(children).toHaveLength(2);
+    expect(pool.get(project.id)).toBe(sidecar);
+    const response = await sidecar.request("GET", "/session");
+    expect(response.generation).toBe(2);
+    await pool.stopAll();
+  });
+});

@@ -1,0 +1,147 @@
+/* global describe, it, expect, vi, beforeEach, afterAll */
+const electronMock = {
+  handlers: new Map(),
+  dialog: {
+    showOpenDialog: vi.fn(),
+    showSaveDialog: vi.fn(),
+  },
+};
+const electronPath = require.resolve("electron");
+const previousElectron = require.cache[electronPath];
+require.cache[electronPath] = {
+  id: electronPath,
+  filename: electronPath,
+  loaded: true,
+  exports: {
+    ipcMain: {
+      handle(channel, handler) { electronMock.handlers.set(channel, handler); },
+    },
+    dialog: electronMock.dialog,
+  },
+};
+
+afterAll(() => {
+  if (previousElectron) require.cache[electronPath] = previousElectron;
+  else delete require.cache[electronPath];
+});
+
+const { registerIpc } = require("../../src/main/ipc");
+const { IPC } = require("../../src/shared/constants");
+
+const projectId = "prj_0123456789ab";
+
+function setup() {
+  electronMock.handlers.clear();
+  electronMock.dialog.showOpenDialog.mockReset();
+  electronMock.dialog.showSaveDialog.mockReset();
+  const mainFrame = { frameTreeNodeId: 1, url: "app://bundle/index.html" };
+  const win = {
+    id: 7,
+    webContents: { mainFrame },
+    isDestroyed: () => false,
+    setBackgroundColor: vi.fn(),
+    setTitleBarOverlay: vi.fn(),
+  };
+  const logger = {
+    child() { return this; },
+    debug() {}, info() {}, warn() {}, error() {},
+  };
+  const manager = {
+    activeProject: { id: projectId, path: process.cwd() },
+    activeSidecar: { port: 1234 },
+    config: { ipc: { maxBodyBytes: 64, maxAttachmentBytes: 1024, maxExportBytes: 128 } },
+    logger,
+    metrics: { recordRequest: vi.fn() },
+    request: vi.fn(async () => ({ ok: true, status: 200, data: [] })),
+    ready: vi.fn(async () => ({ ok: true })),
+    listAllSessions: vi.fn(async () => ({ ok: true, sessions: [] })),
+    list: vi.fn(() => ({ projects: [], activeProjectId: projectId })),
+    open: vi.fn(async () => ({ ok: true })),
+    activate: vi.fn(async () => ({ ok: true })),
+    update: vi.fn(() => ({ ok: true })),
+    remove: vi.fn(async () => ({ ok: true })),
+    markSession: vi.fn(),
+  };
+  registerIpc({ manager, services: {}, getWindow: () => win, logger, metrics: manager.metrics });
+  return {
+    manager,
+    win,
+    logger,
+    trusted: { senderFrame: mainFrame },
+    invoke(channel, payload, event = { senderFrame: mainFrame }) {
+      return electronMock.handlers.get(channel)(event, payload);
+    },
+  };
+}
+
+describe("reliability IPC boundary", () => {
+  beforeEach(() => {
+    setup();
+  });
+
+  it("registers only the documented bridge channels", () => {
+    expect([...electronMock.handlers.keys()].sort()).toEqual(Object.values(IPC).filter((channel) => channel !== IPC.EVENT).sort());
+  });
+
+  it("rejects forged frames and origin-prefix bypasses with a requestId", async () => {
+    const { manager, invoke, win } = setup();
+    const forged = await invoke(IPC.REQUEST, { method: "GET", path: "/session" }, {
+      senderFrame: { frameTreeNodeId: 2, url: "app://bundle/index.html" },
+    });
+    const prefix = await invoke(IPC.REQUEST, { method: "GET", path: "/session" }, {
+      senderFrame: { ...win.webContents.mainFrame, url: "app://bundle.evil/index.html" },
+    });
+    expect(forged.error.code).toBe("UNTRUSTED_SENDER");
+    expect(forged.requestId).toBeTruthy();
+    expect(prefix.error.code).toBe("UNTRUSTED_SENDER");
+    expect(manager.request).not.toHaveBeenCalled();
+  });
+
+  it("rejects unregistered endpoints, invalid IDs, methods and oversized bodies", async () => {
+    const { manager, invoke } = setup();
+    const unknown = await invoke(IPC.REQUEST, { method: "GET", path: "/unknown" });
+    const invalidId = await invoke(IPC.REQUEST, { method: "GET", path: "/session/bad.id" });
+    const method = await invoke(IPC.REQUEST, { method: "PUT", path: "/session" });
+    const large = await invoke(IPC.REQUEST, { method: "POST", path: "/session", body: { title: "x".repeat(100) } });
+    expect(unknown.error.code).toBe("ENDPOINT_NOT_ALLOWED");
+    expect(invalidId.error.code).toBe("INVALID_SCHEMA");
+    expect(method.error.code).toBe("METHOD_NOT_ALLOWED");
+    expect(large.error.code).toBe("BODY_TOO_LARGE");
+    expect(manager.request).not.toHaveBeenCalled();
+  });
+
+  it("forwards validated engine requests with trace context", async () => {
+    const { manager, invoke } = setup();
+    const result = await invoke(IPC.REQUEST, {
+      method: "PATCH",
+      path: "/session/ses_123",
+      body: { title: "renamed" },
+    });
+    expect(result.ok).toBe(true);
+    expect(manager.request).toHaveBeenCalledWith("PATCH", "/session/ses_123", { title: "renamed" }, expect.objectContaining({
+      requestId: expect.any(String),
+      traceId: expect.any(String),
+      windowId: 7,
+      sessionId: "ses_123",
+    }));
+    expect(manager.metrics.recordRequest).toHaveBeenCalledWith(expect.objectContaining({ status: 200, ok: true }));
+  });
+
+  it("validates project mutations and refuses marking a non-active project", async () => {
+    const { manager, invoke } = setup();
+    await expect(invoke(IPC.PROJECT_ACTIVATE, "other")).rejects.toMatchObject({ code: "INVALID_SCHEMA" });
+    const wrongProject = await invoke(IPC.PROJECT_MARK_SESSION, { id: "prj_aaaaaaaaaaaa", sessionId: null });
+    expect(wrongProject.error.code).toBe("PROJECT_NOT_ACTIVE");
+    expect(manager.activate).not.toHaveBeenCalled();
+    expect(manager.markSession).not.toHaveBeenCalled();
+  });
+
+  it("limits export size and preserves cancellation shape", async () => {
+    const { invoke } = setup();
+    const tooLarge = await invoke(IPC.EXPORT, { filename: "session.json", content: "x".repeat(129) });
+    expect(tooLarge.error.code).toBe("EXPORT_TOO_LARGE");
+    electronMock.dialog.showSaveDialog.mockResolvedValue({ canceled: true, filePath: undefined });
+    const canceled = await invoke(IPC.EXPORT, { filename: "session.json", content: "{\n}\n" });
+    expect(canceled).toEqual({ ok: false, canceled: true });
+  });
+});

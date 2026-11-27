@@ -1,0 +1,232 @@
+const fs = require("fs");
+const path = require("path");
+const {
+  CONFIG_VERSION,
+  DEFAULT_OPENCODE_CLI,
+  SIDECAR_POLL_INTERVAL_MS,
+  SIDECAR_READY_TIMEOUT_MS,
+  SIDECAR_REQUEST_TIMEOUT_MS,
+  SIDECAR_RESPONSE_MAX_BYTES,
+  SIDECAR_GET_MAX_RETRIES,
+  SIDECAR_RESTART_BASE_MS,
+  SIDECAR_RESTART_MAX_MS,
+  EVENT_RECONNECT_DELAY_MS,
+  EVENT_HEARTBEAT_TIMEOUT_MS,
+  EVENT_STREAM_TIMEOUT_MS,
+  EVENT_BUFFER_SIZE,
+  IPC_MAX_BODY_BYTES,
+  IPC_MAX_ATTACHMENT_BYTES,
+  IPC_MAX_EXPORT_BYTES,
+} = require("../shared/constants");
+const { AtomicJsonStore } = require("./lib/atomic-json");
+const { AppError } = require("./lib/errors");
+
+function createDefaultConfig() {
+  return {
+    version: CONFIG_VERSION,
+    engine: {
+      path: DEFAULT_OPENCODE_CLI,
+      version: "",
+      updateSource: "stable",
+    },
+    sidecar: {
+      pollIntervalMs: SIDECAR_POLL_INTERVAL_MS,
+      readyTimeoutMs: SIDECAR_READY_TIMEOUT_MS,
+      requestTimeoutMs: SIDECAR_REQUEST_TIMEOUT_MS,
+      responseMaxBytes: SIDECAR_RESPONSE_MAX_BYTES,
+      getMaxRetries: SIDECAR_GET_MAX_RETRIES,
+      restartBaseMs: SIDECAR_RESTART_BASE_MS,
+      restartMaxMs: SIDECAR_RESTART_MAX_MS,
+      poolSize: 3,
+      idleMs: 10 * 60 * 1000,
+    },
+    events: {
+      reconnectDelayMs: EVENT_RECONNECT_DELAY_MS,
+      heartbeatTimeoutMs: EVENT_HEARTBEAT_TIMEOUT_MS,
+      streamTimeoutMs: EVENT_STREAM_TIMEOUT_MS,
+      bufferSize: EVENT_BUFFER_SIZE,
+    },
+    ipc: {
+      maxBodyBytes: IPC_MAX_BODY_BYTES,
+      maxAttachmentBytes: IPC_MAX_ATTACHMENT_BYTES,
+      maxExportBytes: IPC_MAX_EXPORT_BYTES,
+    },
+    budget: {
+      taskCost: 5,
+      dailyCost: 50,
+      monthlyCost: 500,
+      taskTokens: 200000,
+      dailyTokens: 2000000,
+      monthlyTokens: 20000000,
+      maxConcurrent: 4,
+      requestsPerMinute: 120,
+    },
+    logging: {
+      level: "info",
+      maxBytes: 5 * 1024 * 1024,
+      retentionFiles: 1,
+    },
+    updates: {
+      source: "stable",
+    },
+    remoteAccess: {
+      enabled: false,
+      allowedOrigins: [],
+    },
+  };
+}
+
+function isPlainObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value);
+}
+
+function merge(base, patch) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (isPlainObject(value) && isPlainObject(out[key])) out[key] = merge(out[key], value);
+    else out[key] = value;
+  }
+  return out;
+}
+
+function migrateLegacy(raw) {
+  if (!isPlainObject(raw)) return { value: createDefaultConfig(), migrated: true };
+  const defaults = createDefaultConfig();
+  const legacy = raw.version === undefined;
+  const value = legacy
+    ? {
+        ...defaults,
+        engine: {
+          ...defaults.engine,
+          path: raw.enginePath ?? raw.opencodePath ?? raw.engine?.path ?? defaults.engine.path,
+          version: raw.engineVersion ?? raw.engine?.version ?? defaults.engine.version,
+          updateSource: raw.updateSource ?? defaults.engine.updateSource,
+        },
+        sidecar: {
+          ...defaults.sidecar,
+          requestTimeoutMs: raw.timeoutMs ?? raw.requestTimeoutMs ?? defaults.sidecar.requestTimeoutMs,
+          poolSize: raw.poolSize ?? defaults.sidecar.poolSize,
+        },
+        budget: { ...defaults.budget, ...(raw.budgets ?? raw.budget ?? {}) },
+        logging: {
+          ...defaults.logging,
+          level: raw.logLevel ?? defaults.logging.level,
+          maxBytes: raw.logMaxBytes ?? defaults.logging.maxBytes,
+        },
+        updates: { source: raw.updateSource ?? defaults.updates.source },
+        remoteAccess: { ...defaults.remoteAccess, ...(raw.remoteAccess ?? {}) },
+      }
+    : merge(defaults, raw);
+  return { value, migrated: legacy || JSON.stringify(value) !== JSON.stringify(raw) };
+}
+
+function assertNumber(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false } = {}) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    throw new AppError("INVALID_CONFIG", `${label} 必须是 ${min}–${max} 的${integer ? "整数" : "数字"}`);
+  }
+}
+
+function assertString(value, label, { min = 0, max = 4096 } = {}) {
+  if (typeof value !== "string" || value.length < min || value.length > max) {
+    throw new AppError("INVALID_CONFIG", `${label} 必须是 ${min}–${max} 字符字符串`);
+  }
+}
+
+function validateConfig(config) {
+  if (!isPlainObject(config) || config.version !== CONFIG_VERSION) {
+    throw new AppError("INVALID_CONFIG", `不支持的配置版本：${config?.version}`);
+  }
+  assertString(config.engine.path, "engine.path", { min: 1, max: 32767 });
+  assertString(config.engine.version, "engine.version", { max: 128 });
+  assertString(config.engine.updateSource, "engine.updateSource", { min: 1, max: 2048 });
+  for (const key of ["pollIntervalMs", "readyTimeoutMs", "requestTimeoutMs", "restartBaseMs", "restartMaxMs", "idleMs"]) {
+    assertNumber(config.sidecar[key], `sidecar.${key}`, { min: 1, integer: true });
+  }
+  assertNumber(config.sidecar.responseMaxBytes, "sidecar.responseMaxBytes", { min: 1024, max: 64 * 1024 * 1024, integer: true });
+  assertNumber(config.sidecar.getMaxRetries, "sidecar.getMaxRetries", { min: 0, max: 5, integer: true });
+  assertNumber(config.sidecar.poolSize, "sidecar.poolSize", { min: 1, max: 32, integer: true });
+  assertNumber(config.events.reconnectDelayMs, "events.reconnectDelayMs", { min: 1, integer: true });
+  assertNumber(config.events.heartbeatTimeoutMs, "events.heartbeatTimeoutMs", { min: 1000, integer: true });
+  assertNumber(config.events.streamTimeoutMs, "events.streamTimeoutMs", { min: 1000, integer: true });
+  assertNumber(config.events.bufferSize, "events.bufferSize", { min: 1, max: 10000, integer: true });
+  for (const key of ["maxBodyBytes", "maxAttachmentBytes", "maxExportBytes"]) {
+    assertNumber(config.ipc[key], `ipc.${key}`, { min: 1024, max: 100 * 1024 * 1024, integer: true });
+  }
+  for (const key of ["taskCost", "dailyCost", "monthlyCost", "taskTokens", "dailyTokens", "monthlyTokens"]) {
+    assertNumber(config.budget[key], `budget.${key}`, { min: 0 });
+  }
+  assertNumber(config.budget.maxConcurrent, "budget.maxConcurrent", { min: 1, max: 64, integer: true });
+  assertNumber(config.budget.requestsPerMinute, "budget.requestsPerMinute", { min: 1, max: 10000, integer: true });
+  if (!["debug", "info", "warn", "error"].includes(config.logging.level)) {
+    throw new AppError("INVALID_CONFIG", "logging.level 非法");
+  }
+  assertNumber(config.logging.maxBytes, "logging.maxBytes", { min: 1024, integer: true });
+  assertNumber(config.logging.retentionFiles, "logging.retentionFiles", { min: 1, max: 10, integer: true });
+  assertString(config.updates.source, "updates.source", { min: 1, max: 2048 });
+  if (typeof config.remoteAccess.enabled !== "boolean" || !Array.isArray(config.remoteAccess.allowedOrigins)) {
+    throw new AppError("INVALID_CONFIG", "remoteAccess 配置非法");
+  }
+  for (const origin of config.remoteAccess.allowedOrigins) assertString(origin, "remoteAccess.allowedOrigins", { min: 1, max: 2048 });
+  return config;
+}
+
+class ConfigStore {
+  constructor(filePath) {
+    if (!filePath) throw new AppError("INVALID_CONFIG", "配置文件路径不能为空");
+    this.filePath = filePath;
+    this.atomic = new AtomicJsonStore(filePath, { version: CONFIG_VERSION, ...createDefaultConfig() });
+    this.issues = [];
+    const existed = fs.existsSync(filePath);
+    const raw = this.atomic.read();
+    const { value, migrated } = migrateLegacy(raw);
+    try {
+      validateConfig(value);
+      this.config = value;
+      if (!existed || migrated) this.atomic.write(value);
+    } catch (err) {
+      this.issues.push(err);
+      this.config = createDefaultConfig();
+    }
+  }
+
+  /** @returns {Record<string, *>} */
+  read() {
+    return structuredClone(this.config);
+  }
+
+  /** @param {Record<string, *>} patch @returns {Record<string, *>} */
+  update(patch) {
+    const next = merge(this.read(), patch);
+    validateConfig(next);
+    this.atomic.write(next);
+    this.config = next;
+    return structuredClone(next);
+  }
+}
+
+let defaultStore = null;
+
+function getUserDataDir() {
+  try {
+    const { app } = require("electron");
+    return app?.getPath ? app.getPath("userData") : null;
+  } catch {
+    return null;
+  }
+}
+
+function getConfigStore() {
+  if (defaultStore) return defaultStore;
+  const userData = getUserDataDir();
+  if (!userData) return null;
+  defaultStore = new ConfigStore(path.join(userData, "config.json"));
+  return defaultStore;
+}
+
+module.exports = {
+  ConfigStore,
+  createDefaultConfig,
+  getConfigStore,
+  getUserDataDir,
+  validateConfig,
+};

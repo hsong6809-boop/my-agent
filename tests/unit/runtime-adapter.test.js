@@ -1,0 +1,132 @@
+const { EventEmitter } = require("events");
+const { OpenCodeEngineAdapter } = require("../../src/main/runtime");
+
+const silentLogger = { child() { return this; }, info() {}, warn() {}, error() {}, debug() {} };
+
+function response(data, { ok = true, status = ok ? 200 : 500 } = {}) {
+  return { ok, status, data };
+}
+
+function setup(request, idleTimeoutMs = 1000) {
+  const eventSource = new EventEmitter();
+  const adapter = new OpenCodeEngineAdapter({ request, eventSource, logger: silentLogger, idleTimeoutMs });
+  return { adapter, eventSource };
+}
+
+describe("OpenCodeEngineAdapter", () => {
+  it("uses the injected request contract and waits for session.idle", async () => {
+    const calls = [];
+    const { adapter, eventSource } = setup(async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (path === "/session") return response({ id: "session-1" });
+      if (path.endsWith("/message")) {
+        eventSource.emit("event", {
+          type: "message.updated",
+          properties: {
+            sessionID: "session-1",
+            info: { id: "assistant-1", sessionID: "session-1", role: "assistant", tokens: { input: 12, output: 3 }, cost: 0.02 },
+          },
+        });
+        eventSource.emit("event", {
+          type: "message.part.updated",
+          properties: { sessionID: "session-1", part: { id: "part-1", messageID: "assistant-1", type: "text", text: "done" } },
+        });
+        eventSource.emit("event", { type: "session.idle", properties: { sessionID: "session-1" } });
+        return response({ info: { id: "assistant-1" }, parts: [{ type: "text", text: "done" }] });
+      }
+      throw new Error(`Unexpected path ${path}`);
+    });
+    const created = await adapter.createSession({ title: "task" });
+    expect(created.id).toBe("session-1");
+    const usage = [];
+    adapter.on("usage", (event) => usage.push(event));
+    const result = await adapter.sendMessage("session-1", {
+      text: "execute",
+      model: { providerID: "provider", modelID: "model" },
+      agent: "build",
+      idempotencyKey: "effect-1",
+    });
+    expect(result.text).toBe("done");
+    expect(calls[1]).toEqual({
+      method: "POST",
+      path: "/session/session-1/message",
+      body: {
+        model: { providerID: "provider", modelID: "model" },
+        agent: "build",
+        parts: [{ type: "text", text: "execute" }],
+      },
+    });
+    expect(usage).toEqual([
+      expect.objectContaining({ inputTokens: 15, contextTokens: 15, costUsd: 0.02 }),
+    ]);
+    expect(adapter.snapshot("session-1")).toMatchObject({ status: "idle", eventCursor: 3 });
+    adapter.close();
+  });
+
+  it("emits only incremental usage for repeated assistant message snapshots", async () => {
+    const { adapter, eventSource } = setup(async () => response({ info: { id: "assistant-1" } }));
+    const usage = [];
+    adapter.on("usage", (event) => usage.push(event));
+    eventSource.emit("event", {
+      type: "message.updated",
+      properties: { sessionID: "s", info: { id: "m", role: "assistant", tokens: { input: 10, output: 2 }, cost: 0.1 } },
+    });
+    eventSource.emit("event", {
+      type: "message.updated",
+      properties: { sessionID: "s", info: { id: "m", role: "assistant", tokens: { input: 10, output: 8 }, cost: 0.3 } },
+    });
+    eventSource.emit("event", {
+      type: "message.updated",
+      properties: { sessionID: "s", info: { id: "m", role: "assistant", tokens: { input: 10, output: 8 }, cost: 0.3 } },
+    });
+    expect(usage.map((event) => event.inputTokens)).toEqual([12, 6]);
+    expect(usage[0].costUsd).toBeCloseTo(0.1, 10);
+    expect(usage[1].costUsd).toBeCloseTo(0.2, 10);
+    adapter.close();
+  });
+
+  it("rejects engine errors and request failures as EngineError", async () => {
+    const { adapter, eventSource } = setup(async () => response({ info: { id: "m" } }));
+    const pending = adapter.sendMessage("s", { text: "work" });
+    eventSource.emit("event", {
+      type: "session.error",
+      properties: { sessionID: "s", error: { data: { message: "model failed" } } },
+    });
+    await expect(pending).rejects.toMatchObject({ code: "ENGINE_ERROR", message: "model failed" });
+    adapter.close();
+
+    const failing = setup(async () => response("unavailable", { ok: false, status: 503 }));
+    await expect(failing.adapter.sendMessage("s", { text: "work" })).rejects.toMatchObject({ status: 502 });
+    failing.adapter.close();
+  });
+
+  it("bounds idle waiting with a timeout", async () => {
+    const { adapter } = setup(async () => response({ info: { id: "m" } }), 5);
+    await expect(adapter.sendMessage("s", { text: "work" })).rejects.toMatchObject({ code: "ENGINE_IDLE_TIMEOUT" });
+    expect(adapter.listenerCount("session.idle")).toBe(0);
+    adapter.close();
+  });
+
+  it("supports session lookup, permission replies, abort, summarize, and close", async () => {
+    const calls = [];
+    const { adapter, eventSource } = setup(async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (method === "GET" && path === "/session/missing") return response(null, { ok: false, status: 404 });
+      if (path.endsWith("/summarize")) return response({ summary: "summary" });
+      return response({});
+    });
+    expect(await adapter.sessionExists("missing")).toBe(false);
+    await adapter.replyPermission("s", "permission-1", "always");
+    await adapter.abortSession("s");
+    expect(await adapter.summarize("s", { providerID: "p", modelID: "m" })).toEqual({ summary: "summary" });
+    expect(calls).toEqual([
+      { method: "GET", path: "/session/missing", body: undefined },
+      { method: "POST", path: "/session/s/permissions/permission-1", body: { response: "always" } },
+      { method: "POST", path: "/session/s/abort", body: {} },
+      { method: "POST", path: "/session/s/summarize", body: { providerID: "p", modelID: "m" } },
+    ]);
+    const before = eventSource.listenerCount("event");
+    adapter.close();
+    expect(eventSource.listenerCount("event")).toBe(before - 1);
+  });
+});

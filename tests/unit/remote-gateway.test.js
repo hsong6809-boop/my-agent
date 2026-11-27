@@ -1,0 +1,47 @@
+const { RemoteGateway } = require("../../src/main/remote-gateway");
+
+let gateway;
+afterEach(async () => {
+  if (gateway) {
+    gateway.stop();
+    gateway = null;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+});
+
+async function request(port, path, options = {}) {
+  return fetch(`http://127.0.0.1:${port}${path}`, options);
+}
+
+describe("RemoteGateway", () => {
+  it("requires a token and exposes task reads", async () => {
+    gateway = new RemoteGateway({
+      token: "secret",
+      taskService: {
+        list: async () => [{ id: "t1", status: "running" }],
+        get: async () => ({ id: "t1" }),
+        decide: async () => ({ ok: true }),
+      },
+    });
+    const { port } = await gateway.start();
+    expect((await request(port, "/tasks")).status).toBe(401);
+    const headers = { Authorization: "Bearer secret" };
+    const res = await request(port, "/tasks", { headers });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ id: "t1", status: "running" }]);
+  });
+
+  it("rejects oversized or invalid json", async () => {
+    gateway = new RemoteGateway({
+      token: "secret",
+      taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
+    });
+    const { port } = await gateway.start();
+    const res = await request(port, "/tasks/t1/approve", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      body: "{bad",
+    });
+    expect(res.status).toBe(400);
+  });
+});

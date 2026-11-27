@@ -1,0 +1,792 @@
+import { create } from "zustand";
+import {
+  applyEvent,
+  initialEngineState,
+  replaceMessages,
+  type EngineState,
+} from "./adapter";
+import type {
+  AgentDefinition,
+  CommandDefinition,
+  EngineEvent,
+  Message,
+  SessionDiffEntry,
+  SessionInfo,
+  TodoItem,
+} from "@/lib/types";
+import type { ProjectRecord } from "@/lib/agent";
+import { useRuntime } from "./runtime-store";
+import type { RuntimeEvent } from "@/lib/runtime-types";
+
+export interface ModelChoice {
+  providerID: string;
+  providerName: string;
+  modelID: string;
+  modelName: string;
+  /** 上下文窗口大小，来自 provider 的 limit.context */
+  contextLimit?: number;
+  /** 单次最大输出，来自 limit.output */
+  outputLimit?: number;
+}
+
+export type PermissionReply = "once" | "always" | "reject";
+export type ThemeMode = "light" | "dark" | "system";
+
+/** 待发送的附件：url 是 data URL */
+export interface PendingAttachment {
+  name: string;
+  mime: string;
+  url: string;
+  size: number;
+}
+
+export interface AppState {
+  projectDir: string;
+  projectId: string | null;
+  projects: ProjectRecord[];
+  projectSwitcherOpen: boolean;
+  dev: boolean;
+  booted: boolean;
+  bootError: string | null;
+
+  sessionId: string | null;
+  sessionList: SessionInfo[];
+  /** 全部项目的会话（未按目录过滤），侧边栏树用 */
+  allSessions: SessionInfo[];
+  models: ModelChoice[];
+  model: ModelChoice | null;
+  agents: AgentDefinition[];
+  agent: string | null;
+  commands: CommandDefinition[];
+
+  engine: EngineState;
+  sending: boolean;
+  sessionBusy: Record<string, boolean>;
+  notice: string | null;
+  theme: ThemeMode;
+
+  boot(): Promise<void>;
+  loadProjectData(focusSessionId?: string | null): Promise<void>;
+  /**
+   * 项目切换的唯一重建入口：事件与 activate 快照双路都走它，内部自行去重。
+   * focusSessionId：undefined=默认（上次会话）/ string=直达该会话 / null=落在新会话
+   */
+  applyProjectChange(
+    project: ProjectRecord | null,
+    focusSessionId?: string | null,
+  ): Promise<void>;
+  /** 一步直达：跨项目先切项目再开会话；同项目直接切会话 */
+  openSessionIn(projectId: string, sessionId?: string | null): Promise<void>;
+  /** 在指定项目里开新会话（跨项目先切过去，落在空白新会话） */
+  newSessionIn(projectId: string): Promise<void>;
+  refreshProjects(): Promise<void>;
+  refreshSessions(): Promise<void>;
+  resync(): Promise<void>;
+  handleEvent(event: EngineEvent): void;
+  selectSession(id: string): Promise<void>;
+  newSession(): void;
+  renameSession(id: string, title: string): Promise<void>;
+  deleteSession(id: string): Promise<void>;
+  revertTo(messageID: string): Promise<void>;
+  unrevert(): Promise<void>;
+  summarize(): Promise<void>;
+  pickAndSwitchProject(): Promise<void>;
+  closeProjectSwitcher(): void;
+  activateProject(id: string): Promise<void>;
+  openProjectDir(dir: string): Promise<void>;
+  pickProjectDir(): Promise<void>;
+  toggleProjectPin(id: string): Promise<void>;
+  removeProject(id: string): Promise<void>;
+  editAndResend(messageID: string, text: string): Promise<void>;
+  clearError(): void;
+  selectModel(key: string): void;
+  selectAgent(name: string): void;
+  setTheme(mode: ThemeMode): void;
+  send(text: string, attachments?: PendingAttachment[]): Promise<void>;
+  runCommand(name: string, args: string): Promise<void>;
+  searchFiles(query: string): Promise<string[]>;
+  abort(): Promise<void>;
+  replyPermission(id: string, reply: PermissionReply): Promise<void>;
+}
+
+const MODEL_KEY = "myAgent.model";
+const modelKey = (m: ModelChoice) => `${m.providerID}/${m.modelID}`;
+
+const normPath = (p?: string) =>
+  (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+/**
+ * StrictMode 下 boot 会被调两次，事件订阅必须只挂一次——
+ * 挂两份的话同一条 message.part.delta 会被应用两遍，流式文本直接翻倍。
+ */
+let stopEngineEvents: (() => void) | null = null;
+
+/** 切换去重：事件与 activate 快照两条路都会触发重建，同一目标只重建一次 */
+let switchTargetId: string | null = null;
+/** 序号防串台：快速连切时，旧一轮的收尾不允许覆盖新一轮的状态 */
+let switchSeq = 0;
+/** 在途重建，去重路径 await 它，保证调用方拿到的是一致状态 */
+let switchInflight: Promise<void> = Promise.resolve();
+/** 跨项目直达的目标会话：undefined=未指定 / string=指定会话 / null=落在新会话 */
+let pendingFocus: string | null | undefined = undefined;
+
+export const useApp = create<AppState>()((set, get) => ({
+  projectDir: "",
+  projectId: null,
+  projects: [],
+  projectSwitcherOpen: false,
+  dev: false,
+  booted: false,
+  bootError: null,
+
+  sessionId: null,
+  sessionList: [],
+  allSessions: [],
+  models: [],
+  model: null,
+  agents: [],
+  agent: null,
+  commands: [],
+
+  engine: initialEngineState,
+  sending: false,
+  sessionBusy: {},
+  notice: null,
+  theme:(localStorage.getItem("myAgent.theme") as ThemeMode) || "system",
+
+  async boot() {
+    const meta = await window.agent.meta();
+    set({ projectDir: meta.projectDir, projectId: meta.projectId ?? null, dev: meta.dev });
+
+    // 先订阅再等引擎：项目切换和连接状态事件要在引擎起来之前就挂好
+    if (!stopEngineEvents) {
+      stopEngineEvents = window.agent.onEvent((payload) =>
+        get().handleEvent(payload as EngineEvent),
+      );
+    }
+
+    const ready = await window.agent.ready();
+    if (!ready.ok) {
+      set({ booted: true, bootError: `引擎启动失败：${ready.error ?? "未知原因"}` });
+      return;
+    }
+
+    await get().refreshProjects();
+    void useRuntime.getState().hydrate().catch((err) => {
+      set({ notice: `任务加载失败：${err instanceof Error ? err.message : String(err)}` });
+    });
+    const active = get().projects.find((p) => p.id === get().projectId) ?? null;
+    await get().applyProjectChange(active, active?.lastSessionId);
+    set({ booted: true });
+  },
+
+  /** 项目切换的唯一重建入口。事件与 activate 快照两条路都往这里走，靠 switchTargetId 去重 */
+  async applyProjectChange(project, focusSessionId) {
+    const targetId = project?.id ?? null;
+    if (switchTargetId === targetId) {
+      // 同目标去重：焦点意图并给在途那一轮，并等它完成再返回
+      if (focusSessionId !== undefined) pendingFocus = focusSessionId;
+      await switchInflight;
+      // 在途那轮可能没吃到后到的焦点意图，这里补一刀
+      const focus = pendingFocus;
+      pendingFocus = undefined;
+      if (focus === null) set({ sessionId: null });
+      else if (focus && focus !== get().sessionId) await get().selectSession(focus);
+      return;
+    }
+    switchTargetId = targetId;
+    const seq = ++switchSeq;
+
+    set({
+      projectId: targetId,
+      projectDir: project?.path ?? "",
+      sessionId: null,
+      sessionList: [],
+      engine: initialEngineState,
+      booted: false,
+      bootError: null,
+      notice: null,
+      projectSwitcherOpen: false,
+    });
+
+    switchInflight = (async () => {
+      try {
+        if (!project) return;
+        const focus =
+          focusSessionId === undefined ? project.lastSessionId : focusSessionId;
+        await get().loadProjectData(focus);
+      } catch (err) {
+        if (seq !== switchSeq) return;
+        set({
+          bootError: `项目加载失败：${err instanceof Error ? err.message : String(err)}`,
+        });
+      } finally {
+        // 旧一轮的收尾不许动新一轮的状态
+        if (seq === switchSeq) set({ booted: true });
+      }
+    })();
+    await switchInflight;
+  },
+
+  /** 树形侧边栏点会话：同项目直接切会话，跨项目先切项目再落到目标会话 */
+  async openSessionIn(projectId, sessionId) {
+    const project = get().projects.find((p) => p.id === projectId) ?? null;
+    if (!project) return;
+
+    if (projectId === get().projectId) {
+      if (sessionId && sessionId !== get().sessionId) await get().selectSession(sessionId);
+      return;
+    }
+
+    set({ notice: "正在切换项目…", projectSwitcherOpen: false });
+    try {
+      // 先让主进程切 sidecar；project.changed 事件会被 applyProjectChange 去重
+      await window.agent.activateProject(projectId);
+    } catch (err) {
+      set({
+        notice: `切换失败：${err instanceof Error ? err.message : String(err)}`,
+      });
+      return;
+    }
+    await get().applyProjectChange(project, sessionId ?? undefined);
+  },
+
+  /** 在指定项目开新会话：跨项目先切过去，落在空白新会话而不是上次会话 */
+  async newSessionIn(projectId) {
+    const project = get().projects.find((p) => p.id === projectId) ?? null;
+    if (!project) return;
+
+    if (projectId === get().projectId) {
+      get().newSession();
+      return;
+    }
+
+    set({ notice: "正在切换项目…", projectSwitcherOpen: false });
+    try {
+      await window.agent.activateProject(projectId);
+    } catch (err) {
+      set({
+        notice: `切换失败：${err instanceof Error ? err.message : String(err)}`,
+      });
+      return;
+    }
+    await get().applyProjectChange(project, null);
+  },
+
+  /** 活跃项目的引擎数据：模型、Agent、命令、会话、上次停留的会话 */
+  async loadProjectData(lastSessionId) {
+    const providersRes = await window.agent.get<any>("/config/providers");
+    if (providersRes.ok) {
+      const connected = new Set<string>(providersRes.data?.connected ?? []);
+      const defaults = providersRes.data?.default ?? {};
+      const list: ModelChoice[] = [];
+      for (const provider of providersRes.data?.providers ?? []) {
+        if (connected.size && !connected.has(provider.id)) continue;
+        for (const [modelID, model] of Object.entries<any>(provider.models ?? {})) {
+          list.push({
+            providerID: provider.id,
+            providerName: provider.name ?? provider.id,
+            modelID,
+            modelName: model?.name ?? modelID,
+            contextLimit: model?.limit?.context,
+            outputLimit: model?.limit?.output,
+          });
+        }
+      }
+      const saved = localStorage.getItem(MODEL_KEY);
+      const fallbackKey = defaults["opencode-go"]
+        ? `opencode-go/${defaults["opencode-go"]}`
+        : null;
+      const picked =
+        list.find((m) => modelKey(m) === saved) ??
+        (fallbackKey ? list.find((m) => modelKey(m) === fallbackKey) : undefined) ??
+        list.find((m) => m.providerID === "opencode-go") ??
+        list[0] ??
+        null;
+      set({ models: list, model: picked, bootError: null });
+    } else {
+      set({ bootError: "模型列表加载失败，引擎可能没起来" });
+    }
+
+    const INTERNAL_AGENTS = new Set(["compaction", "summary", "title"]);
+    const agentRes = await window.agent.get<AgentDefinition[]>("/agent");
+    if (agentRes.ok) {
+      const usable = (agentRes.data ?? []).filter(
+        (a) => a.mode !== "subagent" && !INTERNAL_AGENTS.has(a.name),
+      );
+      set({ agents: usable, agent: usable.find((a) => a.name === "build")?.name ?? usable[0]?.name ?? null });
+    }
+
+    const commandRes = await window.agent.get<CommandDefinition[]>("/command");
+    if (commandRes.ok) set({ commands: commandRes.data ?? [] });
+
+    await get().refreshSessions();
+    // 焦点意图：后到的 pendingFocus 优先；null=留在新会话，undefined=默认上次会话
+    const focus = pendingFocus !== undefined ? pendingFocus : lastSessionId;
+    pendingFocus = undefined;
+    if (focus === null) {
+      set({ sessionId: null });
+      return;
+    }
+    const target =
+      (focus ? get().sessionList.find((s) => s.id === focus) : undefined) ??
+      get().sessionList[0];
+    if (target) await get().selectSession(target.id);
+    else set({ sessionId: null });
+  },
+
+  async refreshProjects() {
+    const res = await window.agent.listProjects();
+    if (res && Array.isArray(res.projects)) {
+      set((s) => ({
+        projects: res.projects,
+        projectId: res.activeProjectId ?? s.projectId,
+        engine: { ...s.engine, connected: Boolean(res.connected) },
+      }));
+    }
+  },
+  handleEvent(event) {
+    if (event.type === "runtime.event") {
+      const payload = event.properties?.event as RuntimeEvent | undefined;
+      if (payload) useRuntime.getState().handleEvent(payload);
+      return;
+    }
+    if (["task.updated", "task.removed", "subagent.updated", "memory.updated", "memory.removed", "metrics.updated"].includes(event.type)) {
+      useRuntime.getState().handleEvent(event as RuntimeEvent);
+      return;
+    }
+    // 主进程按项目给事件流打了标，只处理当前活跃项目的引擎事件
+    if (event.type === "engine.connection") {
+      const projectId = event.properties?.projectId as string | undefined;
+      if (projectId && projectId !== get().projectId) return;
+      const connected = Boolean(event.properties?.connected);
+      const wasConnected = get().engine.connected;
+      set((s) => ({ engine: { ...s.engine, connected } }));
+      if (!wasConnected && connected) void get().resync();
+      return;
+    }
+
+    if (event.type === "engine.event") {
+      const projectId = event.properties?.projectId as string | undefined;
+      if (projectId && projectId !== get().projectId) return;
+      const payload = event.properties?.event as EngineEvent | undefined;
+      if (!payload) return;
+      if (payload.type === "engine.connection") {
+        const wasConnected = get().engine.connected;
+        set((s) => ({ engine: applyEvent(s.engine, payload) }));
+        if (!wasConnected && payload.properties?.connected) void get().resync();
+      } else {
+        set((s) => ({ engine: applyEvent(s.engine, payload) }));
+      }
+      return;
+    }
+
+    if (event.type === "project.changed") {
+      // 主进程主动切项目（删项目兜底、别处触发的切换）也统一走重建入口
+      const project = event.properties?.project as ProjectRecord | null;
+      void get().applyProjectChange(project ?? null);
+      return;
+    }
+
+    if (event.type === "project.updated") {
+      const project = event.properties?.project as ProjectRecord | undefined;
+      if (!project) return;
+      set((s) => ({
+        projects: s.projects.map((p) => (p.id === project.id ? project : p)),
+      }));
+    }
+  },
+
+  /** 重连或切项目后，把会话列表与当前会话的消息/待办/改动全部重拉 */
+  async resync() {
+    await get().refreshSessions();
+    const id = get().sessionId;
+    if (id) await get().selectSession(id);
+  },
+
+  clearError() {
+    const id = get().sessionId;
+    if (!id) return;
+    set((s) => {
+      const errors = { ...s.engine.errors };
+      delete errors[id];
+      return { engine: { ...s.engine, errors } };
+    });
+  },
+
+  async renameSession(id, title) {
+    const next = title.trim();
+    if (!next) return;
+    const res = await window.agent.request("PATCH", `/session/${id}`, { title: next });
+    if (!res.ok) {
+      set({ notice: `重命名失败（${res.status}）` });
+      return;
+    }
+    await get().refreshSessions();
+  },
+
+  async deleteSession(id) {
+    const res = await window.agent.del(`/session/${id}`);
+    if (!res.ok) {
+      set({ notice: `删除失败（${res.status}）` });
+      return;
+    }
+    if (get().sessionId === id) set({ sessionId: null });
+    await get().refreshSessions();
+  },
+
+  /** 回滚到某条消息之前的状态（撤销 agent 的改动） */
+  async revertTo(messageID) {
+    const id = get().sessionId;
+    if (!id) return;
+    set({ sending: true, notice: null });
+    try {
+      const res = await window.agent.post(`/session/${id}/revert`, { messageID });
+      if (!res.ok) {
+        set({ notice: `撤销失败（${res.status}）` });
+        return;
+      }
+      await get().selectSession(id);
+    } finally {
+      set({ sending: false });
+    }
+  },
+
+  async unrevert() {
+    const id = get().sessionId;
+    if (!id) return;
+    set({ sending: true, notice: null });
+    try {
+      const res = await window.agent.post(`/session/${id}/unrevert`, {});
+      if (!res.ok) {
+        set({ notice: `恢复失败（${res.status}）` });
+        return;
+      }
+      await get().selectSession(id);
+    } finally {
+      set({ sending: false });
+    }
+  },
+
+  /** 压缩上下文（长会话撞上限之前主动做一次） */
+  async summarize() {
+    const id = get().sessionId;
+    const model = get().model;
+    if (!id || !model) return;
+    set({ sending: true, notice: null });
+    try {
+      const res = await window.agent.post(`/session/${id}/summarize`, {
+        providerID: model.providerID,
+        modelID: model.modelID,
+      });
+      if (!res.ok) {
+        set({ notice: `压缩失败（${res.status}）` });
+        return;
+      }
+      await get().selectSession(id);
+    } finally {
+      set({ sending: false });
+    }
+  },
+
+  /** 侧栏和顶栏都调用它：打开应用内项目搜索器，不再弹原生目录框 */
+  async pickAndSwitchProject() {
+    set({ projectSwitcherOpen: true });
+  },
+
+  closeProjectSwitcher() {
+    set({ projectSwitcherOpen: false });
+  },
+
+  async activateProject(id) {
+    if (id === get().projectId) {
+      set({ projectSwitcherOpen: false });
+      return;
+    }
+    set({ projectSwitcherOpen: false });
+    await get().openSessionIn(id, null);
+  },
+
+  async openProjectDir(dir) {
+    set({ notice: "正在打开项目…", projectSwitcherOpen: false });
+    try {
+      // 主进程失败走抛错（invoke reject），成功返回快照
+      const res = await window.agent.openProject(dir);
+      // 主进程已切好 sidecar 并发过事件，这里用快照收尾；重复到达会被去重
+      await get().applyProjectChange(res.project ?? null);
+    } catch (err) {
+      set({
+        notice: `打开失败：${err instanceof Error ? err.message : String(err)}`,
+        booted: true,
+      });
+    }
+  },
+
+  async pickProjectDir() {
+    const picked = await window.agent.pickProjectDir();
+    if (picked.ok && picked.dir) await get().openProjectDir(picked.dir);
+  },
+
+  async toggleProjectPin(id) {
+    const project = get().projects.find((p) => p.id === id);
+    if (!project) return;
+    await window.agent.updateProject(id, { pinned: !project.pinned });
+    await get().refreshProjects();
+  },
+
+  async removeProject(id) {
+    await window.agent.removeProject(id);
+    await get().refreshProjects();
+  },
+
+  /** 改上一条用户消息再重发：先回滚到它之前，再用新内容重发 */
+  async editAndResend(messageID, text) {
+    const id = get().sessionId;
+    const trimmed = text.trim();
+    if (!id || !trimmed || get().sending) return;
+
+    set({ sending: true, notice: null });
+    try {
+      const res = await window.agent.post(`/session/${id}/revert`, { messageID });
+      if (!res.ok) {
+        set({ notice: `回滚失败（${res.status}）` });
+        return;
+      }
+      // 重选会话要放在 sending=true 的保护里，否则中间的空档能被再次点发送
+      await get().selectSession(id);
+    } finally {
+      set({ sending: false });
+    }
+    // 与上面的 set({ sending: false }) 之间没有 await，send 的同步段立刻把
+    // sending 翻回 true，不存在重入窗口
+    await get().send(trimmed);
+  },
+
+  async selectSession(id) {
+    set((s) => ({ sessionId: id, sending: Boolean(s.sessionBusy[id]), notice: null }));
+    const projectId = get().projectId;
+    if (projectId) void window.agent.markProjectSession(projectId, id);
+
+    // 待办和改动文件都只有事件推送，切到历史会话时不会重放，必须主动拉一次
+    const [messagesRes, todoRes, diffRes] = await Promise.all([
+      window.agent.get<Message[]>(`/session/${id}/message`),
+      window.agent.get<TodoItem[]>(`/session/${id}/todo`),
+      window.agent.get<SessionDiffEntry[]>(`/session/${id}/diff`),
+    ]);
+
+    if (!messagesRes.ok) {
+      set({ notice: `历史加载失败（${messagesRes.status}）` });
+      return;
+    }
+
+    set((s) => ({
+      engine: {
+        ...replaceMessages(s.engine, id, messagesRes.data ?? []),
+        todos: {
+          ...s.engine.todos,
+          [id]: todoRes.ok && Array.isArray(todoRes.data) ? todoRes.data : [],
+        },
+        diffs: {
+          ...s.engine.diffs,
+          [id]: diffRes.ok && Array.isArray(diffRes.data) ? diffRes.data : [],
+        },
+      },
+    }));
+  },
+
+  newSession() {
+    set({ sessionId: null, sending: false, notice: null });
+    const projectId = get().projectId;
+    if (projectId) void window.agent.markProjectSession(projectId, null);
+  },
+
+  selectModel(key) {
+    const next = get().models.find((m) => modelKey(m) === key);
+    if (!next) return;
+    localStorage.setItem(MODEL_KEY, key);
+    set({ model: next });
+  },
+
+  selectAgent(name) {
+    set({ agent: name });
+  },
+
+  setTheme(mode) {
+    localStorage.setItem("myAgent.theme", mode);
+    set({ theme: mode });
+    const dark =
+      mode === "dark" ||
+      (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    // 窗口底色和标题栏按钮颜色归主进程管，主题一变就得同步过去
+    window.agent.setTheme(dark).catch(() => {});
+  },
+
+  async searchFiles(query) {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const res = await window.agent.get<string[]>(
+      `/find/file?query=${encodeURIComponent(trimmed)}`,
+    );
+    return res.ok && Array.isArray(res.data) ? res.data : [];
+  },
+
+  /** 斜杠命令走独立端点，不产生用户消息气泡 */
+  async runCommand(name, args) {
+    if (get().sending) return;
+    let sessionId = get().sessionId;
+
+    set({ sending: true, notice: null });
+    try {
+      if (!sessionId) {
+        const created = await window.agent.post<SessionInfo>("/session", {
+          title: `/${name}`,
+        });
+        if (!created.ok || !created.data?.id) {
+          set({ notice: `创建会话失败（${created.status}）` });
+          return;
+        }
+        sessionId = created.data.id;
+        set({ sessionId });
+        await get().refreshSessions();
+      }
+
+      const res = await window.agent.post(`/session/${sessionId}/command`, {
+        command: name,
+        arguments: args ?? "",
+      });
+      if (!res.ok) {
+        set({ notice: `命令 ${name} 执行失败（${res.status}）` });
+      }
+      await get().refreshSessions();
+    } finally {
+      set({ sending: false });
+    }
+  },
+
+  async send(text: string, attachments?: PendingAttachment[]) {
+    const trimmed = text.trim();
+    const files = attachments ?? [];
+    if (!trimmed && !files.length) return;
+    const model = get().model;
+    if (!model) {
+      set({ notice: "没有可用模型，检查 opencode 的 provider 配置" });
+      return;
+    }
+
+    const parts: unknown[] = [];
+    if (trimmed) parts.push({ type: "text", text: trimmed });
+    for (const f of files) {
+      parts.push({ type: "file", mime: f.mime, filename: f.name, url: f.url });
+    }
+
+    let sessionId = get().sessionId;
+    if (!sessionId) {
+      if (get().sending) return;
+      set({ sending: true, notice: null });
+      try {
+        const created = await window.agent.post<SessionInfo>("/session", {
+          title: (trimmed || files[0]?.name || "附件").slice(0, 24),
+        });
+        if (!created.ok || !created.data?.id) {
+          set({ notice: `创建会话失败（${created.status}）` });
+          return;
+        }
+        sessionId = created.data.id;
+        set({ sessionId });
+        await get().refreshSessions();
+      } finally {
+        set((s) => ({ sending: s.sessionId ? Boolean(s.sessionBusy[s.sessionId]) : false }));
+      }
+    }
+    if (!sessionId || get().sessionBusy[sessionId]) return;
+
+    set((s) => ({
+      sessionBusy: { ...s.sessionBusy, [sessionId]: true },
+      sending: s.sessionId === sessionId ? true : s.sending,
+      notice: null,
+    }));
+    try {
+      const res = await window.agent.post<Message>(
+        `/session/${sessionId}/message`,
+        {
+          model: { providerID: model.providerID, modelID: model.modelID },
+          agent: get().agent ?? undefined,
+          parts,
+        },
+      );
+      if (!res.ok || (res.data as any)?.info?.error) {
+        const err = (res.data as any)?.info?.error;
+        set({
+          notice:
+            typeof res.data === "string"
+              ? res.data
+              : (err?.data?.message ?? err?.name ?? `请求失败（${res.status}）`),
+        });
+      }
+      await get().refreshSessions();
+    } finally {
+      set((s) => {
+        const sessionBusy = { ...s.sessionBusy };
+        delete sessionBusy[sessionId];
+        return {
+          sessionBusy,
+          sending: s.sessionId ? Boolean(sessionBusy[s.sessionId]) : false,
+        };
+      });
+    }
+  },
+
+  async abort() {
+    const sessionId = get().sessionId;
+    if (!sessionId) return;
+    await window.agent.post(`/session/${sessionId}/abort`, {});
+  },
+
+  async replyPermission(id, reply) {
+    const request = get().engine.permissions[id];
+    const sessionId = request?.sessionID ?? get().sessionId;
+    if (!sessionId) return;
+    set((s) => {
+      const permissions = { ...s.engine.permissions };
+      delete permissions[id];
+      return { engine: { ...s.engine, permissions } };
+    });
+    const res = await window.agent.post(
+      `/session/${sessionId}/permissions/${id}`,
+      { response: reply },
+    );
+    if (!res.ok) set({ notice: `权限应答失败（${res.status}）` });
+  },
+
+  async refreshSessions() {
+    // 全量（opencode.db 索引）打底 + 活跃项目引擎实时数据覆盖。
+    // 引擎 GET /session 只返回自己 projectID 的会话，单靠它会把其他项目冲成空的。
+    const [globalRes, freshRes] = await Promise.all([
+      window.agent.listAllSessions(),
+      window.agent.get<SessionInfo[]>("/session"),
+    ]);
+    // 两条源都失败（引擎没起 + 索引读不到）时保留旧数据，别把树冲空
+    if (!globalRes.ok && !freshRes.ok) return;
+    const byId = new Map<string, SessionInfo>();
+    if (globalRes.ok && Array.isArray(globalRes.sessions)) {
+      for (const s of globalRes.sessions) {
+        if (!s.parentID) byId.set(s.id, s);
+      }
+    }
+    if (freshRes.ok && Array.isArray(freshRes.data)) {
+      for (const s of freshRes.data) {
+        if (!s.parentID) byId.set(s.id, s); // 活跃项目的最新标题/时间覆盖索引
+      }
+    }
+    const all = [...byId.values()].sort(
+      (a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0),
+    );
+    const project = normPath(get().projectDir);
+    set({
+      allSessions: all,
+      sessionList: all.filter((s) => normPath(s.directory) === project),
+    });
+  },
+}));
+
+export { modelKey };

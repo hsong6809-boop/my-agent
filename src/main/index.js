@@ -1,31 +1,162 @@
-const { app } = require("electron");
-const { Sidecar } = require("./sidecar");
+const { app, globalShortcut } = require("electron");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const { createWindow } = require("./window");
 const { registerIpc } = require("./ipc");
+const { registerAppProtocol, installAppProtocol } = require("./app-protocol");
+const { ProjectStore, ensureWorkbench } = require("./projects");
+const { SidecarPool } = require("./sidecar-pool");
+const { ProjectManager } = require("./project-manager");
+const { AppServices } = require("./app-services");
+const { IPC, DEFAULT_OPENCODE_CLI } = require("../shared/constants");
 
 const dev = process.argv.includes("--dev");
+const smoke = process.env.MY_AGENT_SMOKE === "1";
+if (smoke) {
+  const smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), "my-agent-smoke-"));
+  app.setPath("userData", smokeDir);
+}
+if (dev) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
+
 const projectArgIndex = process.argv.indexOf("--project");
-const projectDir =
-  (projectArgIndex > -1 && process.argv[projectArgIndex + 1]) ||
-  process.env.MY_AGENT_PROJECT ||
-  process.cwd();
 
-const sidecar = new Sidecar({ cwd: projectDir });
-const meta = { projectDir, dev };
+/**
+ * 打包后 cwd 是安装目录，拿它当项目目录毫无意义。
+ * 优先级：--project > 环境变量 > 上次用的目录 > 家目录（仅打包版）/ 当前目录（开发）。
+ */
+function resolveProjectDir() {
+  const fromArg =
+    projectArgIndex > -1 ? process.argv[projectArgIndex + 1] : undefined;
+  if (fromArg) return fromArg;
+  if (process.env.MY_AGENT_PROJECT) return process.env.MY_AGENT_PROJECT;
 
-app.whenReady().then(async () => {
-  try {
-    await sidecar.start();
-  } catch (err) {
-    console.error("[sidecar] 启动失败", err);
+  const memoFile = path.join(app.getPath("userData"), "last-project.txt");
+  if (app.isPackaged) {
+    try {
+      const saved = fs.readFileSync(memoFile, "utf8").trim();
+      if (saved && fs.existsSync(saved)) return saved;
+    } catch {}
+    return app.getPath("home");
   }
-  registerIpc({ sidecar, meta });
-  createWindow({ dev });
-});
+  return process.cwd();
+}
 
-app.on("window-all-closed", () => {
-  sidecar.stop();
+const defaultProjectDir = resolveProjectDir();
+
+// 必须在 app ready 之前注册 scheme 权限
+registerAppProtocol();
+
+let win = null;
+let manager = null;
+let services = null;
+
+function sendToRenderer(payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(IPC.EVENT, payload);
+    return true;
+  }
+  return false;
+}
+
+function focusWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  // Windows 会拦截后台进程抢前台；短暂置顶再解除，保证快捷方式双击一定看得到
+  win.setAlwaysOnTop(true);
+  win.focus();
+  setTimeout(() => {
+    if (win && !win.isDestroyed()) win.setAlwaysOnTop(false);
+  }, 300);
+}
+
+function startApp() {
+  app.whenReady().then(async () => {
+    installAppProtocol();
+
+    app.on("web-contents-created", (_e, contents) => {
+      contents.on("did-fail-load", (_ev, code, desc, url) =>
+        console.error(`[renderer] 加载失败 ${code} ${desc} ${url}`),
+      );
+      contents.on("console-message", (event) => {
+        if (event.sourceId?.startsWith("devtools://")) return;
+        if (event.level === "error" || event.level === "warning") {
+          console.error(
+            `[renderer] ${event.message} (${event.sourceId}:${event.lineNumber})`,
+          );
+        }
+      });
+      contents.on("render-process-gone", (_ev, details) =>
+        console.error("[renderer] 进程崩溃", details),
+      );
+    });
+
+    // 先开窗再启引擎：引擎冷启要几秒，不该让用户对着空白等
+    win = createWindow({ dev });
+
+    const userData = app.getPath("userData");
+    const store = new ProjectStore(path.join(userData, "projects.json"));
+    ensureWorkbench(store);
+    const pool = new SidecarPool({
+      exe: DEFAULT_OPENCODE_CLI,
+      environmentProvider: (project) => services?.projectEnvironment(project.id) ?? {},
+    });
+    manager = new ProjectManager({ store, pool, sendToRenderer });
+    services = new AppServices({ manager, userData, sendToRenderer, getWindow: () => win });
+
+    if (!fs.existsSync(DEFAULT_OPENCODE_CLI)) {
+      console.error(
+        `[sidecar] opencode 可执行文件不存在：${DEFAULT_OPENCODE_CLI}（可用环境变量 OPENCODE_CLI 指定）`,
+      );
+    }
+
+    registerIpc({ manager, services, getWindow: () => win, dev });
+
+    // 兼容启动脚本和旧版记忆文件
+    try {
+      fs.writeFileSync(
+        path.join(userData, "last-project.txt"),
+        defaultProjectDir,
+        "utf8",
+      );
+    } catch {}
+
+    const shortcutOk = globalShortcut.register("CommandOrControl+Alt+A", focusWindow);
+    if (!shortcutOk) {
+      console.error("[shortcut] Ctrl+Alt+A 注册失败，可能已被其他程序占用");
+    }
+
+    // 引擎与 runtime 服务在后台初始化，渲染层通过 IPC.READY 等完整就绪
+    const smoke = process.env.MY_AGENT_SMOKE === "1";
+    void manager.init(defaultProjectDir).then(() => services?.init()).then(() => {
+      if (smoke) {
+        console.log("[smoke] runtime ready");
+        app.quit();
+      }
+    }).catch((err) => {
+      console.error("[runtime] 初始化失败", err);
+      if (smoke) app.exit(1);
+    });
+  });
+
+  app.on("second-instance", () => focusWindow());
+
+  app.on("window-all-closed", () => {
+    void services?.close();
+    manager?.stopAll();
+    app.quit();
+  });
+
+  app.on("before-quit", () => {
+    globalShortcut.unregisterAll();
+    void services?.close();
+    manager?.stopAll();
+  });
+}
+
+if (smoke || app.requestSingleInstanceLock()) {
+  startApp();
+} else {
   app.quit();
-});
-
-app.on("before-quit", () => sidecar.stop());
+}
