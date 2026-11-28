@@ -400,7 +400,7 @@ describe("EmbeddingWorkerClient", () => {
       status: 503,
     });
     expect(forkCalls[0][0]).toMatch(/memory-worker\.js$/);
-    expect(forkCalls[0][2]).toMatchObject({ serviceName: "My Agent Memory Embedding" });
+    expect(forkCalls[0][2]).toMatchObject({ serviceName: "lian code Memory Embedding" });
     await client.shutdown();
   });
 });

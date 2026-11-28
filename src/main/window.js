@@ -71,6 +71,7 @@ function createWindow({ dev = false } = {}) {
     ...bounds,
     minWidth: 1000,
     minHeight: 640,
+    icon: path.join(__dirname, "assets", "icon.png"),
     backgroundColor: "#ffffff",
     titleBarStyle: "hidden",
     titleBarOverlay: { color: "#ffffff", symbolColor: "#525252", height: 44 },

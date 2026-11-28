@@ -1,16 +1,16 @@
-# My Agent
+# lian code（链）
 
 自用的桌面通用 Agent：Electron 做界面，本地 `opencode serve` 做模型与工具执行引擎；应用自身提供自主任务、预算、checkpoint、长期记忆/RAG、MCP/Skills 管理、子 Agent 编排、可观测性和远程任务查看。模型走 OpenCode Go 套餐，权限、文件编辑、diff、MCP、技能继续继承自 opencode。
 
 ## 运行
 
-**日常使用**：双击桌面上的 `My Agent` 快捷方式即可，不用开终端。
+**日常使用**：双击桌面上的 `lian code` 快捷方式即可，不用开终端。
 
 快捷方式调用 `scripts/launch.ps1`，行为：
 
 - 渲染层源码比构建产物新时，先自动重建（约 10 秒），避免打开旧代码
 - 无需重建时约 4 秒启动
-- 出错会弹窗提示，不会静默失败；构建日志在 `%TEMP%\my-agent-build.log`
+- 出错会弹窗提示，不会静默失败；构建日志在 `%TEMP%\lian-code-build.log`
 - 想让它启动时指向别的项目目录，可给快捷方式加参数：`-File "...\launch.ps1" -ProjectDir "D:\某项目"`
 
 **开发**：
@@ -28,7 +28,7 @@ npm run dist        # 构建 + 生成 NSIS 安装包到 release\
 npm run dist:dir    # 只生成免安装目录，不打包
 ```
 
-产物是 `release\My Agent Setup 0.3.0.exe`（约 150 MB），双击安装即可，会建开始菜单和桌面快捷方式。安装后首次启动的项目目录取用户主目录；之后会记住上次用的目录。
+产物是 `release\lian code Setup 0.3.0.exe`（约 150 MB），双击安装即可，会建开始菜单和桌面快捷方式。安装后首次启动的项目目录取用户主目录；之后会记住上次用的目录。
 
 > 国内打包若卡在下载工具链，先设置镜像再跑：
 > ```powershell

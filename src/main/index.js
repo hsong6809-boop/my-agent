@@ -11,11 +11,40 @@ const { ProjectManager } = require("./project-manager");
 const { AppServices } = require("./app-services");
 const { IPC, DEFAULT_OPENCODE_CLI } = require("../shared/constants");
 
+const APP_DIR_NAME = "lian-code";
+const LEGACY_APP_DIR_NAME = "my-agent";
+
 const dev = process.argv.includes("--dev");
 const smoke = process.env.MY_AGENT_SMOKE === "1";
+
+app.setName(APP_DIR_NAME);
+// Windows 靠 AppUserModelID 归组任务栏图标，不设的话开发模式会归到 electron.exe
+if (process.platform === "win32") app.setAppUserModelId("com.hsong.liancode");
+
+/**
+ * 改名后 userData 默认指向新目录，历史会话、任务和记忆库都还留在旧目录里。
+ * 首次启动把旧目录整体复制过去；复制失败就继续用旧目录——宁可目录名不统一，也不能丢数据。
+ */
+function resolveUserDataDir() {
+  const appData = app.getPath("appData");
+  const target = path.join(appData, APP_DIR_NAME);
+  const legacy = path.join(appData, LEGACY_APP_DIR_NAME);
+  if (fs.existsSync(target) || !fs.existsSync(legacy)) return target;
+  try {
+    fs.cpSync(legacy, target, { recursive: true });
+    console.log(`[data] 已迁移用户数据：${legacy} -> ${target}`);
+    return target;
+  } catch (err) {
+    console.error("[data] 用户数据迁移失败，继续使用旧目录", err);
+    return legacy;
+  }
+}
+
 if (smoke) {
-  const smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), "my-agent-smoke-"));
+  const smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lian-code-smoke-"));
   app.setPath("userData", smokeDir);
+} else {
+  app.setPath("userData", resolveUserDataDir());
 }
 if (dev) process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 

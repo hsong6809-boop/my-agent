@@ -1,8 +1,8 @@
 {
-  "name": "my-agent",
+  "name": "lian-code",
   "version": "0.3.0",
   "private": true,
-  "description": "自用桌面 agent：Electron 外壳 + opencode 引擎",
+  "description": "lian code（链）：自用桌面 agent，Electron 外壳 + opencode 引擎",
   "main": "src/main/index.js",
   "scripts": {
     "dev": "concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env NODE_ENV=development electron . --dev\"",
@@ -69,8 +69,8 @@
     "wait-on": "^9.0.1"
   },
   "build": {
-    "appId": "com.hsong.myagent",
-    "productName": "My Agent",
+    "appId": "com.hsong.liancode",
+    "productName": "lian code",
     "asar": true,
     "asarUnpack": [
       "node_modules/better-sqlite3/**/*",
@@ -91,6 +91,7 @@
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -101,6 +102,7 @@
       ]
     },
     "mac": {
+      "icon": "build/icon.png",
       "target": [
         "dmg",
         "zip"
@@ -108,6 +110,7 @@
       "hardenedRuntime": true
     },
     "linux": {
+      "icon": "build/icon.png",
       "target": [
         "AppImage",
         "deb"
@@ -119,7 +122,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
-      "shortcutName": "My Agent"
+      "shortcutName": "lian code"
     }
   }
 }

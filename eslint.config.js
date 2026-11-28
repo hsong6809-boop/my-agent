@@ -21,7 +21,7 @@ module.exports = [
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/main/**/*.js", "src/preload/**/*.js", "src/shared/**/*.js", "scripts/**/*.js", "tests/**/*.js", "*.config.js"],
+    files: ["src/main/**/*.js", "src/preload/**/*.js", "src/shared/**/*.js", "scripts/**/*.js", "scripts/**/*.mjs", "tests/**/*.js", "*.config.js"],
     languageOptions: { globals: globals.node },
     rules: {
       "no-unused-vars": "off",

@@ -1,4 +1,4 @@
-﻿# 临时启动器：双击桌面快捷方式即可打开 My Agent（正式打包前使用）
+﻿# 临时启动器：双击桌面快捷方式即可打开 lian code（正式打包前使用）
 # 职责：判断渲染层是否需要重建、清掉占着单实例锁的旧实例、把窗口拉到前台。
 # 失败时把细节写进日志并弹窗，避免隐藏窗口模式下“双击没反应”。
 
@@ -12,10 +12,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $electron = Join-Path $root "node_modules\electron\dist\electron.exe"
 $rendererRoot = Join-Path $root "src\renderer"
 $distIndex = Join-Path $rendererRoot "dist\index.html"
-$logPath = Join-Path $env:TEMP "my-agent-launch.log"
-$buildOut = Join-Path $env:TEMP "my-agent-build.log"
-$buildErr = Join-Path $env:TEMP "my-agent-build.err.log"
-$lockPath = Join-Path $env:TEMP "my-agent-launch.lock"
+$logPath = Join-Path $env:TEMP "lian-code-launch.log"
+$buildOut = Join-Path $env:TEMP "lian-code-build.log"
+$buildErr = Join-Path $env:TEMP "lian-code-build.err.log"
+$lockPath = Join-Path $env:TEMP "lian-code-launch.lock"
 
 function Write-LaunchLog([string]$message) {
   $line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $message
@@ -28,7 +28,7 @@ function Show-Failure([string]$message) {
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
     [System.Windows.Forms.MessageBox]::Show(
       ($message + "`n`n详细日志：`n" + $logPath),
-      "My Agent 启动失败",
+      "lian code 启动失败",
       [System.Windows.Forms.MessageBoxButtons]::OK,
       [System.Windows.Forms.MessageBoxIcon]::Error
     ) | Out-Null
@@ -153,7 +153,7 @@ try {
     Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-public class MyAgentWindow {
+public class LianCodeWindow {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }
@@ -171,8 +171,8 @@ public class MyAgentWindow {
   }
   if ($handle -ne [IntPtr]::Zero) {
     try {
-      [MyAgentWindow]::ShowWindow($handle, 9) | Out-Null
-      [MyAgentWindow]::SetForegroundWindow($handle) | Out-Null
+      [LianCodeWindow]::ShowWindow($handle, 9) | Out-Null
+      [LianCodeWindow]::SetForegroundWindow($handle) | Out-Null
       Write-LaunchLog "窗口已置顶"
     } catch {
       Write-LaunchLog ("置顶窗口失败：" + $_.Exception.Message)

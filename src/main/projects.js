@@ -4,7 +4,10 @@ const os = require("os");
 const crypto = require("crypto");
 const { AtomicJsonStore } = require("./lib/atomic-json");
 
-/** 中立自由会话目录：不属于任何项目的默认会话落点 */
+/**
+ * 中立自由会话目录：不属于任何项目的默认会话落点。
+ * 目录名保持 MyAgent 不改：opencode 按路径归属会话，改路径等于让已有会话全部失联。
+ */
 function workbenchDir() {
   return path.join(os.homedir(), "MyAgent", "工作台");
 }

@@ -104,7 +104,7 @@ export default function App() {
     <div className="flex h-full flex-col bg-background text-foreground">
       {/* 右侧留出 titleBarOverlay 窗口按钮的位置，否则会被系统按钮压住 */}
       <header className="relative flex h-[44px] shrink-0 items-center gap-3 border-b border-border pr-[140px] pl-3">
-        <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">My Agent</span>
+        <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">lian code</span>
         <span className="truncate font-mono text-[11.5px] text-muted-foreground">
           {projectDir}
         </span>

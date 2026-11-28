@@ -40,9 +40,9 @@ function readJson(req) {
 
 const PAGE = `<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>My Agent 远程任务</title>
+<title>lian code 远程任务</title>
 <style>body{font:15px system-ui;max-width:760px;margin:24px auto;padding:0 16px;background:#fafafa;color:#18181b}input,button,textarea{font:inherit;padding:8px;margin:4px 0}input,textarea{width:100%;box-sizing:border-box}pre{whitepace:pre-wrap;background:#fff;border:1px solid #ddd;padding:12px;border-radius:8px}.row{display:flex;gap:8px;flex-wrap:wrap}</style>
-<h1>My Agent 远程任务</h1>
+<h1>lian code 远程任务</h1>
 <p>默认只读。输入本机生成的访问令牌。</p>
 <input id="token" type="password" placeholder="访问令牌"><button onclick="load()">连接</button>
 <div id="list"></div>
