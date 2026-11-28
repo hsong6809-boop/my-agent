@@ -28,7 +28,7 @@ npm run dist        # 构建 + 生成 NSIS 安装包到 release\
 npm run dist:dir    # 只生成免安装目录，不打包
 ```
 
-产物是 `release\lian code Setup 0.3.0.exe`（约 150 MB），双击安装即可，会建开始菜单和桌面快捷方式。安装后首次启动的项目目录取用户主目录；之后会记住上次用的目录。
+产物是 `release\lian code Setup 1.0.0.exe`（约 150 MB），双击安装即可，会建开始菜单和桌面快捷方式。安装后首次启动的项目目录取用户主目录；之后会记住上次用的目录。
 
 > 国内打包若卡在下载工具链，先设置镜像再跑：
 > ```powershell

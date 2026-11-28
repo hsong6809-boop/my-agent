@@ -2,9 +2,10 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
-const root = path.resolve(__dirname, "..", "release");
+const outName = process.argv[2] || "release";
+const root = path.resolve(__dirname, "..", outName);
 if (!fs.existsSync(root)) {
-  console.error("release directory not found");
+  console.error(`output directory not found: ${outName}`);
   process.exit(1);
 }
 

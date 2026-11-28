@@ -1,6 +1,6 @@
 {
   "name": "lian-code",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "private": true,
   "description": "lian code（链）：自用桌面 agent，Electron 外壳 + opencode 引擎",
   "main": "src/main/index.js",
