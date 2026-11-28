@@ -11,3 +11,19 @@ test-results/
 playwright-report/
 sbom.json
 .worktrees/
+
+# 本地工具缓存与临时产物
+.mimocode/
+.playwright-mcp/
+.workbuddy/
+designs/
+composer-check.png
+pelican-car.svg
+scripts/_shot2.js
+
+# 本地环境与密钥
+.env
+.env.*
+!.env.example
+*.pem
+*.key
