@@ -100,6 +100,7 @@ class Sidecar {
     this.resolveRestart = null;
     this.rejectRestart = null;
     this.stopping = false;
+    this.closed = false;
     this.password = crypto.randomBytes(24).toString("base64url");
   }
 
@@ -128,15 +129,26 @@ class Sidecar {
   }
 
   start() {
-    return this.ensureRunning();
+    const begin = () => {
+      this.closed = false;
+      this.restartAttempt = 0;
+      this.restartExhausted = false;
+      return this.ensureRunning();
+    };
+    return this.stopPromise ? this.stopPromise.then(begin, begin) : begin();
   }
 
   ensureRunning() {
     if (this.healthy) return Promise.resolve(this.port);
+    if (this.closed) {
+      return Promise.reject(new AppError("SIDECAR_STOPPED", "sidecar 已停止", { status: 503 }));
+    }
+    if (this.restartExhausted) {
+      return Promise.reject(new AppError("SIDECAR_RESTART_EXHAUSTED", "sidecar 重启次数已达上限，需手动重启", { status: 503 }));
+    }
     if (this.stopping) {
       return Promise.reject(new AppError("SIDECAR_STOPPING", "sidecar 正在停止", { status: 503 }));
     }
-    if (this.stopPromise) this.stopPromise = null;
     if (this.startPromise) return this.startPromise;
     if (this.restartTimer && this.restartPromise) return this.restartPromise;
     const promise = this.#spawnAndReady().finally(() => {
@@ -148,6 +160,7 @@ class Sidecar {
 
   async #spawnAndReady() {
     if (this.stopping) throw new AppError("SIDECAR_STOPPING", "sidecar 正在停止", { status: 503 });
+    if (this.closed) throw new AppError("SIDECAR_STOPPED", "sidecar 已停止", { status: 503 });
     const generation = ++this.generation;
     this.state = "starting";
     this.exitReason = null;
@@ -304,7 +317,22 @@ class Sidecar {
   }
 
   #scheduleRestart(reason) {
-    if (this.stopping || this.restartTimer) return;
+    if (this.stopping || this.closed || this.restartTimer) return;
+    const maxAttempts = this.config.maxRestartAttempts ?? 5;
+    if (this.restartAttempt >= maxAttempts) {
+      const error = new AppError("SIDECAR_RESTART_EXHAUSTED", "sidecar 重启次数已达上限", {
+        status: 503,
+        details: { attempts: this.restartAttempt, reason },
+      });
+      this.state = "failed";
+      this.restartExhausted = true;
+      this.rejectRestart?.(error);
+      this.restartPromise = null;
+      this.resolveRestart = null;
+      this.rejectRestart = null;
+      this.#updateHealth();
+      return;
+    }
     const base = this.config.restartBaseMs ?? SIDECAR_RESTART_BASE_MS;
     const max = this.config.restartMaxMs ?? SIDECAR_RESTART_MAX_MS;
     const delay = Math.min(base * 2 ** this.restartAttempt, max);
@@ -351,6 +379,7 @@ class Sidecar {
   async stop() {
     if (this.stopPromise) return this.stopPromise;
     this.stopping = true;
+    this.closed = true;
     this.state = "stopping";
     this.generation += 1;
     if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -415,6 +444,29 @@ class Sidecar {
     }
   }
 
+  async #ensureWithinDeadline(deadline, timeoutMs) {
+    if (this.healthy) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", { status: 408, details: { timeoutMs } });
+    }
+    let timer;
+    try {
+      await Promise.race([
+        this.ensureRunning(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new AppError("REQUEST_TIMEOUT", "等待 sidecar 就绪超时", {
+            status: 408,
+            details: { timeoutMs },
+          })), remaining);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** @param {Record<string, *>} [options] */
   async request(method = "GET", path, body, options = {}) {
     const startedAt = Date.now();
@@ -429,7 +481,6 @@ class Sidecar {
     });
     log.debug("sidecar request", { event: "sidecar.request", method: normalizedMethod, path });
     try {
-      if (!this.healthy) await this.ensureRunning();
       const serializedBody = body === undefined ? undefined : JSON.stringify(body);
       if (serializedBody !== undefined && Buffer.byteLength(serializedBody, "utf8") > (options.maxBodyBytes ?? IPC_MAX_BODY_BYTES)) {
         throw new AppError("BODY_TOO_LARGE", "sidecar 请求体超过大小上限", { status: 413 });
@@ -437,6 +488,7 @@ class Sidecar {
       const maxRetries = normalizedMethod === "GET" ? (this.config.getMaxRetries ?? SIDECAR_GET_MAX_RETRIES) : 0;
       const timeoutMs = options.timeoutMs ?? this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
       const deadline = startedAt + timeoutMs;
+      await this.#ensureWithinDeadline(deadline, timeoutMs);
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) {
@@ -445,7 +497,7 @@ class Sidecar {
             details: { timeoutMs },
           }), requestId);
         }
-        if (!this.healthy) await this.ensureRunning();
+        await this.#ensureWithinDeadline(deadline, timeoutMs);
         const generation = this.generation;
         let responseStatus = 0;
         const controller = new AbortController();

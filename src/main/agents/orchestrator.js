@@ -159,6 +159,7 @@ class Orchestrator extends EventEmitter {
     this.logger = logger.child ? logger.child({ component: "orchestrator" }) : logger;
     this.now = now;
     this.pending = new Map();
+    this.launches = new Map();
     this.onTaskEvent = (event) => this._onTaskEvent(event);
     this.runner.on?.("task.updated", this.onTaskEvent);
     this.runner.on?.("task.planning", this.onTaskEvent);
@@ -320,7 +321,39 @@ class Orchestrator extends EventEmitter {
       status: "queued",
     });
     this._emit("subagent.created", record);
-    return this._launch(record, { input, parent, agent, context, timeoutMs });
+    const launch = this._launch(record, { input, parent, agent, context, timeoutMs })
+      .catch((error) => {
+        this.logger.error("subagent launch failed", { subagentId: record.id, error: error.message });
+      })
+      .finally(() => {
+        this.launches.delete(record.id);
+      });
+    this.launches.set(record.id, launch);
+    return this.subagentStore.get(record.id);
+  }
+
+  async waitFor(id, { timeoutMs = 60_000 } = {}) {
+    const launch = this.launches.get(id);
+    if (launch) {
+      let timer;
+      try {
+        await Promise.race([
+          launch,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new RuntimeError("SUBAGENT_TIMEOUT", "等待子 Agent 完成超时", { status: 408 })),
+              timeoutMs,
+            );
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    const record = this.subagentStore.get(id);
+    if (!record) throw new RuntimeError("SUBAGENT_NOT_FOUND", `子 Agent 不存在: ${id}`, { status: 404 });
+    return record;
   }
 
   async _launch(record, { input, parent, agent, context, timeoutMs }) {
@@ -336,7 +369,7 @@ class Orchestrator extends EventEmitter {
         model,
         status: "queued",
         stepTimeoutMs: timeoutMs,
-        budget: { ...clone(parent.budget), usage: undefined, maxDurationMs: timeoutMs },
+        budget: this._childBudget(parent, timeoutMs),
         trigger: { type: "subagent", parentTaskId: parent.id, parentSessionId: record.parentSessionId, subagentId: record.id },
         plan: {
           steps: [{
@@ -351,6 +384,11 @@ class Orchestrator extends EventEmitter {
       record = this.subagentStore.setStatus(record.id, "creating", { childTaskId: childTask.id });
       const session = await this._request("POST", "/session", { title, parentID: record.parentSessionId }, { projectId: parent.projectId });
       if (!session?.id) throw new EngineError("创建子会话失败：引擎未返回 session id");
+      if (this.subagentStore.get(record.id)?.status === "cancelled") {
+        await this.engine.abortSession(session.id, { projectId: parent.projectId }).catch(() => {});
+        this.store.update(childTask.id, (task) => ({ ...transitionTask(task, "cancelled"), sessionId: session.id }));
+        return this.subagentStore.get(record.id);
+      }
       childTask = this.store.update(childTask.id, (task) => ({ ...task, sessionId: session.id }));
       record = this.subagentStore.setStatus(record.id, "queued", { childSessionId: session.id });
       this._emit("subagent.updated", record);
@@ -381,8 +419,10 @@ class Orchestrator extends EventEmitter {
           }));
         }
       }
-      record = this.subagentStore.setStatus(record.id, "failed", { error: failure });
-      this._emit("subagent.failed", record);
+      if (this.subagentStore.get(record.id)?.status !== "cancelled") {
+        record = this.subagentStore.setStatus(record.id, "failed", { error: failure });
+        this._emit("subagent.failed", record);
+      }
     }
     this._updateParentSummary(record.parentTaskId);
     return this.subagentStore.get(record.id);
@@ -433,8 +473,38 @@ class Orchestrator extends EventEmitter {
     return result;
   }
 
-  _updateParentSummary(parentTaskId, visited = new Set()) {
-    if (visited.has(parentTaskId)) return;
+  _childBudget(parent, timeoutMs) {
+    const budget = { ...clone(parent.budget), usage: undefined, maxDurationMs: timeoutMs };
+    const own = normalizeUsage(parent.budget?.usage);
+    const children = sumUsage(this._descendants(parent.id));
+    const spentTokens = own.inputTokens + own.outputTokens + children.inputTokens + children.outputTokens;
+    const tokenLimit = Number(parent.budget?.maxTokens);
+    if (Number.isFinite(tokenLimit) && tokenLimit > 0) {
+      const remaining = tokenLimit - spentTokens;
+      if (remaining <= 0) {
+        throw new RuntimeError("BUDGET_EXCEEDED", "父任务 token 预算已耗尽，无法继续委派子 Agent", {
+          status: 409,
+          details: { limit: tokenLimit, used: spentTokens },
+        });
+      }
+      budget.maxTokens = remaining;
+    }
+    const costLimit = Number(parent.budget?.maxCostUsd);
+    if (Number.isFinite(costLimit) && costLimit > 0) {
+      const spentCost = own.costUsd + children.costUsd;
+      const remaining = costLimit - spentCost;
+      if (remaining <= 0) {
+        throw new RuntimeError("BUDGET_EXCEEDED", "父任务成本预算已耗尽，无法继续委派子 Agent", {
+          status: 409,
+          details: { limit: costLimit, used: spentCost },
+        });
+      }
+      budget.maxCostUsd = remaining;
+    }
+    return budget;
+  }
+
+  _updateParentSummary(parentTaskId, visited = new Set()) {    if (visited.has(parentTaskId)) return;
     visited.add(parentTaskId);
     const parent = this.store.get(parentTaskId);
     if (!parent) return;
@@ -635,6 +705,7 @@ class Orchestrator extends EventEmitter {
     this.runner.off?.("task.resumed", this.onTaskEvent);
     this.runner.off?.("budget.updated", this.onTaskEvent);
     this.runner.off?.("permission.requested", this.onTaskEvent);
+    this.launches.clear();
     this.removeAllListeners();
   }
 }

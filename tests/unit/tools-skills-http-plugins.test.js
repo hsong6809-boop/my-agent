@@ -185,6 +185,29 @@ describe("HttpConnector SSRF and limits", () => {
     });
     await expect(timeout.request({ url: "https://api.example.com" })).rejects.toMatchObject({ code: "HTTP_TIMEOUT" });
   });
+
+  it("supports both single and all-address dns lookup contracts", async () => {
+    const connector = new HttpConnector({ allowedDomains: ["api.example.com"], dnsLookup: publicDns });
+    const lookup = connector.pinnedLookup([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+    const single = await new Promise((resolve, reject) => {
+      lookup("api.example.com", { family: 4 }, (error, address, family) => error ? reject(error) : resolve({ address, family }));
+    });
+    expect(single).toEqual({ address: "93.184.216.34", family: 4 });
+    const all = await new Promise((resolve, reject) => {
+      lookup("api.example.com", { all: true }, (error, addresses) => error ? reject(error) : resolve(addresses));
+    });
+    expect(all).toEqual([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+    const filtered = await new Promise((resolve, reject) => {
+      lookup("api.example.com", { all: true, family: 6 }, (error, addresses) => error ? reject(error) : resolve(addresses));
+    });
+    expect(filtered).toEqual([{ address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }]);
+  });
 });
 
 describe("PluginStore dependency audit", () => {

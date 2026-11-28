@@ -10,6 +10,10 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
+function hashToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("base64url");
+}
+
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -56,14 +60,29 @@ class RemoteGateway {
   constructor({ host = "127.0.0.1", port = 0, token, allowApprovals = false, approvalToken, deviceStorePath, taskService, logger } = {}) {
     this.host = host;
     this.port = port;
-    this.token = token || crypto.randomBytes(32).toString("base64url");
+    this.token = typeof token === "string" && token.length >= 32 ? token : crypto.randomBytes(32).toString("base64url");
     this.allowApprovals = allowApprovals === true;
     this.approvalToken = this.allowApprovals ? approvalToken || crypto.randomBytes(32).toString("base64url") : null;
     this.taskService = taskService;
     this.logger = logger;
     this.server = null;
     this.deviceStore = deviceStorePath ? new AtomicJsonStore(deviceStorePath, { version: 1, devices: [] }) : null;
-    this.devices = new Map((this.deviceStore?.read().devices ?? []).map((device) => [device.id, device]));
+    const stored = this.deviceStore?.read().devices ?? [];
+    let migrated = false;
+    this.devices = new Map(stored.map((device) => {
+      const entry = { ...device };
+      if (entry.token) {
+        entry.tokenHash = hashToken(entry.token);
+        delete entry.token;
+        migrated = true;
+      }
+      return [entry.id, entry];
+    }));
+    if (migrated) this._persistDevices();
+  }
+
+  _persistDevices() {
+    this.deviceStore?.write({ version: 1, devices: [...this.devices.values()] });
   }
 
   async start() {
@@ -78,29 +97,32 @@ class RemoteGateway {
     return { ok: true, port: this.port, token: this.token };
   }
 
-  stop() {
-    if (!this.server) return;
-    this.server.close();
+  async stop() {
+    const server = this.server;
+    if (!server) return;
     this.server = null;
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(() => resolve()));
   }
 
   pairDevice(deviceId, name = "") {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(deviceId)) throw new Error("deviceId 不合法");
     if (!this.devices.has(deviceId) && this.devices.size >= 10) throw new Error("设备数量已达上限");
+    const token = crypto.randomBytes(32).toString("base64url");
     const device = {
       id: deviceId,
       name: String(name).slice(0, 100),
-      token: crypto.randomBytes(32).toString("base64url"),
+      tokenHash: hashToken(token),
       createdAt: new Date().toISOString(),
     };
     this.devices.set(deviceId, device);
-    this.deviceStore?.write({ version: 1, devices: [...this.devices.values()] });
-    return device;
+    this._persistDevices();
+    return { ...device, token };
   }
 
   revokeDevice(deviceId) {
     const removed = this.devices.delete(deviceId);
-    this.deviceStore?.write({ version: 1, devices: [...this.devices.values()] });
+    this._persistDevices();
     return removed;
   }
 
@@ -159,7 +181,7 @@ class RemoteGateway {
       if (match && req.method === "POST" && match[2]) {
         const deviceId = req.headers["x-device-id"];
         const device = typeof deviceId === "string" ? this.devices.get(deviceId) : null;
-        if (!this.allowApprovals || !this.approvalToken || !device || !safeEqual(req.headers["x-approval-token"] || "", this.approvalToken) || !safeEqual(req.headers["x-device-token"] || "", device.token)) {
+        if (!this.allowApprovals || !this.approvalToken || !device || !safeEqual(req.headers["x-approval-token"] || "", this.approvalToken) || !safeEqual(hashToken(req.headers["x-device-token"] || ""), device.tokenHash ?? "")) {
           res.writeHead(403);
           res.end(JSON.stringify({ error: "远程审批未授权" }));
           return;

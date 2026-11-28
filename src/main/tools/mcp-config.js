@@ -231,16 +231,24 @@ class McpConfigStore {
   }
 }
 
+function opencodeEnvRef(value) {
+  return String(value).replace(/^\$\{([A-Z_][A-Z0-9_]*)\}$/, "{env:$1}");
+}
+
+function mapEnvReferences(values = {}) {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, opencodeEnvRef(value)]));
+}
+
 function serverToOpencode(server) {
   if (!server.enabled) return null;
   if (server.transport === "streamable-http") {
-    return { type: "remote", url: server.url, enabled: true, ...(Object.keys(server.headers).length ? { headers: server.headers } : {}) };
+    return { type: "remote", url: server.url, enabled: true, ...(Object.keys(server.headers).length ? { headers: mapEnvReferences(server.headers) } : {}) };
   }
   return {
     type: "local",
     command: [server.command, ...server.args],
     enabled: true,
-    ...(Object.keys(server.env).length ? { environment: server.env } : {}),
+    ...(Object.keys(server.env).length ? { environment: mapEnvReferences(server.env) } : {}),
   };
 }
 

@@ -19,6 +19,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run eval:agent
+      - run: npx playwright install chromium
+      - run: npm run test:e2e
       - run: npm run build
       - run: npm run scan:secrets
       - run: npm audit --omit=dev --audit-level=high

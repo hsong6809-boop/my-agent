@@ -88,10 +88,11 @@ class MemoryRetrieval {
 
   async _queryEmbedding(query) {
     if (!this.store.vector.available || !this.store.hasVectorTable()) return null;
+    const embed = this.embedding ?? this.store.embedding;
+    if (!embed) return null;
     try {
-      if (this.embedding === this.store.embedding) return await this.store.embedText(query);
-      if (!this.embedding) return null;
-      const vector = normalizeQueryEmbedding(await this.embedding(query));
+      if (embed === this.store.embedding) return await this.store.embedText(query);
+      const vector = normalizeQueryEmbedding(await embed(query));
       if (vector) return vector;
       this.store.recordEmbeddingError("embedding 函数返回了无效向量");
       return null;
@@ -127,7 +128,7 @@ class MemoryRetrieval {
         memory: rowToMemory(row),
         snippet: row.fts_snippet || makeSnippet(row.chunk_content, query),
         source: sourceFromJoinedRow(row),
-        lexical: 1 / (1 + Math.max(0, -rank)),
+        lexical: Math.max(0, -rank),
         vector: 0,
       });
     }

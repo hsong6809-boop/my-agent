@@ -66,6 +66,10 @@ function createDefaultConfig() {
       maxBytes: 5 * 1024 * 1024,
       retentionFiles: 1,
     },
+    tools: {
+      nativeAutoApprove: false,
+      httpAllowedDomains: [],
+    },
     updates: {
       source: "stable",
     },
@@ -163,6 +167,12 @@ function validateConfig(config) {
   assertNumber(config.logging.maxBytes, "logging.maxBytes", { min: 1024, integer: true });
   assertNumber(config.logging.retentionFiles, "logging.retentionFiles", { min: 1, max: 10, integer: true });
   assertString(config.updates.source, "updates.source", { min: 1, max: 2048 });
+  if (config.tools !== undefined) {
+    if (typeof config.tools.nativeAutoApprove !== "boolean" || !Array.isArray(config.tools.httpAllowedDomains)) {
+      throw new AppError("INVALID_CONFIG", "tools 配置非法");
+    }
+    for (const domain of config.tools.httpAllowedDomains) assertString(domain, "tools.httpAllowedDomains", { min: 1, max: 253 });
+  }
   if (typeof config.remoteAccess.enabled !== "boolean" || !Array.isArray(config.remoteAccess.allowedOrigins)) {
     throw new AppError("INVALID_CONFIG", "remoteAccess 配置非法");
   }

@@ -152,8 +152,8 @@ describe("MCP config and opencode inline config", () => {
     expect(config.theme).toBe("dark");
     expect(config.mcp.retained).toBeDefined();
     expect(config.mcp.disabled).toBeUndefined();
-    expect(config.mcp.local).toEqual({ type: "local", command: ["npx", "-y", "example-mcp"], enabled: true, environment: { API_TOKEN: "${API_TOKEN}" } });
-    expect(config.mcp.enabled).toEqual({ type: "remote", url: "https://mcp.example.com", enabled: true, headers: { Authorization: "${TOKEN}" } });
+    expect(config.mcp.local).toEqual({ type: "local", command: ["npx", "-y", "example-mcp"], enabled: true, environment: { API_TOKEN: "{env:API_TOKEN}" } });
+    expect(config.mcp.enabled).toEqual({ type: "remote", url: "https://mcp.example.com", enabled: true, headers: { Authorization: "{env:TOKEN}" } });
     expect(config.mcp["my-agent-native"].headers.Authorization).toBe("Bearer random-token");
     expect(config.permission).toEqual({ edit: "ask", bash: "deny" });
     expect(config.compaction).toEqual({ auto: true });

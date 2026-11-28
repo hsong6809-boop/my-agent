@@ -121,8 +121,8 @@ class TaskRunner extends EventEmitter {
     this.emit(type, { type, taskId: task.id, projectId: task.projectId, task: clone(task), ...fields });
   }
 
-  _mutate(taskId, mutator, eventType = "task.updated") {
-    const task = this.store.update(taskId, mutator, { at: this.now() });
+  _mutate(taskId, mutator, eventType = "task.updated", options = {}) {
+    const task = this.store.update(taskId, mutator, { at: this.now(), ...options });
     this._emit(eventType, task);
     return task;
   }
@@ -136,48 +136,58 @@ class TaskRunner extends EventEmitter {
   }
 
   _onEngineEvent(event) {
-    const properties = event.properties ?? {};
-    const sessionId = properties.sessionID ?? properties.sessionId ?? properties.info?.sessionID;
-    const taskId = sessionId ? this.taskBySession.get(sessionId) : null;
-    if (!taskId) return;
-    const task = this.store.get(taskId);
-    if (!task) return;
-    this._mutate(taskId, (current) => {
-      current.checkpoint.eventCursor = event.cursor ?? current.checkpoint.eventCursor;
-      return current;
-    });
-    if (event.type !== "permission.asked" || !properties.id || !ACTIVE_STATUSES.has(task.status)) return;
-    this._mutate(taskId, (current) => {
-      if (!ACTIVE_STATUSES.has(current.status)) return current;
-      const resumeStatus = current.status;
-      const next = transitionTask(current, "waiting_permission", { at: this.now() });
-      next.resumeStatus = resumeStatus;
-      next.checkpoint.pendingPermission = clone(properties);
-      const step = next.plan.steps.find((item) => item.id === next.checkpoint.pendingStepId);
-      if (step?.status === "running") {
-        const index = next.plan.steps.findIndex((item) => item.id === step.id);
-        next.plan.steps[index] = transitionStep(step, "waiting_permission");
-      }
-      next.checkpoint = checkpointFromTask(next, { at: this.now() });
-      return next;
-    }, "permission.requested");
+    try {
+      const properties = event.properties ?? {};
+      const sessionId = properties.sessionID ?? properties.sessionId ?? properties.info?.sessionID;
+      const taskId = sessionId ? this.taskBySession.get(sessionId) : null;
+      if (!taskId) return;
+      const task = this.store.get(taskId);
+      if (!task) return;
+      if (event.type !== "permission.asked" || !properties.id || !ACTIVE_STATUSES.has(task.status)) return;
+      this._mutate(taskId, (current) => {
+        if (!ACTIVE_STATUSES.has(current.status)) return current;
+        if (current.status === "waiting_permission") {
+          current.checkpoint.pendingPermission = clone(properties);
+          current.checkpoint = checkpointFromTask(current, { at: this.now() });
+          return current;
+        }
+        const resumeStatus = current.status;
+        const next = transitionTask(current, "waiting_permission", { at: this.now() });
+        next.resumeStatus = resumeStatus;
+        next.budget.usage = this.budgetManager.pause(next, this.now());
+        next.checkpoint.pendingPermission = clone(properties);
+        const step = next.plan.steps.find((item) => item.id === next.checkpoint.pendingStepId);
+        if (step?.status === "running") {
+          const index = next.plan.steps.findIndex((item) => item.id === step.id);
+          next.plan.steps[index] = transitionStep(step, "waiting_permission");
+        }
+        next.checkpoint = checkpointFromTask(next, { at: this.now() });
+        return next;
+      }, "permission.requested");
+    } catch (error) {
+      this.logger.error("task engine event failed", { taskId: this.taskBySession.get(event.properties?.sessionID), error: error.message });
+    }
   }
 
   _onUsage(usage) {
-    const taskId = this.taskBySession.get(usage.sessionID);
-    if (!taskId || !this.runs.has(taskId)) return;
-    const task = this.store.get(taskId);
-    if (!task || !ACTIVE_STATUSES.has(task.status)) return;
-    const context = this._context(taskId);
-    if (Number.isFinite(usage.contextTokens)) context.tokens = usage.contextTokens;
-    const updated = this._mutate(taskId, (current) => {
-      current.budget.usage = this.budgetManager.recordUsage(current, usage, this.now());
-      current.checkpoint.contextTokens = context.tokens;
-      current.checkpoint = checkpointFromTask(current, { at: this.now() });
-      return current;
-    }, "budget.updated");
-    const reasons = this.budgetManager.limitsExceeded(updated, this.now());
-    if (reasons.length) this._stopForBudget(taskId, reasons);
+    try {
+      const taskId = this.taskBySession.get(usage.sessionID);
+      if (!taskId) return;
+      const task = this.store.get(taskId);
+      if (!task) return;
+      const context = this._context(taskId);
+      if (Number.isFinite(usage.contextTokens)) context.tokens = usage.contextTokens;
+      const updated = this._mutate(taskId, (current) => {
+        current.budget.usage = this.budgetManager.recordUsage(current, usage, this.now());
+        current.checkpoint.contextTokens = context.tokens;
+        current.checkpoint = checkpointFromTask(current, { at: this.now() });
+        return current;
+      }, "budget.updated", { defer: true });
+      const reasons = this.budgetManager.limitsExceeded(updated, this.now());
+      if (reasons.length) this._stopForBudget(taskId, reasons);
+    } catch (error) {
+      this.logger.error("task usage event failed", { error: error.message });
+    }
   }
 
   _stopForBudget(taskId, reasons) {
@@ -217,7 +227,10 @@ class TaskRunner extends EventEmitter {
       this._stopForBudget(taskId, ["maxDurationMs"]);
       return;
     }
-    run.durationTimer = setTimeout(() => this._stopForBudget(taskId, ["maxDurationMs"]), remaining);
+    const maxTimer = 2 ** 31 - 1;
+    run.durationTimer = remaining > maxTimer
+      ? setTimeout(() => this._armDuration(taskId), maxTimer)
+      : setTimeout(() => this._stopForBudget(taskId, ["maxDurationMs"]), remaining);
     run.durationTimer.unref?.();
   }
 
@@ -517,6 +530,7 @@ class TaskRunner extends EventEmitter {
           };
           const effectIndex = current.checkpoint.sideEffects.map((item) => item.stepId === step.id).lastIndexOf(true);
           if (effectIndex >= 0) current.checkpoint.sideEffects[effectIndex].status = "completed";
+          if (result?.eventCursor) current.checkpoint.eventCursor = result.eventCursor;
           current.checkpoint.pendingStepId = null;
           current.checkpoint = checkpointFromTask(current, { at: this.now() });
           return current;
@@ -580,7 +594,7 @@ class TaskRunner extends EventEmitter {
     if (this.runs.has(task.id)) {
       const active = this.runs.get(task.id);
       if (active.controller.signal.aborted) {
-        return active.promise.finally(() => this.run(task.id, options));
+        return active.promise.catch(() => undefined).then(() => this.run(task.id, options));
       }
       return active.promise;
     }
@@ -717,6 +731,7 @@ class TaskRunner extends EventEmitter {
     const active = this.runs.has(taskId);
     const replied = this._mutate(taskId, (current) => {
       const next = transitionTask(current, current.resumeStatus ?? "running", { at: this.now() });
+      next.budget.usage = this.budgetManager.resume(next, this.now());
       const step = next.plan.steps.find((item) => item.id === next.checkpoint.pendingStepId);
       if (step?.status === "waiting_permission") {
         const index = next.plan.steps.findIndex((item) => item.id === step.id);
@@ -749,7 +764,7 @@ class TaskRunner extends EventEmitter {
     return this._mutate(taskId, (current) => {
       current.checkpoint = checkpointFromTask(current, { at: this.now() });
       return current;
-    }, "checkpoint.saved");
+    }, "checkpoint.saved", { defer: true });
   }
 
   close() {

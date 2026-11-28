@@ -4,6 +4,7 @@ import type { RemoteAccessSettings } from "@/lib/runtime-types";
 
 interface Settings {
   updateUrl?: string;
+  tools?: { nativeAutoApprove?: boolean; httpAllowedDomains?: string[] };
   remoteAccess?: RemoteAccessSettings;
   logRetentionDays?: number;
   taskRetentionDays?: number;
@@ -22,7 +23,15 @@ export function SettingsPage() {
   const save = async () => {
     setBusy(true);
     try {
-      setSettings(await window.agent.saveSettings(settings as Record<string, unknown>) as Settings);
+      const patch = {
+        updateUrl: settings.updateUrl,
+        tools: settings.tools,
+        remoteAccess: settings.remoteAccess,
+        logRetentionDays: settings.logRetentionDays,
+        taskRetentionDays: settings.taskRetentionDays,
+        memoryRetentionDays: settings.memoryRetentionDays,
+      };
+      setSettings(await window.agent.saveSettings(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))) as Settings);
       if (settings.remoteAccess?.enabled) {
         const remote = await window.agent.configureRemoteAccess(settings.remoteAccess);
         setMessage(`远程访问已启用：http://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，访问令牌：${remote.token ?? "未返回"}${remote.allowApprovals ? `，审批令牌：${remote.approvalToken ?? "未返回"}` : "，远程审批默认关闭"}`);
@@ -58,6 +67,11 @@ export function SettingsPage() {
         </section>
 
         <section className="rounded-xl border border-border bg-background p-4">
+          <h2 className="text-[13.5px] font-semibold">工具权限</h2>
+          <label className="mt-3 flex items-start gap-2 text-[12.5px]"><input type="checkbox" checked={settings.tools?.nativeAutoApprove === true} onChange={(e) => setSettings((prev) => ({ ...prev, tools: { ...(prev.tools ?? {}), nativeAutoApprove: e.target.checked } }))} /><span><span className="block">允许原生 MCP 写操作</span><span className="block text-[11px] text-muted-foreground">开启后 memory_write、task_control、http_request 等高风险工具不再逐次拒绝。请只在信任当前模型与 MCP 配置时启用。</span></span></label>
+        </section>
+
+        <section className="rounded-xl border border-border bg-background p-4">
           <h2 className="text-[13.5px] font-semibold">远程访问</h2>
           <label className="mt-3 flex items-center gap-2 text-[12.5px]"><input type="checkbox" checked={remote.enabled} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, enabled: e.target.checked } }))} />启用局域网任务查看</label>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -76,7 +90,7 @@ export function SettingsPage() {
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button disabled={busy} onClick={() => void run(() => window.agent.exportData())} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px]"><Upload className="size-3.5" />导出数据</button>
-            <button disabled={busy} onClick={() => void run(() => window.agent.deleteData("logs"))} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] text-destructive"><Trash2 className="size-3.5" />删除日志</button>
+            <button disabled={busy} onClick={() => { if (window.confirm("删除全部应用日志？")) void run(() => window.agent.deleteData("logs")); }} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] text-destructive"><Trash2 className="size-3.5" />删除日志</button>
           </div>
         </section>
 

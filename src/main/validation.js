@@ -29,6 +29,7 @@ const ROUTES = Object.freeze([
   { name: "session-patch", method: "PATCH", pattern: /^\/session\/([^/]+)$/, schema: "session-patch", sessionParam: 1 },
   { name: "session-delete", method: "DELETE", pattern: /^\/session\/([^/]+)$/, schema: "empty", sessionParam: 1 },
   { name: "messages", method: "GET", pattern: /^\/session\/([^/]+)\/message$/, schema: "empty", sessionParam: 1 },
+  { name: "session-children", method: "GET", pattern: /^\/session\/([^/]+)\/children$/, schema: "empty", sessionParam: 1 },
   { name: "message-create", method: "POST", pattern: /^\/session\/([^/]+)\/message$/, schema: "message", sessionParam: 1 },
   { name: "todo", method: "GET", pattern: /^\/session\/([^/]+)\/todo$/, schema: "empty", sessionParam: 1 },
   { name: "diff", method: "GET", pattern: /^\/session\/([^/]+)\/diff$/, schema: "empty", sessionParam: 1 },
@@ -183,8 +184,9 @@ function validateBody(route, body, limits) {
     case "find":
       return value;
     case "session-create":
-      assertKeys(value, ["title"], "请求体");
+      assertKeys(value, ["title", "parentID"], "请求体");
       if (value.title !== undefined) assertString(value.title, "title", { min: 1, max: 200 });
+      if (value.parentID !== undefined) assertId(value.parentID, "parentID");
       return value;
     case "session-patch":
       assertKeys(value, ["title"], "请求体");

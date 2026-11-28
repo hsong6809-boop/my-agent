@@ -135,6 +135,25 @@ class Scheduler extends EventEmitter {
     this._arm();
   }
 
+  removeProject(projectId) {
+    let removed = 0;
+    this.storage.update((document) => {
+      const kept = document.schedules.filter((item) => item.projectId !== projectId);
+      removed = document.schedules.length - kept.length;
+      document.schedules = kept;
+      return document;
+    });
+    this.queues.delete(projectId);
+    const error = new RuntimeError("PROJECT_REMOVED", "项目已删除", { status: 404 });
+    for (const [taskId, completion] of this.completions) {
+      if (this.store.get(taskId)?.projectId !== projectId) continue;
+      completion.reject(error);
+      this.completions.delete(taskId);
+    }
+    this._arm();
+    return removed;
+  }
+
   list(projectId) {
     return this._read().schedules.filter((item) => !projectId || item.projectId === projectId).map(clone);
   }
@@ -214,7 +233,7 @@ class Scheduler extends EventEmitter {
         if (schedule.trigger.type === "cron") {
           current.schedules[index].nextRunAt = nextCronRun(
             schedule.trigger.cron,
-            new Date(schedule.nextRunAt),
+            new Date(at),
           ).toISOString();
         }
       }
@@ -311,20 +330,24 @@ class Scheduler extends EventEmitter {
   }
 
   start() {
-    if (this.started) return;
+    if (this.started && this.accepting) return;
     this.started = true;
     this.accepting = true;
-    for (const task of this.store.list({ statuses: ["queued", "running"] })) this.enqueue(task.id);
+    for (const task of this.store.list({ statuses: ["queued", "planning", "running"] })) this.enqueue(task.id);
     this._tick();
     this.emit("scheduler.started");
   }
 
   async stop({ drain = false } = {}) {
+    this.started = false;
     this.accepting = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    if (!drain) return;
-    await Promise.allSettled([...this.active.values()]);
+    if (drain) await Promise.allSettled([...this.active.values()]);
+    const error = new RuntimeError("SCHEDULER_STOPPED", "调度器已停止", { status: 503 });
+    for (const completion of this.completions.values()) completion.reject(error);
+    this.completions.clear();
+    this.queues.clear();
   }
 
   snapshot() {

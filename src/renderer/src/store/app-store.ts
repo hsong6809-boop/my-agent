@@ -351,7 +351,7 @@ export const useApp = create<AppState>()((set, get) => ({
       if (payload) useRuntime.getState().handleEvent(payload);
       return;
     }
-    if (["task.updated", "task.removed", "subagent.updated", "memory.updated", "memory.removed", "metrics.updated"].includes(event.type)) {
+    if (["task.updated", "task.removed", "subagent.created", "subagent.updated", "subagent.succeeded", "subagent.failed", "subagent.cancelled", "subagent.retried", "memory.updated", "memory.removed", "metrics.updated"].includes(event.type)) {
       useRuntime.getState().handleEvent(event as RuntimeEvent);
       return;
     }

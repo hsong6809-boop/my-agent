@@ -43,12 +43,11 @@ class DataGovernanceService {
     return { ok: true, deleted };
   }
 
-  sweep({ olderThanDays = 30, taskDays = olderThanDays, memoryDays = olderThanDays } = {}) {
+  async sweep({ olderThanDays = 30, taskDays = olderThanDays, memoryDays = olderThanDays } = {}) {
     const now = Date.now();
-    return {
-      tasks: this.taskService?.sweep?.(now - taskDays * 24 * 60 * 60 * 1000) ?? 0,
-      memories: this.memoryService?.sweep?.(now - memoryDays * 24 * 60 * 60 * 1000) ?? 0,
-    };
+    const tasks = await (this.taskService?.sweep?.(now - taskDays * 24 * 60 * 60 * 1000) ?? 0);
+    const memories = await (this.memoryService?.sweep?.(now - memoryDays * 24 * 60 * 60 * 1000) ?? 0);
+    return { tasks, memories };
   }
 }
 

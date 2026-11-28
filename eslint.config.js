@@ -12,6 +12,8 @@ module.exports = [
       ".worktrees/**",
       ".playwright-mcp/**",
       ".workbuddy/**",
+      ".mimocode/**",
+      ".agents/**",
       "designs/**",
       "scripts/_shot2.js",
     ],

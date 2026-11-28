@@ -57,3 +57,6 @@ source: feature/general-agent-runtime
 ## Journey log
 
 None
+- 复审发现并修复：`delegate()` 同步等子任务结束，运行中的 run 不出现在列表里也无法取消；现立即返回 `queued` 记录并在后台启动，新增 `waitFor(id)` 供需要同步语义的调用方（UI/MCP 工具）使用。
+- 复审发现并修复：orchestrator 发出 `subagent` 事件而 renderer 读 `payload.run`，`TasksPage`/`AgentsPage` 只挂载时加载；现事件统一附带 `run`（`toUiSubagent`），页面订阅 `useRuntime` 实时刷新。
+- 复审发现并修复：子 Agent 克隆父预算各自计算，花费不抵扣父级；现 `_childBudget()` 用父自身用量加全部后代用量计算剩余额度，耗尽直接 `BUDGET_EXCEEDED`，`toUiTask` 暴露 `subagentUsage`/`totalUsage`。

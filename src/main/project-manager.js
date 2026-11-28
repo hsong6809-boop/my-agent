@@ -9,7 +9,7 @@ const { createDefaultConfig, getConfigStore, getUserDataDir } = require("./confi
 const { Logger } = require("./lib/logger");
 const { AppError, normalizeError } = require("./lib/errors");
 const { Metrics, BudgetService, estimateTokens } = require("./metrics");
-const { sessionIdFromPath } = require("./validation");
+const { sessionIdFromPath, validateEngineRequest } = require("./validation");
 
 function resolveConfig(config) {
   const defaults = createDefaultConfig();
@@ -23,6 +23,7 @@ function resolveConfig(config) {
     ipc: { ...defaults.ipc, ...(config.ipc ?? {}) },
     budget: { ...defaults.budget, ...(config.budget ?? {}) },
     logging: { ...defaults.logging, ...(config.logging ?? {}) },
+    tools: { ...defaults.tools, ...(config.tools ?? {}) },
     updates: { ...defaults.updates, ...(config.updates ?? {}) },
     remoteAccess: { ...defaults.remoteAccess, ...(config.remoteAccess ?? {}) },
   };
@@ -61,6 +62,7 @@ class ProjectManager {
     this.pool = pool;
     this.sendToRenderer = sendToRenderer;
     this.engineEvents = new EventEmitter();
+    this.removeHooks = [];
     const configStore = config ? null : getConfigStore();
     this.configStore = configStore;
     this.config = resolveConfig(config ?? configStore?.read());
@@ -274,6 +276,14 @@ class ProjectManager {
   /** @param {Record<string, *>} [context] */
   async request(method = "GET", rawPath, body, context = {}) {
     const requestId = context.requestId ?? crypto.randomUUID();
+    try {
+      const validated = validateEngineRequest({ method, path: rawPath, body });
+      method = validated.method;
+      rawPath = validated.path;
+      body = validated.body;
+    } catch (err) {
+      return requestFailure(err, requestId);
+    }
     const project = context.projectId ? this.store.get(context.projectId) : this.active;
     if (!project) return requestFailure(new AppError("ENGINE_UNAVAILABLE", context.projectId ? "后台任务项目不存在" : "当前项目引擎未就绪", { status: 503 }), requestId);
     let lease;
@@ -372,7 +382,18 @@ class ProjectManager {
     return project;
   }
 
+  onRemove(hook) {
+    this.removeHooks.push(hook);
+  }
+
   async remove(id) {
+    for (const hook of this.removeHooks) {
+      try {
+        await hook(id);
+      } catch (error) {
+        this.logger.warn("project remove hook failed", { projectId: id, error: error.message });
+      }
+    }
     const wasActive = this.active?.id === id;
     if (wasActive) {
       this.eventStream?.stop();

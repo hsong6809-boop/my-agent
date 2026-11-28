@@ -62,8 +62,12 @@ export function MemoryPage() {
   };
 
   const remove = async (id: string) => {
-    await window.agent.deleteMemory(id);
-    setMemories((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await window.agent.deleteMemory(id);
+      setMemories((prev) => prev.filter((item) => item.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (

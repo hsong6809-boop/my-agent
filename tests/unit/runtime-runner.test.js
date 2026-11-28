@@ -283,6 +283,26 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
+  it("tolerates duplicate permission requests without leaving the waiting state", async () => {
+    const gate = deferred();
+    const { store, runner } = setup({
+      script: [({ engine: emitter, sessionId }) => {
+        emitter.emit("event", { type: "permission.asked", properties: { id: "permission-1", sessionID: sessionId } });
+        emitter.emit("event", { type: "permission.asked", properties: { id: "permission-2", sessionID: sessionId } });
+        emitter.emit("event", { type: "permission.asked", properties: { id: "permission-2", sessionID: sessionId } });
+        return gate.promise;
+      }],
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => store.get("task-1").status === "waiting_permission", "permission state");
+    await waitFor(() => store.get("task-1").checkpoint.pendingPermission?.id === "permission-2", "latest permission");
+    expect(store.get("task-1").status).toBe("waiting_permission");
+    await runner.replyPermission("task-1", "permission-2", "once");
+    gate.resolve({ text: "granted" });
+    expect((await running).status).toBe("succeeded");
+    runner.close();
+  });
+
   it("requires confirmation before replaying a non-idempotent interrupted step", async () => {
     const { store, engine, runner } = setup({
       sessions: ["existing-session"],

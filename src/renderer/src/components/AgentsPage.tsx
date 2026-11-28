@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { Bot, GitBranch, StopCircle, ExternalLink } from "lucide-react";
 import { useApp } from "@/store/app-store";
+import { useRuntime } from "@/store/runtime-store";
 import type { SubagentInfo, SubagentRun } from "@/lib/runtime-types";
 
 export function AgentsPage() {
   const sessionId = useApp((s) => s.sessionId);
   const projectId = useApp((s) => s.projectId);
   const openSessionIn = useApp((s) => s.openSessionIn);
+  const runtimeRuns = useRuntime((s) => s.subagents);
   const [agents, setAgents] = useState<SubagentInfo[]>([]);
   const [runs, setRuns] = useState<SubagentRun[]>([]);
   const [agentName, setAgentName] = useState("");
@@ -25,6 +27,10 @@ export function AgentsPage() {
   };
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const values = Object.values(runtimeRuns);
+    if (values.length) setRuns(values.sort((a, b) => b.createdAt - a.createdAt));
+  }, [runtimeRuns]);
 
   const delegate = async () => {
     if (!sessionId || !agentName || !prompt.trim()) return;

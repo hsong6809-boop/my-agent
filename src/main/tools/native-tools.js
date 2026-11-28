@@ -14,7 +14,7 @@ function serviceMethod(service, name, label) {
 }
 
 function call(service, name, args, context) {
-  return service[name](args, { signal: context.signal, traceId: context.traceId });
+  return service[name](args, { signal: context.signal, traceId: context.traceId, source: context.source });
 }
 
 /**

@@ -248,9 +248,20 @@ class HttpConnector {
   pinnedLookup(addresses) {
     return (hostname, options, callback) => {
       const family = typeof options === "number" ? options : options?.family;
-      const address = addresses.find((entry) => !family || family === entry.family || family === 0)?.address ?? addresses[0].address;
-      const entry = normalizeAddress(address);
-      callback(null, entry.address, entry.family);
+      const candidates = addresses
+        .filter((entry) => !family || family === entry.family || family === 0)
+        .map((entry) => normalizeAddress(entry.address))
+        .filter(Boolean);
+      const selected = candidates.length ? candidates : addresses.map((entry) => normalizeAddress(entry.address)).filter(Boolean);
+      if (!selected.length) {
+        callback(new AppError("HTTP_DNS_FAILED", "目标域名没有可用地址", { status: 502 }));
+        return;
+      }
+      if (typeof options === "object" && options?.all) {
+        callback(null, selected.map((entry) => ({ address: entry.address, family: entry.family })));
+        return;
+      }
+      callback(null, selected[0].address, selected[0].family);
     };
   }
 
@@ -262,7 +273,12 @@ class HttpConnector {
         headers,
         signal,
         lookup: this.pinnedLookup(addresses),
-      }, (response) => resolve(response));
+      }, (response) => resolve({
+        status: response.statusCode,
+        headers: response.headers,
+        body: response,
+        url: url.toString(),
+      }));
       request.on("error", reject);
       if (body?.length) request.write(body);
       request.end();

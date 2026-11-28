@@ -142,4 +142,30 @@ describe("reliability project request governance", () => {
     expect(result.error.code).toBe("BUDGET_EXCEEDED");
     expect(sidecar.request).not.toHaveBeenCalled();
   });
+
+  it("rejects traversal and unlisted engine paths before the sidecar call", async () => {
+    const { manager, sidecar } = setup();
+    await manager.activate(project.id);
+    for (const [method, requestPath] of [
+      ["DELETE", "/session/../../config"],
+      ["DELETE", "/session/%2e%2e/config"],
+      ["GET", "/anything"],
+      ["PUT", "/session"],
+    ]) {
+      const result = await manager.request(method, requestPath, undefined, { requestId: "r1" });
+      expect(result.ok).toBe(false);
+      expect(result.error.code).toBeTruthy();
+    }
+    expect(sidecar.request).not.toHaveBeenCalled();
+  });
+
+  it("removes project-scoped tasks and schedules before dropping the project", async () => {
+    const { manager, pool } = setup();
+    await manager.activate(project.id);
+    const hook = vi.fn(async () => {});
+    manager.onRemove(hook);
+    await manager.remove(project.id);
+    expect(hook).toHaveBeenCalledWith(project.id);
+    expect(pool.stop).toHaveBeenCalledWith(project.id);
+  });
 });

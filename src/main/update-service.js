@@ -8,6 +8,7 @@ class UpdateService {
     this.updater = updater;
     this.status = { state: "idle", version: null, error: null };
     this.configured = false;
+    this.url = null;
   }
 
   getUpdater() {
@@ -18,12 +19,21 @@ class UpdateService {
   }
 
   configure() {
-    if (this.configured) return { ok: true };
     const url = this.config?.updateUrl || process.env.MY_AGENT_UPDATE_URL;
     if (!url) return { ok: false, reason: "未配置更新源" };
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return { ok: false, reason: "更新源 URL 不合法" };
+    }
+    if (parsed.protocol !== "https:") return { ok: false, reason: "更新源必须使用 HTTPS" };
+    if (this.configured && this.url === url) return { ok: true };
+    this.configured = false;
+    this.url = url;
     const updater = this.getUpdater();
     updater.autoDownload = false;
-    updater.autoInstallOnAppQuit = true;
+    updater.autoInstallOnAppQuit = false;
     updater.setFeedURL({ provider: "generic", url });
     updater.on("update-available", (info) => {
       this.status = { state: "available", version: info.version, error: null };

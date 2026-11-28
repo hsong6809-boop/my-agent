@@ -9,6 +9,7 @@ export type TaskStatus =
   | "cancelled";
 
 export type StepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+export type SubagentStatus = TaskStatus | "creating";
 
 export interface TaskBudget {
   maxSteps?: number;
@@ -57,6 +58,8 @@ export interface TaskRecord {
   planVersion: number;
   budget: TaskBudget;
   usage: TaskUsage;
+  subagentUsage?: TaskUsage;
+  totalUsage?: TaskUsage;
   checkpoint: TaskCheckpoint;
   trigger?: { type: "manual" | "cron" | "event"; cron?: string; event?: string };
   requiresRecoveryConfirmation?: boolean;
@@ -127,7 +130,7 @@ export interface McpServerConfig {
 }
 
 export interface McpServerStatus extends McpServerConfig {
-  status: "connected" | "disabled" | "failed" | "unknown";
+  status: "connected" | "connecting" | "disabled" | "failed" | "unknown";
   tools?: Array<{ name: string; description?: string }>;
   error?: string;
 }
@@ -157,7 +160,7 @@ export interface SubagentRun {
   childSessionId?: string;
   agentName: string;
   prompt: string;
-  status: TaskStatus;
+  status: SubagentStatus;
   usage: TaskUsage;
   error?: string;
   createdAt: number;

@@ -11,7 +11,7 @@ source: feature/general-agent-runtime
 
 **What was built** — 任务/计划/预算/checkpoint 状态机、原子 TaskStore、cron/事件调度、依赖步骤执行与重试、暂停/继续/取消、恢复确认、自动压缩和模型 fallback、任务视图与按 session 并发锁。
 
-**Verification** — runtime 单测覆盖状态转换、依赖、预算停止、恢复、取消、fallback；`npm test` 25 files/150 tests PASS；Agent eval fixture PASS（预期 2/3 成功率）。
+**Verification** — runtime 单测覆盖状态转换、依赖、预算停止、恢复、取消、fallback；`npm test` 25 files/161 tests PASS；Agent eval fixture PASS（预期 2/3 成功率）。
 
 ## [S1] Problem
 
@@ -61,3 +61,7 @@ source: feature/general-agent-runtime
 ## Journey log
 
 None
+- 复审发现并修复：重复 `permission.asked` 事件会把 `waiting_permission` 再转换一次并抛 `INVALID_TRANSITION`；现该状态下的重复事件只更新 `pendingPermission`，`_onEngineEvent`/`_onUsage` 全部包 try/catch，权限期间预算暂停、恢复时继续计时。
+- 复审发现并修复：`models.js` 不允许 `waiting_permission → planning`，规划阶段发生权限会让任务永久卡死；现允许该转换并补单测覆盖重复权限事件。
+- 复审发现并修复：每个引擎事件都全量读写 `tasks.json`；现 `TaskStore` 持内存快照、读路径不再读盘，`update(..., { defer: true })` 用于 `budget.updated`/`checkpoint.saved` 合并刷盘（200ms），关闭时强制 flush。
+- 复审发现并修复：`scheduler.start()` 停止后不能重启，`planning` 任务不恢复，cron 用陈旧的 `nextRunAt` 推进可能补跑风暴；现 `start()` 可重启、恢复 `queued/planning/running`、cron 以实际触发时间推进，`stop()` 清理队列与挂起 promise。

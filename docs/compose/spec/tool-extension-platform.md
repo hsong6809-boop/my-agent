@@ -61,3 +61,7 @@ MCP 配置保存在 userData，不在项目中散落密钥。每个 sidecar 启�
 ## Journey log
 
 - 本地锁定 opencode 1.3.13 使用 `mcp.<服务器名>` 配置；当前文档中的 `mcp.servers` 会导致 `ConfigInvalidError`。`buildOpencodeConfig` 已按 1.x 生成，并兼容把旧 `mcp.servers` 迁移为直接映射。
+- 复审发现并修复：`HttpConnector` 的 `pinnedLookup` 只支持单地址回调，Node 以 `{ all: true }` 调用时会抛 `ERR_INVALID_IP_ADDRESS`，默认 transport 全部不可用；现同时支持单地址与地址数组两种契约并补单测。
+- 复审发现并修复：原生 MCP 高风险工具固定 `approve: () => false`，`memory_write`/`task_control`/`http_request` 永远无法执行；现由 `tools.nativeAutoApprove` 配置与设置页开关控制，默认仍为拒绝。
+- 复审发现并修复：MCP `${VAR}` 引用原样输出，opencode 1.x 只识别 `{env:VAR}`；现生成配置时统一转换并更新测试。
+- 复审发现并修复：MCP 服务器列表状态取自本地缓存，远程状态不真实；现 `listMcpServers()` 合并 `/mcp` 的运行时状态、工具列表和错误。

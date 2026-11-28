@@ -174,13 +174,14 @@ describe("Orchestrator", () => {
   it("lists only available subagents and delegates through a parentID child session", async () => {
     createParent();
     expect((await orchestrator.listSubagents(actor)).map((agent) => agent.name)).toEqual(["researcher", "reviewer"]);
-    const record = await orchestrator.delegate({
+    const created = await orchestrator.delegate({
       parentTaskId: "parent-task",
       agentName: "researcher",
       prompt: "Inspect the parser",
       title: "Parser research",
       context: { checkpoint: { projectId: "project-1", summary: "known facts" } },
     }, actor);
+    const record = await orchestrator.waitFor(created.id);
     expect(record).toMatchObject({
       parentTaskId: "parent-task",
       parentSessionId: "parent-session",
@@ -226,11 +227,11 @@ describe("Orchestrator", () => {
   it("cancels active work, aborts the engine session and retries as a fresh attempt", async () => {
     createParent();
     holdMessage = true;
-    const pending = orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "work" }, actor);
+    const created = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "work" }, actor);
     const active = await waitFor(() => subagentStore.list({ statuses: ["running"] })[0], "running subagent");
     const cancelled = await orchestrator.cancel(active.id, actor);
     expect(cancelled.status).toBe("cancelled");
-    expect((await pending).status).toBe("cancelled");
+    expect((await orchestrator.waitFor(created.id)).status).toBe("cancelled");
     expect(calls).toContainEqual({ method: "POST", path: "/session/child-session-1/abort", body: {} });
     expect(store.get(active.childTaskId).status).toBe("cancelled");
 
@@ -244,14 +245,14 @@ describe("Orchestrator", () => {
 
   it("aggregates parent, child and retry usage without counting nested children twice", async () => {
     createParent();
-    const first = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "one" }, actor);
-    const second = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "reviewer", prompt: "two" }, actor);
-    const nested = await orchestrator.delegate({
+    const first = await orchestrator.waitFor((await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "one" }, actor)).id);
+    const second = await orchestrator.waitFor((await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "reviewer", prompt: "two" }, actor)).id);
+    const nested = await orchestrator.waitFor((await orchestrator.delegate({
       parentTaskId: first.childTaskId,
       parentSessionId: first.childSessionId,
       agentName: "reviewer",
       prompt: "nested",
-    }, { ...actor, capabilities: ["agents:manage"] });
+    }, { ...actor, capabilities: ["agents:manage"] })).id);
     const summary = orchestrator.costSummary("parent-task", { ...actor, capabilities: ["agents:manage"] });
     expect(summary.ownUsage.costUsd).toBe(1);
     expect(summary.subagentUsage).toMatchObject({ costUsd: 0.75, inputTokens: 45, totalTokens: 45 });
@@ -262,7 +263,7 @@ describe("Orchestrator", () => {
 
   it("isolates projects, agents, context scopes and parent history", async () => {
     createParent();
-    const allowed = await orchestrator.delegate({
+    const allowed = await orchestrator.waitFor((await orchestrator.delegate({
       parentTaskId: "parent-task",
       agentName: "researcher",
       prompt: "scoped",
@@ -274,7 +275,7 @@ describe("Orchestrator", () => {
           { scope: "agent", projectId: "project-1", agentId: "parent", content: "secret-agent" },
         ],
       },
-    }, actor);
+    }, actor)).id);
     expect(allowed.context.memories).toEqual([{ scope: "project", projectId: "project-1", content: "shared" }]);
     const message = calls.find((call) => call.path.endsWith("/message"));
     expect(message.body.parts[0].text).toContain("shared");
@@ -314,7 +315,7 @@ describe("Orchestrator", () => {
   it("persists failures and allows retry after an engine message error", async () => {
     createParent();
     failNextMessage = true;
-    const failed = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "fail" }, actor);
+    const failed = await orchestrator.waitFor((await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "fail" }, actor)).id);
     expect(failed.status).toBe("failed");
     expect(failed.error.code).toBe("ENGINE_ERROR");
     const retried = await orchestrator.retry(failed.id, actor);

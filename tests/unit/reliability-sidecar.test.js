@@ -169,4 +169,25 @@ describe("reliability sidecar supervision", () => {
     expect(response.generation).toBe(2);
     await pool.stopAll();
   });
+
+  it("fails fast with a terminal error once restarts are exhausted", async () => {
+    const { sidecar, children } = harness(async () => okResponse(), {
+      config: {
+        pollIntervalMs: 5,
+        readyTimeoutMs: 200,
+        requestTimeoutMs: 300,
+        restartBaseMs: 1,
+        restartMaxMs: 2,
+        maxRestartAttempts: 0,
+      },
+    });
+    await sidecar.start();
+    expect(sidecar.healthy).toBe(true);
+    children[0].crash();
+    await waitFor(() => sidecar.restartExhausted === true, 2000);
+    const result = await sidecar.request("GET", "/session");
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe("SIDECAR_RESTART_EXHAUSTED");
+    await sidecar.stop();
+  });
 });

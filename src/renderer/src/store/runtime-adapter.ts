@@ -38,7 +38,12 @@ export function applyRuntimeEvent(state: RuntimeState, event: RuntimeEvent): Run
       delete tasks[id];
       return { ...next, tasks };
     }
-    case "subagent.updated": {
+    case "subagent.created":
+    case "subagent.updated":
+    case "subagent.succeeded":
+    case "subagent.failed":
+    case "subagent.cancelled":
+    case "subagent.retried": {
       const run = p.run as SubagentRun | undefined;
       if (!run?.id) return state;
       return { ...next, subagents: { ...state.subagents, [run.id]: run } };

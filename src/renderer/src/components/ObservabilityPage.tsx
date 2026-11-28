@@ -7,7 +7,10 @@ export function ObservabilityPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    window.agent.getMetrics().then(setMetrics).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+    const load = () => window.agent.getMetrics().then(setMetrics).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+    void load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
   }, []);
 
   return (

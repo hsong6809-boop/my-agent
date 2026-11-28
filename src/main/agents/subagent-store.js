@@ -168,6 +168,20 @@ class SubagentStore {
   setStatus(id, status, patch = {}, options = {}) {
     return this.update(id, (current) => ({ ...current, ...clone(patch), status }), options);
   }
+
+  removeProject(projectId) {
+    let removed = 0;
+    this.storage.update((document) => {
+      if (!Array.isArray(document.subagents)) {
+        throw new RuntimeError("CORRUPT_SUBAGENT_STORE", "子 Agent 存储文档格式无效", { status: 500 });
+      }
+      const kept = document.subagents.filter((item) => item.projectId !== projectId);
+      removed = document.subagents.length - kept.length;
+      document.subagents = kept;
+      return document;
+    });
+    return removed;
+  }
 }
 
 module.exports = {

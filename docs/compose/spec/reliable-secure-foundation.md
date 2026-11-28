@@ -11,7 +11,7 @@ source: feature/general-agent-runtime
 
 **What was built** — sidecar Basic Auth、状态机与崩溃重启、请求硬超时/响应上限/幂等重试、SSE 游标重放去重、IPC 端点 allowlist 与 sender 校验、renderer sandbox、结构化日志/指标/预算、原子配置与项目存储。
 
-**Verification** — `npm run typecheck` PASS；`npm run lint` PASS；`npm test` 25 files/150 tests PASS；`npm run build` PASS；Electron 真实启动 smoke PASS。
+**Verification** — `npm run typecheck` PASS；`npm run lint` PASS；`npm test` 25 files/161 tests PASS；`npm run build` PASS；Electron 真实启动 smoke PASS。
 
 ## [S1] Problem
 
@@ -62,3 +62,7 @@ source: feature/general-agent-runtime
 
 - 当前仓库已有大量未提交基线改动且无远程分支；为保留现状，Workspace 使用当前检出的 `feature/general-agent-runtime` 分支，不创建会丢失未提交代码的 linked worktree。
 - 真实 Electron 烟雾测试发现并修复了 SQLite 父目录缺失、默认 logger 缺 `child`、1.x MCP inline config 形状不兼容；最终 `[smoke] runtime ready` 通过。
+- 复审发现并修复：`sessionService.delete` 与 `ProjectManager.request` 未做引擎路径校验，`/session/../../config` 可绕过 IPC 白名单；现统一走 `validateEngineRequest` 并对 sessionId 做 `encodeURIComponent`，补回归测试。
+- 复审发现并修复：sidecar 重启失败时 `restartPromise` 既不复位也不 reject，请求会在 `ensureRunning()` 上永久挂起；现增加请求截止时间包装 `#ensureWithinDeadline`、重启次数上限与 `restartExhausted` 终态，`start()` 可清除终态重新拉起。
+- 复审发现并修复：远程网关设备令牌明文落盘；现只存 `sha256` 摘要，旧文件自动迁移为哈希，配对响应仅返回一次明文令牌。
+- 复审发现并修复：保存设置时不再应用远程访问配置，取消勾选后网关仍在监听；现 `saveSettings` 在带 `remoteAccess` 补丁时应用配置，`configureRemoteAccess` 用 `applyRemote: false` 避免重复启动。

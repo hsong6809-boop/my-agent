@@ -66,3 +66,6 @@ source: feature/general-agent-runtime
 
 - 调研发现 OpenMemory 已停止维护、Zep Community Edition 已移除；不作为新集成基座。
 - sqlite-vec 仍为 pre-v1 且与 Transformers.js 同进程曾有原生加载问题，因此采用 utility process 隔离和 FTS5 降级。
+- 复审发现并修复：删除只写 `deleted_at`，`chunks`/`chunks_fts`/`memory_revisions` 仍留底，与“删除/保留期”承诺不符；现新增 `MemoryStore.purge()` 硬删除并级联清理向量、分块、版本和关系，保留期扫描改为循环扫到无过期项。
+- 复审发现并修复：FTS 相关度用了 `1/(1+max(0,-rank))`，分数越低反而越高，强匹配被排在后面；现直接使用 `max(0, -rank)` 并补排序单测。
+- 复审发现并修复：`_queryEmbedding` 在 `AppServices` 注入 `embedding` 之前会缓存 `null`，向量检索永久失效；现每次读取 `this.embedding ?? this.store.embedding`，并在降级后按 60 秒节流重试，恢复后自动重建索引。

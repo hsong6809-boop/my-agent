@@ -11,7 +11,7 @@ source: feature/general-agent-runtime
 
 **What was built** — Vitest/Playwright 测试、主进程 checkJs、ESLint、GitHub Actions、引擎版本/端点契约探针、多平台 electron-builder 配置、签名/更新钩子、SBOM、密钥扫描、SHA256 清单、数据保留/删除/脱敏、默认关闭的远程任务网关与设备配对。
 
-**Verification** — typecheck/lint PASS；25 files/150 tests PASS；Playwright 冒烟 PASS；build PASS；`npm audit --omit=dev` 0 vulnerabilities；SBOM/secret scan PASS；Electron smoke PASS。
+**Verification** — typecheck/lint PASS；25 files/161 tests PASS；Playwright 冒烟 PASS；build PASS；`npm audit --omit=dev` 0 vulnerabilities；SBOM/secret scan PASS；Electron smoke PASS。
 
 ## [S1] Problem
 
@@ -62,3 +62,7 @@ electron-builder 增加 Windows/macOS/Linux 配置、代码签名环境变量钩
 
 - npmmirror 的 npm audit 接口返回 404；临时使用官方 registry 完成审计。升级 electron-updater 并覆盖 KaTeX 后，生产依赖审计为 0 vulnerabilities。
 - Playwright 主包与 headless shell 的安装在下载后因环境超时未完成；本地使用已存在的 Chromium headless shell 完成 UI 冒烟，CI 仍按标准 `playwright install` 执行。
+- 复审发现并修复：CI 只有单测和构建却上传不存在的 `playwright-report/`，E2E 从未在流水线执行；现在 CI 安装 Chromium 并运行 `npm run test:e2e`。
+- 复审发现并修复：`eval-agent.js` 的 `safetyViolations` 硬编码 0；现在按 fixture 引擎调用文本匹配危险指令，非零即让评测失败，`engineCalls` 期望值也改为按 fixture 推导而非固定 5。
+- 复审发现并修复：更新源接受任意 URL 且配置变更后不再重配；现在强制 HTTPS、URL 相同则跳过、变更后重新配置，并关闭自动安装避免静默升级。
+- 复审发现并修复：`remoteAccess` 允许监听 `0.0.0.0` 但为明文 HTTP，且弱令牌会被接受；现在令牌短于 32 字符即重新生成，`configureRemoteAccess` 返回明文传输告警，`RemoteGateway.stop()` 等连接真正关闭后再重建。

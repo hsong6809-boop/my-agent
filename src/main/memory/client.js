@@ -556,6 +556,7 @@ class EmbeddingService {
     this.fallbackReason = this.enabled ? "embedding 尚未初始化" : "embedding 已禁用";
     this.startPromise = null;
     this.shutdownPromise = null;
+    this.lastRetryAt = 0;
   }
 
   status() {
@@ -625,6 +626,10 @@ class EmbeddingService {
     if (!this.enabled) return this.#fallbackResult();
     if (this.startPromise) await this.startPromise;
     if (this.state === "idle" || this.state === "stopped") await this.start();
+    if (this.state === "lexical" && Date.now() - this.lastRetryAt > 60_000) {
+      this.lastRetryAt = Date.now();
+      await this.start();
+    }
     if (this.state !== "ready") return this.#fallbackResult();
     try {
       const result = await this.client.embed(normalized, options);
@@ -666,6 +671,7 @@ class EmbeddingService {
     this.lastError = error;
     this.workerStatus = null;
     this.state = this.enabled ? "lexical" : "disabled";
+    this.lastRetryAt = Date.now();
     this.fallbackReason = `本地 embedding 不可用，已降级为 lexical：${error.message}`;
     this.logger.warn("memory embedding lexical fallback", {
       event: "memory.embedding.lexical_fallback",

@@ -25,7 +25,7 @@ const TASK_TRANSITIONS = Object.freeze({
   queued: Object.freeze(["planning", "running", "paused", "cancelled"]),
   planning: Object.freeze(["running", "queued", "waiting_permission", "paused", "failed", "cancelled"]),
   running: Object.freeze(["waiting_permission", "paused", "queued", "succeeded", "failed", "cancelled"]),
-  waiting_permission: Object.freeze(["running", "paused", "queued", "failed", "cancelled"]),
+  waiting_permission: Object.freeze(["planning", "running", "paused", "queued", "failed", "cancelled"]),
   paused: Object.freeze(["planning", "running", "queued", "waiting_permission", "cancelled"]),
   succeeded: Object.freeze([]),
   failed: Object.freeze([]),

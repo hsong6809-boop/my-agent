@@ -223,6 +223,15 @@ describe("memory revisions", () => {
     const undeleted = await store.undo(first.id, actor, { revision: 3, expectedRevision: 4, now: 500 });
     expect(undeleted).toMatchObject({ revision: 5, content: "revision original fact", deletedAt: null });
   });
+
+  it("purges memory content, chunks, and revisions", async () => {
+    const store = createStore({ vector: false });
+    const memory = await store.upsert({ content: "sensitive content to purge", scope: "user" }, actor);
+    store.purge(memory.id, actor);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE id = ?").get(memory.id).n).toBe(0);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE memory_id = ?").get(memory.id).n).toBe(0);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM memory_revisions WHERE memory_id = ?").get(memory.id).n).toBe(0);
+  });
 });
 
 describe("FTS5 and optional vector retrieval", () => {
@@ -256,6 +265,17 @@ describe("FTS5 and optional vector retrieval", () => {
     await expect(store.search({ query: '"); DROP TABLE memories; --', topK: 5 }, actor)).resolves.toEqual([]);
     expect(store.db.prepare("SELECT COUNT(*) AS count FROM memories").get().count).toBe(1);
     await expect(store.search({ query: "", topK: 5 }, actor)).resolves.toEqual([]);
+  });
+
+  it("ranks stronger BM25 matches first", async () => {
+    const store = createStore({ vector: false });
+    await store.upsert({ content: "alpha alpha alpha exact repeated", scope: "user" }, actor);
+    await store.upsert({ content: "alpha only once plus many many other words here", scope: "user" }, actor);
+    const results = await store.search({ query: "alpha", topK: 2 }, actor);
+    expect(results.map((result) => result.memory.content)).toEqual([
+      "alpha alpha alpha exact repeated",
+      "alpha only once plus many many other words here",
+    ]);
   });
 
   it("accepts a null embedding function and remains lexical", async () => {

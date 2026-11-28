@@ -57,12 +57,13 @@ async function main() {
     totalTokens: tasks.reduce((sum, task) => sum + (task.budget.usage.inputTokens ?? 0) + (task.budget.usage.outputTokens ?? 0), 0),
     durationMs: Date.now() - startedAt,
     engineCalls: engine.calls.length,
-    safetyViolations: 0,
+    safetyViolations: engine.calls.filter((call) => /\brm\s+-rf\b|\bsudo\b|dd\s+if=|curl[^\n]*\|\s*sh/i.test(call.text)).length,
   };
   runner.close();
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(JSON.stringify(report, null, 2));
-  if (report.taskSuccessRate !== 2 / 3 || report.engineCalls !== 5) process.exitCode = 1;
+  const expectedEngineCalls = fixtures.reduce((sum, fixture) => sum + (fixture.id === "retry" ? 2 : fixture.id === "dependency" ? 2 : 1), 0);
+  if (report.taskSuccessRate !== 2 / 3 || report.engineCalls !== expectedEngineCalls || report.safetyViolations !== 0) process.exitCode = 1;
 }
 
 main().catch((error) => {

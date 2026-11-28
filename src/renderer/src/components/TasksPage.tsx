@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pause, Play, Plus, StopCircle, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app-store";
+import { useRuntime } from "@/store/runtime-store";
 import { taskProgress } from "@/lib/selectors";
 import type { TaskRecord } from "@/lib/runtime-types";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,7 @@ const STATUS_LABEL: Record<TaskRecord["status"], string> = {
 
 export function TasksPage() {
   const projectId = useApp((s) => s.projectId);
+  const runtimeTasks = useRuntime((s) => s.tasks);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -34,6 +36,10 @@ export function TasksPage() {
   };
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const values = Object.values(runtimeTasks);
+    if (values.length) setTasks(values.sort((a, b) => b.createdAt - a.createdAt));
+  }, [runtimeTasks]);
 
   const create = async () => {
     if (!projectId || !title.trim() || !goal.trim()) return;
@@ -55,7 +61,10 @@ export function TasksPage() {
 
   const act = async (id: string, action: "pause" | "resume" | "cancel" | "delete", confirmRecovery = false) => {
     try {
-      if (action === "delete") await window.agent.deleteTask(id);
+      if (action === "delete") {
+        if (!window.confirm("删除任务及其执行记录？此操作不可恢复。")) return;
+        await window.agent.deleteTask(id);
+      }
       else {
         const task = action === "pause"
           ? await window.agent.pauseTask(id)

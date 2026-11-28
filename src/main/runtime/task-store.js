@@ -3,34 +3,86 @@ const { Logger } = require("../lib/logger");
 const { RuntimeError } = require("./errors");
 const { clone, createTask, deserializeTask, iso } = require("./models");
 
+const DEFAULT_FLUSH_INTERVAL_MS = 200;
+
 class TaskStore {
   /**
-   * @param {{ filePath?: string, logger?: import("../lib/logger").LoggerLike }} [options]
+   * @param {{ filePath?: string, logger?: import("../lib/logger").LoggerLike, flushIntervalMs?: number }} [options]
    */
-  constructor({ filePath, logger = new Logger({ level: "error" }) } = {}) {
+  constructor({ filePath, logger = new Logger({ level: "error" }), flushIntervalMs = DEFAULT_FLUSH_INTERVAL_MS } = {}) {
     if (!filePath) throw new RuntimeError("INVALID_CONFIG", "TaskStore 需要 filePath", { status: 400 });
     this.filePath = filePath;
     this.logger = logger.child ? logger.child({ component: "task-store" }) : logger;
     this.storage = new AtomicJsonStore(filePath, { version: 1, tasks: [] });
+    this.flushIntervalMs = flushIntervalMs;
+    this.document = null;
+    this.dirty = false;
+    this.flushTimer = null;
   }
 
-  _read() {
+  _load() {
+    if (this.document) return this.document;
     const document = this.storage.read();
     if (!document || !Array.isArray(document.tasks)) {
       throw new RuntimeError("CORRUPT_TASK_STORE", "任务存储文档格式无效", { status: 500 });
     }
-    return { version: document.version ?? 1, tasks: document.tasks.map(deserializeTask) };
+    this.document = { version: document.version ?? 1, tasks: document.tasks };
+    return this.document;
+  }
+
+  _markDirty(defer) {
+    this.dirty = true;
+    if (!defer) {
+      this.flush();
+      return;
+    }
+    if (this.flushTimer) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      try {
+        this.flush();
+      } catch (error) {
+        this.logger.error("task store flush failed", { error: error.message });
+      }
+    }, this.flushIntervalMs);
+    this.flushTimer.unref?.();
+  }
+
+  flush() {
+    if (!this.dirty || !this.document) return false;
+    this.dirty = false;
+    try {
+      this.storage.write(this.document);
+      return true;
+    } catch (error) {
+      this.dirty = true;
+      throw error;
+    }
+  }
+
+  close() {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    try {
+      this.flush();
+    } catch (error) {
+      this.logger.error("task store flush on close failed", { error: error.message });
+    }
+    this.document = null;
   }
 
   get(id) {
-    const task = this._read().tasks.find((item) => item.id === id);
-    return task ? clone(task) : null;
+    const raw = this._load().tasks.find((item) => item?.id === id);
+    return raw ? clone(deserializeTask(raw)) : null;
   }
 
   /** @param {{ projectId?: string, statuses?: string[] }} [filters] */
   list({ projectId, statuses } = {}) {
     const statusSet = statuses ? new Set(statuses) : null;
-    return this._read().tasks
+    return this._load().tasks
+      .map(deserializeTask)
       .filter((task) => (!projectId || task.projectId === projectId) && (!statusSet || statusSet.has(task.status)))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map(clone);
@@ -38,49 +90,51 @@ class TaskStore {
 
   create(input) {
     const task = createTask(input);
-    this.storage.update((document) => {
-      if (!Array.isArray(document.tasks)) {
-        throw new RuntimeError("CORRUPT_TASK_STORE", "任务存储文档格式无效", { status: 500 });
-      }
-      if (document.tasks.some((item) => item.id === task.id)) {
-        throw new RuntimeError("TASK_EXISTS", `任务已存在: ${task.id}`, { status: 409 });
-      }
-      document.tasks.push(clone(task));
-      return document;
-    });
+    const document = this._load();
+    if (document.tasks.some((item) => item?.id === task.id)) {
+      throw new RuntimeError("TASK_EXISTS", `任务已存在: ${task.id}`, { status: 409 });
+    }
+    document.tasks.push(clone(task));
+    this._markDirty(false);
     this.logger.info("task.created", { taskId: task.id, projectId: task.projectId });
     return clone(task);
   }
 
   save(task) {
     const next = createTask(task);
-    const saved = this.storage.update((document) => {
-      const index = document.tasks.findIndex((item) => item.id === next.id);
-      if (index < 0) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${next.id}`, { status: 404 });
-      document.tasks[index] = clone(next);
-      return document;
-    });
-    return clone(saved.tasks.find((item) => item.id === next.id));
+    const document = this._load();
+    const index = document.tasks.findIndex((item) => item?.id === next.id);
+    if (index < 0) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${next.id}`, { status: 404 });
+    document.tasks[index] = clone(next);
+    this._markDirty(false);
+    return clone(next);
+  }
+
+  remove(id) {
+    const document = this._load();
+    const index = document.tasks.findIndex((item) => item?.id === id);
+    if (index < 0) return false;
+    document.tasks.splice(index, 1);
+    this._markDirty(false);
+    return true;
   }
 
   /**
    * @param {string} id
    * @param {(task: Record<string, *>) => Record<string, *>} mutator
-   * @param {{ at?: Date | number | string }} [options]
+   * @param {{ at?: Date | number | string, defer?: boolean }} [options]
    */
-  update(id, mutator, { at = new Date() } = {}) {
-    let updated = null;
-    this.storage.update((document) => {
-      const index = document.tasks.findIndex((item) => item.id === id);
-      if (index < 0) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${id}`, { status: 404 });
-      const current = deserializeTask(document.tasks[index]);
-      const next = mutator(clone(current));
-      updated = createTask({ ...(next ?? current), updatedAt: iso(at) });
-      document.tasks[index] = clone(updated);
-      return document;
-    });
+  update(id, mutator, { at = new Date(), defer = false } = {}) {
+    const document = this._load();
+    const index = document.tasks.findIndex((item) => item?.id === id);
+    if (index < 0) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${id}`, { status: 404 });
+    const current = deserializeTask(document.tasks[index]);
+    const next = mutator(clone(current));
+    const updated = createTask({ ...(next ?? current), updatedAt: iso(at) });
+    document.tasks[index] = clone(updated);
+    this._markDirty(defer);
     return clone(updated);
   }
 }
 
-module.exports = { TaskStore };
+module.exports = { TaskStore, DEFAULT_FLUSH_INTERVAL_MS };

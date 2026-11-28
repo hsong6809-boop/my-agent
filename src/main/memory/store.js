@@ -770,6 +770,21 @@ class MemoryStore {
     })();
   }
 
+  purge(id, actor) {
+    const identity = normalizeActor(actor ?? this.defaultActor);
+    const current = this._findById(id);
+    if (!current) throw notFound();
+    this._assertMutable(current, identity, { allowDeleted: true });
+    return this.db.transaction(() => {
+      this._deleteVectors(id);
+      this.db.prepare("DELETE FROM chunks WHERE memory_id = ?").run(id);
+      this.db.prepare("DELETE FROM memory_revisions WHERE memory_id = ?").run(id);
+      this.db.prepare("DELETE FROM relations WHERE memory_id = ?").run(id);
+      this.db.prepare("DELETE FROM memories WHERE id = ?").run(id);
+      return { ok: true, id };
+    })();
+  }
+
   async undo(id, actor, options = {}) {
     const identity = normalizeActor(actor ?? this.defaultActor);
     const current = this._findById(id);

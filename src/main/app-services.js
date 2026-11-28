@@ -25,6 +25,16 @@ const { Orchestrator } = require("./agents/orchestrator");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
 
+function toUiUsage(value) {
+  if (!value) return undefined;
+  return {
+    steps: value.steps ?? 0,
+    tokens: (value.inputTokens ?? 0) + (value.outputTokens ?? 0),
+    cost: value.costUsd ?? 0,
+    durationMs: value.elapsedMs ?? 0,
+  };
+}
+
 function toUiTask(task) {
   const usage = task.budget?.usage ?? {};
   return {
@@ -59,6 +69,8 @@ function toUiTask(task) {
       cost: usage.costUsd ?? 0,
       durationMs: usage.elapsedMs ?? 0,
     },
+    subagentUsage: toUiUsage(task.subagentUsage),
+    totalUsage: toUiUsage(task.totalUsage),
     checkpoint: {
       sessionId: task.checkpoint?.sessionId ?? undefined,
       planVersion: task.checkpoint?.planVersion ?? 1,
@@ -181,6 +193,7 @@ class AppServices {
       sessionService: this.sessionService,
       logger: this.logger,
     }));
+    this.manager.onRemove?.((projectId) => this.cleanupProject(projectId));
     this.bindEvents();
   }
 
@@ -194,13 +207,13 @@ class AppServices {
       },
       control: (args) => this.controlTask(args.id, args.action),
       delete: (id) => this.deleteTask(id),
-      sweep: (cutoff) => {
+      sweep: async (cutoff) => {
         let count = 0;
         for (const task of this.taskStore.list()) {
-          if (Date.parse(task.updatedAt) < cutoff && ["succeeded", "failed", "cancelled"].includes(task.status)) {
-            this.deleteTask(task.id);
-            count += 1;
-          }
+          const finished = ["succeeded", "failed", "cancelled"].includes(task.status);
+          if (!finished || !(Date.parse(task.updatedAt) < cutoff)) continue;
+          await this.deleteTask(task.id);
+          count += 1;
         }
         return count;
       },
@@ -210,13 +223,20 @@ class AppServices {
   get memoryService() {
     return {
       list: () => this.memoryStore.list({}, LOCAL_ACTOR).map(toUiMemory),
-      search: (args) => this.memoryStore.search({ query: args.query, topK: args.limit ?? args.topK, projectId: args.projectId, agentId: args.agentId }, LOCAL_ACTOR),
+      search: async (args, context = {}) => {
+        const results = await this.memoryStore.search({ query: args.query, topK: args.limit ?? args.topK, projectId: args.projectId, agentId: args.agentId }, LOCAL_ACTOR);
+        return context.source === "mcp" ? results.filter((result) => result.memory.sensitivity === "normal") : results;
+      },
       write: (args) => this.memoryStore.upsert({ ...args, projectId: args.projectId ?? this.manager.activeProject?.id }, LOCAL_ACTOR),
       delete: (id) => this.deleteMemory(id),
-      sweep: (cutoff) => {
+      sweep: async (cutoff) => {
         let count = 0;
-        for (const memory of this.memoryStore.list({ limit: 500 }, LOCAL_ACTOR, { includeExpired: true })) {
-          if (Date.parse(memory.updatedAt) < cutoff) {
+        while (true) {
+          const expired = this.memoryStore
+            .list({ limit: 500 }, LOCAL_ACTOR, { includeExpired: true })
+            .filter((memory) => Date.parse(memory.updatedAt) < cutoff);
+          if (!expired.length) break;
+          for (const memory of expired) {
             this.deleteMemory(memory.id);
             count += 1;
           }
@@ -229,7 +249,10 @@ class AppServices {
   get sessionService() {
     return {
       list: async () => (await this.manager.listAllSessions()).sessions ?? [],
-      delete: (id) => this.manager.request("DELETE", `/session/${id}`),
+      delete: async (id) => {
+        const result = await this.manager.request("DELETE", `/session/${encodeURIComponent(id)}`);
+        return { ok: result.ok, deleted: result.ok ? 1 : 0, error: result.ok ? undefined : result.data };
+      },
     };
   }
 
@@ -264,6 +287,7 @@ class AppServices {
             return result.vectors?.[0] ?? null;
           };
           this.memoryStore.embeddingModel = status.modelId;
+          void this.reindexMemories().catch((err) => this.logger.warn("memory reindex after embedding failed", { error: err.message }));
         }
       });
       await this.startMcp();
@@ -324,7 +348,7 @@ class AppServices {
       this.runner.on(name, (payload) => {
         const task = payload.task ?? this.taskStore.get(payload.taskId);
         if (task) this.ensureTaskLease(task);
-        this.emit(name, payload);
+        this.emit(name, { ...payload, ...(task ? { task: toUiTask(task) } : {}) });
       });
     }
     forward(this.scheduler, ["schedule.registered", "schedule.triggered"]);
@@ -333,7 +357,28 @@ class AppServices {
       if (task) this.ensureTaskLease(task);
       this.emit("task.queued", payload);
     });
-    forward(this.orchestrator, ["subagent.created", "subagent.updated", "subagent.succeeded", "subagent.failed", "subagent.cancelled", "subagent.retried"]);
+    for (const name of ["subagent.created", "subagent.updated", "subagent.succeeded", "subagent.failed", "subagent.cancelled", "subagent.retried"]) {
+      this.orchestrator.on(name, (payload) => {
+        this.emit(name, payload.subagent ? { ...payload, run: this.toUiSubagent(payload.subagent) } : payload);
+      });
+    }
+  }
+
+  async cleanupProject(projectId) {
+    for (const task of this.taskStore.list({ projectId })) {
+      if (!["succeeded", "failed", "cancelled"].includes(task.status)) {
+        try {
+          await this.controlTask(task.id, "cancel");
+        } catch (error) {
+          this.logger.warn("cancel task on project removal failed", { taskId: task.id, error: error.message });
+        }
+      }
+      this.releaseTaskLease(task.id);
+      this.taskStore.remove(task.id);
+      this.emit("task.removed", { taskId: task.id });
+    }
+    this.scheduler.removeProject?.(projectId);
+    this.subagentStore.removeProject(projectId);
   }
 
   async restartActiveSidecar() {
@@ -385,6 +430,7 @@ class AppServices {
     this.ensureTaskLease(task);
     if (task.trigger?.type === "cron") {
       this.scheduler.register({ name: task.id, projectId: task.projectId, trigger: task.trigger, task: { title: task.title, goal: task.goal, budget: task.budget } });
+      this.scheduler.enqueue(task.id);
     } else {
       this.scheduler.enqueue(task.id);
     }
@@ -399,6 +445,7 @@ class AppServices {
     else if (action === "cancel") {
       task = await this.runner.cancel(id);
     } else if (action === "start") {
+      if (this.runner.runs.has(id)) throw new AppError("TASK_ALREADY_RUNNING", "任务正在运行，不能重置为排队", { status: 409 });
       task = this.taskStore.update(id, (current) => transitionTask(current, "queued"));
       this.scheduler.enqueue(id);
     } else throw new AppError("INVALID_TASK_ACTION", "不支持的任务操作", { status: 400 });
@@ -411,9 +458,7 @@ class AppServices {
     const task = this.taskStore.get(id);
     if (!task) return { ok: true };
     if (!["succeeded", "failed", "cancelled"].includes(task.status)) await this.controlTask(id, "cancel");
-    const raw = this.taskStore.storage.read();
-    raw.tasks = raw.tasks.filter((item) => item.id !== id);
-    this.taskStore.storage.write(raw);
+    this.taskStore.remove(id);
     this.releaseTaskLease(id);
     this.emit("task.removed", { taskId: id });
     return { ok: true };
@@ -463,21 +508,29 @@ class AppServices {
   }
 
   deleteMemory(id) {
-    this.memoryStore.remove(id, LOCAL_ACTOR);
+    this.memoryStore.purge(id, LOCAL_ACTOR);
     this.emit("memory.removed", { memoryId: id });
     return { ok: true };
   }
 
   async reindexMemories() {
-    const memories = this.memoryStore.list({ limit: 500 }, LOCAL_ACTOR);
-    for (const memory of memories) {
-      this.memoryStore._deleteVectors(memory.id);
-      this.memoryStore.db.prepare("DELETE FROM chunks WHERE memory_id = ?").run(memory.id);
-      const row = this.memoryStore._findById(memory.id);
-      const chunks = await this.memoryStore._prepareChunks(memory.content);
-      this.memoryStore._insertChunks(row, chunks, Date.now());
+    let offset = 0;
+    let indexed = 0;
+    while (true) {
+      const memories = this.memoryStore.list({ limit: 500, offset }, LOCAL_ACTOR);
+      if (!memories.length) break;
+      for (const memory of memories) {
+        this.memoryStore._deleteVectors(memory.id);
+        this.memoryStore.db.prepare("DELETE FROM chunks WHERE memory_id = ?").run(memory.id);
+        const row = this.memoryStore._findById(memory.id);
+        const chunks = await this.memoryStore._prepareChunks(memory.content);
+        this.memoryStore._insertChunks(row, chunks, Date.now());
+        indexed += 1;
+      }
+      if (memories.length < 500) break;
+      offset += memories.length;
     }
-    return { ok: true, indexed: memories.length };
+    return { ok: true, indexed };
   }
 
   listMemorySources() {
@@ -551,13 +604,24 @@ class AppServices {
     this.mcpServer = new McpHttpServer({
       registry,
       logger: this.logger,
-      approve: async () => false,
+      approve: async () => this.config.tools?.nativeAutoApprove === true,
     });
     await this.mcpServer.start();
   }
 
-  listMcpServers() {
-    return this.mcpConfig.list().map(toUiMcp);
+  async listMcpServers() {
+    const live = await this.manager.request("GET", "/mcp");
+    const liveMap = live.ok && live.data && typeof live.data === "object" ? live.data : {};
+    return this.mcpConfig.list().map((server) => {
+      const entry = liveMap[server.id] ?? liveMap[server.name];
+      const ui = toUiMcp(server);
+      if (entry) {
+        ui.status = entry.status ?? ui.status;
+        ui.tools = Array.isArray(entry.tools) ? entry.tools : [];
+        ui.error = entry.error ?? ui.error;
+      }
+      return ui;
+    });
   }
 
   async saveMcpServer(input) {
@@ -737,7 +801,7 @@ class AppServices {
   }
 
   /** @param {Record<string, *>} [patch] */
-  async saveSettings(patch = {}) {
+  async saveSettings(patch = {}, { applyRemote = true } = {}) {
     const next = { ...patch };
     if (patch.updateUrl !== undefined) {
       next.updates = { ...(next.updates ?? {}), url: patch.updateUrl };
@@ -759,7 +823,7 @@ class AppServices {
     this.manager.pool.configure?.(saved);
     if (this.manager.budget) this.manager.budget.config = saved.budget;
     this.updateService.config = { updateUrl: saved.updates?.url };
-    if (patch.remoteAccess) await this.applyRemoteAccess();
+    if (patch.remoteAccess && applyRemote) await this.applyRemoteAccess();
     return this.getSettings();
   }
 
@@ -768,23 +832,30 @@ class AppServices {
     const enabled = settings.enabled === true;
     const host = settings.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
     const port = Number.isInteger(settings.port) && settings.port >= 0 && settings.port <= 65535 ? settings.port : 0;
-    const token = settings.token || current.token || crypto.randomBytes(32).toString("base64url");
+    let token = settings.token || current.token || crypto.randomBytes(32).toString("base64url");
+    if (typeof token !== "string" || token.length < 32) token = crypto.randomBytes(32).toString("base64url");
     const allowApprovals = settings.allowApprovals === true;
     const approvalToken = allowApprovals ? settings.approvalToken || current.approvalToken || crypto.randomBytes(32).toString("base64url") : undefined;
-    const saved = await this.saveSettings({ remoteAccess: { ...current, enabled, host, port, token, allowApprovals, approvalToken } });
+    const saved = await this.saveSettings({ remoteAccess: { ...current, enabled, host, port, token, allowApprovals, approvalToken } }, { applyRemote: false });
     await this.applyRemoteAccess();
-    return { ...saved.remoteAccess, port: this.remoteGateway?.port ?? port, token, approvalToken };
+    return {
+      ...saved.remoteAccess,
+      port: this.remoteGateway?.port ?? port,
+      token,
+      approvalToken,
+      ...(host === "0.0.0.0" ? { warning: "监听 0.0.0.0 时局域网内为明文 HTTP，任何拿到令牌的人都能读取任务；请仅在可信网络使用。" } : {}),
+    };
   }
 
   async applyRemoteAccess() {
     const settings = this.config.remoteAccess;
     if (!settings?.enabled) {
-      this.remoteGateway?.stop();
+      await this.remoteGateway?.stop();
       this.remoteGateway = null;
       return;
     }
     if (this.remoteGateway) {
-      this.remoteGateway.stop();
+      await this.remoteGateway.stop();
       this.remoteGateway = null;
     }
     this.remoteGateway = new RemoteGateway({
@@ -828,14 +899,18 @@ class AppServices {
   }
 
   startRetentionSweep() {
-    const run = () => {
-      const result = this.governance.sweep({
-        taskDays: this.config.dataRetention?.tasksDays ?? 90,
-        memoryDays: this.config.dataRetention?.memoriesDays ?? 365,
-      });
-      if (result.tasks || result.memories) this.logger.info("retention sweep completed", result);
+    const run = async () => {
+      try {
+        const result = await this.governance.sweep({
+          taskDays: this.config.dataRetention?.tasksDays ?? 90,
+          memoryDays: this.config.dataRetention?.memoriesDays ?? 365,
+        });
+        if (result.tasks || result.memories) this.logger.info("retention sweep completed", result);
+      } catch (error) {
+        this.logger.error("retention sweep failed", { error: error.message });
+      }
     };
-    run();
+    void run();
     this.retentionTimer = setInterval(run, 24 * 60 * 60 * 1000);
     this.retentionTimer.unref?.();
   }
@@ -850,9 +925,10 @@ class AppServices {
     this.orchestrator.close();
     this.runner.close();
     this.engine.close();
-    this.remoteGateway?.stop();
+    await this.remoteGateway?.stop();
     await this.mcpServer?.stop();
     await this.embedding.shutdown();
+    this.taskStore.close();
     this.memoryStore.close();
   }
 }
