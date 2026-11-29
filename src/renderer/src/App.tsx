@@ -18,9 +18,11 @@ import { AgentsPage } from "@/components/AgentsPage";
 import { ObservabilityPage } from "@/components/ObservabilityPage";
 import { SettingsPage } from "@/components/SettingsPage";
 import { ViewRail, type MainView } from "@/components/ViewRail";
+import { ChainModePage } from "@/components/chain/ChainModePage";
+import { ChainSidebar } from "@/components/chain/ChainSidebar";
 import { cn } from "@/lib/utils";
 import { registerMessageScroller } from "@/lib/message-scroll";
-import { Monitor, Moon, Sun, MoreHorizontal, Activity, FolderOpen, Keyboard } from "lucide-react";
+import { Monitor, Moon, Sun, MoreHorizontal, Activity, FolderOpen, Keyboard, MessageSquare, Workflow } from "lucide-react";
 import type { Message } from "@/lib/types";
 
 // selector 里绝不能现造数组：zustand 用 Object.is 比较，
@@ -57,6 +59,8 @@ export default function App() {
   const ThemeIcon = THEME_ICON[theme];
   const setTheme = useApp((s) => s.setTheme);
   const pickAndSwitchProject = useApp((s) => s.pickAndSwitchProject);
+  const mode = useApp((s) => s.mode);
+  const setMode = useApp((s) => s.setMode);
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -105,6 +109,30 @@ export default function App() {
       {/* 右侧留出 titleBarOverlay 窗口按钮的位置，否则会被系统按钮压住 */}
       <header className="relative flex h-[44px] shrink-0 items-center gap-3 border-b border-border pr-[140px] pl-3">
         <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">lian code</span>
+        <div className="flex shrink-0 items-center rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="产品模式">
+          <button
+            onClick={() => setMode("agent")}
+            aria-pressed={mode === "agent"}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors",
+              mode === "agent" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <MessageSquare className="size-3" />
+            Agent
+          </button>
+          <button
+            onClick={() => setMode("chain")}
+            aria-pressed={mode === "chain"}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors",
+              mode === "chain" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Workflow className="size-3" />
+            链路
+          </button>
+        </div>
         <span className="truncate font-mono text-[11.5px] text-muted-foreground">
           {projectDir}
         </span>
@@ -180,8 +208,14 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <ViewRail view={view} onChange={setView} />
-        <Sidebar />
+        {mode === "agent" ? (
+          <>
+            <ViewRail view={view} onChange={setView} />
+            <Sidebar />
+          </>
+        ) : (
+          <ChainSidebar />
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col border-r border-border">
           {!booted ? (
@@ -200,7 +234,7 @@ export default function App() {
                   {notice}
                 </div>
               )}
-              {sessionError && (
+              {sessionError && mode === "agent" && (
                 <div className="flex items-start gap-2 border-b border-destructive/20 bg-destructive/5 px-6 py-1.5 text-[12.5px] text-destructive">
                   <span className="min-w-0 flex-1 break-words">{sessionError}</span>
                   <button
@@ -211,7 +245,9 @@ export default function App() {
                   </button>
                 </div>
               )}
-              {view === "chat" ? (
+              {mode === "chain" ? (
+                <ChainModePage />
+              ) : view === "chat" ? (
                 <>
                   <TabBar />
                   <MessageList ref={listRef} messages={messages} busy={busy} />
@@ -238,7 +274,7 @@ export default function App() {
           )}
         </main>
 
-        <RightInspector />
+        {mode === "agent" && <RightInspector />}
       </div>
 
       <CommandPalette />

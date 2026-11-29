@@ -22,6 +22,7 @@ const { DataGovernanceService } = require("./data-governance");
 const { ConfigStore } = require("./config-store");
 const { SubagentStore } = require("./agents/subagent-store");
 const { Orchestrator } = require("./agents/orchestrator");
+const { ChainService } = require("./chains/service");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
 
@@ -182,6 +183,19 @@ class AppServices {
     });
     this.skills = new SkillsStore({ root: path.join(userData, "tools", "skills"), logger: this.logger });
     this.plugins = new PluginStore({ root: path.join(userData, "tools", "plugins"), logger: this.logger });
+    this.toolRegistry = null;
+    this.chainService = new ChainService({
+      userData,
+      engine: this.engine,
+      manager: this.manager,
+      memoryStore: this.memoryStore,
+      skills: this.skills,
+      mcpConfig: this.mcpConfig,
+      toolRegistry: null,
+      emit: (type, properties) => this.emit(type, properties),
+      logger: this.logger,
+      defaultModel: this.runner.defaultModel,
+    });
     this.http = this.config.tools?.httpAllowedDomains?.length
       ? new HttpConnector({ allowedDomains: this.config.tools.httpAllowedDomains, logger: this.logger })
       : { request: async () => { throw new AppError("HTTP_CONNECTOR_DISABLED", "HTTP 连接器未配置域名 allowlist", { status: 403 }); } };
@@ -276,6 +290,7 @@ class AppServices {
           const firstModel = Object.keys(firstProvider?.models ?? {})[0];
           if (firstProvider && firstModel) this.runner.defaultModel = { providerID: firstProvider.id, modelID: firstModel, limit: firstProvider.models[firstModel]?.limit };
         }
+        this.chainService.setDefaultModel?.(this.runner.defaultModel);
       }
       for (const task of this.taskStore.list({ statuses: ["queued", "planning", "running", "waiting_permission"] })) this.ensureTaskLease(task);
       this.scheduler.start();
@@ -297,6 +312,7 @@ class AppServices {
         throw new AppError("NATIVE_MCP_UNAVAILABLE", "opencode 未发现原生 MCP 服务", { status: 502, details: { status: mcpState.status } });
       }
       await this.applyRemoteAccess();
+      this.chainService.recover();
       return { ok: true };
     })().catch((err) => {
       this.logger.error("app services initialization failed", { error: err.message });
@@ -594,6 +610,8 @@ class AppServices {
   async startMcp() {
     if (this.mcpServer) return;
     const registry = new ToolRegistry({ logger: this.logger });
+    this.toolRegistry = registry;
+    this.chainService.toolRegistry = registry;
     const { registerNativeTools } = require("./tools/native-tools");
     registerNativeTools(registry, {
       task: this.taskService,
@@ -922,6 +940,7 @@ class AppServices {
     for (const release of this.taskLeases.values()) release();
     this.taskLeases.clear();
     await this.scheduler.stop({ drain: false });
+    this.chainService.close();
     this.orchestrator.close();
     this.runner.close();
     this.engine.close();

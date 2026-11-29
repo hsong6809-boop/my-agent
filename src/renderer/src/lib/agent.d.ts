@@ -12,6 +12,19 @@ import type {
   TaskRecord,
 } from "./runtime-types";
 import type { SessionInfo } from "./types";
+import type {
+  ChainAsset,
+  ChainCreateInput,
+  ChainDraft,
+  ChainDraftPatch,
+  ChainFixResult,
+  ChainLibrary,
+  ChainRun,
+  ChainRunTestInput,
+  ChainTestReport,
+  ChainValidationReport,
+  ChainVersion,
+} from "./chain-types";
 
 export interface ProjectRecord {
   id: string;
@@ -140,6 +153,29 @@ export interface AgentBridge {
   checkForUpdates(): Promise<{ ok: boolean; status?: unknown; error?: string; reason?: string }>;
   exportData(): Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   deleteData(scope: "task" | "memory" | "session" | "logs", id?: string): Promise<{ ok: boolean; deleted?: number }>;
+
+  listChains(): Promise<ChainLibrary>;
+  getChainDraft(id: string): Promise<ChainDraft>;
+  createChain(input: ChainCreateInput): Promise<ChainDraft>;
+  updateChainDraft(id: string, patch: ChainDraftPatch): Promise<ChainDraft>;
+  validateChainDraft(id: string): Promise<ChainValidationReport>;
+  sendChainArchitectMessage(id: string, message: string): Promise<{ draft: ChainDraft; changeSummary?: string; pendingConfirmation?: boolean; sensitiveChanges?: string[] }>;
+  confirmChainChange(id: string, approved: boolean): Promise<ChainDraft>;
+  runChainTests(id: string, input?: ChainRunTestInput): Promise<ChainTestReport>;
+  reviewChainTest(id: string, testCaseId: string, approved: boolean): Promise<ChainTestReport>;
+  fixChainDraft(id: string, input?: ChainRunTestInput): Promise<ChainFixResult>;
+  confirmChainFix(id: string): Promise<ChainVersion>;
+  startChainRun(versionId: string, input: Record<string, unknown>): Promise<ChainRun>;
+  getChainRun(id: string): Promise<ChainRun>;
+  controlChainRun(id: string, action: "pause" | "resume" | "cancel" | "retry"): Promise<ChainRun>;
+  respondChainRun(id: string, nodeId: string, response: unknown): Promise<ChainRun>;
+  submitChainRunFeedback(id: string, feedback: { category: string; comment: string }): Promise<{ id: string; category: string; comment: string; createdAt: string }>;
+  createChainDraftFromVersion(versionId: string): Promise<ChainDraft>;
+  setDefaultChainVersion(chainId: string, versionId: string): Promise<ChainAsset>;
+  archiveChain(chainId: string): Promise<ChainAsset>;
+  deleteChain(chainId: string): Promise<{ ok: boolean }>;
+  importChain(json: string): Promise<ChainAsset>;
+  exportChain(chainId: string): Promise<string>;
 }
 
 declare global {

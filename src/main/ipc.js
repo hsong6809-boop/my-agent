@@ -11,6 +11,7 @@ const {
   validateMarkSession,
   validateExport,
   isTrustedSender,
+  hasControlCharacters,
 } = require("./validation");
 const { AppError, normalizeError } = require("./lib/errors");
 
@@ -302,6 +303,106 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     if (!["task", "memory", "session", "logs"].includes(value.scope)) throw new AppError("INVALID_SCHEMA", "scope 不合法");
     return services.deleteData(value.scope, value.id);
   });
+
+  const chainService = () => {
+    if (!services.chainService) throw new AppError("CHAINS_UNAVAILABLE", "链路服务未初始化", { status: 503 });
+    return services.chainService;
+  };
+  const requireId = (value, label = "id") => {
+    const id = requireString(value, label);
+    if (id.length > 200 || hasControlCharacters(id)) throw new AppError("INVALID_SCHEMA", `${label} 不合法`);
+    return id;
+  };
+
+  serviceHandle(IPC.CHAIN_LIST, () => chainService().listLibrary());
+  serviceHandle(IPC.CHAIN_DRAFT_GET, (_event, id) => chainService().getDraft(requireId(id)));
+  serviceHandle(IPC.CHAIN_CREATE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.requirement, "requirement");
+    if (Buffer.byteLength(value.requirement, "utf8") > 64 * 1024) throw new AppError("INVALID_SCHEMA", "requirement 过大");
+    return chainService().createChain(value);
+  });
+  serviceHandle(IPC.CHAIN_DRAFT_UPDATE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    return chainService().updateDraft(value.id, requireObject(value.patch, "patch"));
+  });
+  serviceHandle(IPC.CHAIN_VALIDATE, (_event, id) => chainService().validateDraft(requireId(id)));
+  serviceHandle(IPC.CHAIN_ARCHITECT_MESSAGE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    requireString(value.message, "message");
+    if (Buffer.byteLength(value.message, "utf8") > 64 * 1024) throw new AppError("INVALID_SCHEMA", "message 过大");
+    return chainService().sendArchitectMessage(value.id, value.message);
+  });
+  serviceHandle(IPC.CHAIN_TEST, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    return chainService().runTests(value.id, value.input === undefined ? undefined : requireObject(value.input, "input"));
+  });
+  serviceHandle(IPC.CHAIN_CHANGE_CONFIRM, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    if (typeof value.approved !== "boolean") throw new AppError("INVALID_SCHEMA", "approved 必须是布尔值");
+    return chainService().confirmChange(value.id, value.approved);
+  });
+  serviceHandle(IPC.CHAIN_TEST_REVIEW, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    requireId(value.testCaseId, "testCaseId");
+    if (typeof value.approved !== "boolean") throw new AppError("INVALID_SCHEMA", "approved 必须是布尔值");
+    return chainService().reviewTest(value.id, value.testCaseId, value.approved);
+  });
+  serviceHandle(IPC.CHAIN_FIX, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    return chainService().fixDraft(value.id, value.input === undefined ? undefined : requireObject(value.input, "input"));
+  });
+  serviceHandle(IPC.CHAIN_CONFIRM_FIX, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    if (value.confirmed !== true) throw new AppError("CHAIN_FIX_CONFIRMATION_REQUIRED", "固定链路必须明确确认", { status: 409 });
+    return chainService().confirmFix(value.id, { confirmedBy: "local-user" });
+  });
+  serviceHandle(IPC.CHAIN_RUN_START, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.versionId, "versionId");
+    return chainService().startRun(value.versionId, requireObject(value.input, "input"));
+  });
+  serviceHandle(IPC.CHAIN_RUN_GET, (_event, id) => chainService().getRun(requireId(id)));
+  serviceHandle(IPC.CHAIN_RUN_CONTROL, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    if (!["pause", "resume", "cancel", "retry"].includes(value.action)) throw new AppError("INVALID_SCHEMA", "action 不合法");
+    if (value.confirmedBy !== undefined) requireString(value.confirmedBy, "confirmedBy");
+    return chainService().controlRun(value.id, value.action, { confirmedBy: value.confirmedBy });
+  });
+  serviceHandle(IPC.CHAIN_RUN_RESPOND, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    requireId(value.nodeId, "nodeId");
+    return chainService().respondRun(value.id, value.nodeId, value.response);
+  });
+  serviceHandle(IPC.CHAIN_RUN_FEEDBACK, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.id);
+    return chainService().submitRunFeedback(value.id, requireObject(value.feedback, "feedback"));
+  });
+  serviceHandle(IPC.CHAIN_DRAFT_FROM_VERSION, (_event, versionId) => chainService().createDraftFromVersion(requireId(versionId, "versionId")));
+  serviceHandle(IPC.CHAIN_DEFAULT_VERSION, (_event, payload) => {
+    const value = requireObject(payload);
+    requireId(value.chainId, "chainId");
+    requireId(value.versionId, "versionId");
+    return chainService().setDefaultVersion(value.chainId, value.versionId);
+  });
+  serviceHandle(IPC.CHAIN_ARCHIVE, (_event, chainId) => chainService().archive(requireId(chainId, "chainId")));
+  serviceHandle(IPC.CHAIN_DELETE, (_event, chainId) => chainService().delete(requireId(chainId, "chainId")));
+  serviceHandle(IPC.CHAIN_IMPORT, (_event, json) => {
+    const value = requireString(json, "json");
+    if (Buffer.byteLength(value, "utf8") > 16 * 1024 * 1024) throw new AppError("INVALID_SCHEMA", "链路文件过大");
+    return chainService().importChain(value);
+  });
+  serviceHandle(IPC.CHAIN_EXPORT, (_event, chainId) => chainService().exportChain(requireId(chainId, "chainId")));
 }
 
 module.exports = { registerIpc };

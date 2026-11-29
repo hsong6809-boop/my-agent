@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from "vitest";
+import { ArchitectService, parseJsonObject } from "../../src/main/chains/architect";
+
+function rawDefinition(name = "起草链路", overrides = {}) {
+  return {
+    name,
+    description: "测试链路",
+    nodes: [
+      { id: "start", type: "input", name: "收集输入", config: {}, dependsOn: [] },
+      {
+        id: "work",
+        type: "processor",
+        name: "整理输入",
+        config: { operation: "template", template: "{{input}}" },
+        dependsOn: ["start"],
+      },
+    ],
+    edges: [{ id: "edge-start-work", from: "start", to: "work", kind: "depends" }],
+    maxParallel: 2,
+    ...overrides,
+  };
+}
+
+function fakeEngine(raw = JSON.stringify(rawDefinition())) {
+  return {
+    createSession: vi.fn(async () => ({ id: "architect-session" })),
+    sendMessage: vi.fn(async () => ({ text: raw, usage: { inputTokens: 10, outputTokens: 20, costUsd: 0.05 } })),
+    abortSession: vi.fn(async () => {}),
+  };
+}
+
+function generatorFor(handler) {
+  return vi.fn(async (prompt, meta) => {
+    if (handler) return handler(prompt, meta);
+    return { raw: JSON.stringify(rawDefinition()), usage: {} };
+  });
+}
+
+describe("ArchitectService construction", () => {
+  it("keeps the prototype generate method and stores the adapter on generator", async () => {
+    const generate = generatorFor();
+    const service = new ArchitectService({ generate });
+    expect(Object.prototype.hasOwnProperty.call(service, "generate")).toBe(false);
+    expect(service.generate).toBe(ArchitectService.prototype.generate);
+    expect(service.generator).toBe(generate);
+
+    const result = await service.generate({ requirement: "搭建链路" });
+    expect(result.definition.nodes.map((node) => node.id)).toEqual(["start", "work"]);
+    expect(result.definition.name).toBe("起草链路");
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("also accepts the generator option and an engine fallback", async () => {
+    const generator = generatorFor();
+    const viaGenerator = new ArchitectService({ generator });
+    expect(viaGenerator.generator).toBe(generator);
+
+    const engine = fakeEngine();
+    const viaEngine = new ArchitectService({ engine });
+    expect(viaEngine.generator).toBeNull();
+    const result = await viaEngine.generate({ requirement: "搭建链路" });
+    expect(result.sessionId).toBe("architect-session");
+    expect(result.usage).toMatchObject({ costUsd: 0.05 });
+  });
+
+  it("requires an engine or a generator", () => {
+    expect(() => new ArchitectService()).toThrow(expect.objectContaining({ code: "ARCHITECT_ENGINE_REQUIRED" }));
+  });
+});
+
+describe("parseJsonObject", () => {
+  it("parses bare, fenced and prose-wrapped JSON", () => {
+    const definition = rawDefinition();
+    expect(parseJsonObject(JSON.stringify(definition))).toMatchObject({ name: "起草链路" });
+
+    const fenced = "```json\n" + JSON.stringify(definition) + "\n```";
+    expect(parseJsonObject(fenced)).toMatchObject({ name: "起草链路" });
+
+    const wrapped = `好的，下面是链路定义：\n\`\`\`json\n${JSON.stringify(definition)}\n\`\`\`\n如果还需要调整节点数量请告诉我。`;
+    expect(parseJsonObject(wrapped)).toMatchObject({ name: "起草链路", maxParallel: 2 });
+
+    const inline = "我建议如下：{\"name\":\"说明文字包裹\",\"nodes\":[],\"edges\":[]} 以上，请确认。";
+    expect(parseJsonObject(inline)).toMatchObject({ name: "说明文字包裹" });
+  });
+
+  it("ignores braces inside strings and unwraps model envelopes", () => {
+    expect(parseJsonObject("提示 {\"name\":\"a}b\",\"nodes\":[],\"edges\":[]} 结束")).toMatchObject({ name: "a}b" });
+    expect(parseJsonObject({ definition: rawDefinition() })).toMatchObject({ name: "起草链路" });
+    expect(parseJsonObject({ text: JSON.stringify(rawDefinition("来自文本")) })).toMatchObject({ name: "来自文本" });
+    expect(parseJsonObject({ raw: JSON.stringify(rawDefinition("来自 raw")) })).toMatchObject({ name: "来自 raw" });
+    expect(parseJsonObject({ output: JSON.stringify(rawDefinition("来自输出")) })).toMatchObject({ name: "来自输出" });
+  });
+
+  it("rejects payloads without an object", () => {
+    expect(() => parseJsonObject("完全没有 JSON 的回答")).toThrow(expect.objectContaining({ code: "ARCHITECT_INVALID_JSON" }));
+    expect(() => parseJsonObject("[1,2,3]")).toThrow(expect.objectContaining({ code: "ARCHITECT_INVALID_JSON" }));
+    expect(() => parseJsonObject(42)).toThrow(expect.objectContaining({ code: "ARCHITECT_INVALID_JSON" }));
+  });
+
+  it("generates a definition from prose-wrapped model output", async () => {
+    const service = new ArchitectService({
+      generate: generatorFor(() => "好的：\n{\"name\":\"散文包裹\",\"nodes\":[{\"id\":\"only\",\"type\":\"processor\",\"name\":\"处理\",\"config\":{},\"dependsOn\":[]}],\"edges\":[]}\n完毕。"),
+    });
+    const result = await service.generate({ requirement: "只放一个节点" });
+    expect(result.definition.name).toBe("散文包裹");
+    expect(result.definition.nodes).toHaveLength(1);
+  });
+});
+
+describe("ArchitectService repair budget", () => {
+  it("counts a repair round after every generation", async () => {
+    const service = new ArchitectService({ generate: generatorFor(), repairBudget: 3 });
+    expect(service.repairBudget).toMatchObject({
+      repairRounds: 0,
+      maxRepairRounds: 3,
+      noImprovementRounds: 0,
+      stopReason: null,
+      budget: { maxCostUsd: 3 },
+    });
+    await service.repair({ currentDefinition: rawDefinition(), feedback: { failedTestCaseIds: ["case-1"] }, previousScore: 0.2 });
+    expect(service.repairBudget.repairRounds).toBe(1);
+    await service.repair({ feedback: { failedTestCaseIds: [] } });
+    expect(service.repairBudget.repairRounds).toBe(2);
+  });
+
+  it("stops after three rounds and rejects the next repair", async () => {
+    const generate = generatorFor();
+    const service = new ArchitectService({ generate, maxRepairRounds: 3, repairBudget: { maxCostUsd: 100 } });
+    for (let round = 0; round < 3; round += 1) {
+      await service.repair({ feedback: { failedTestCaseIds: [`case-${round}`] }, previousScore: round / 10 });
+    }
+    expect(service.repairBudget.repairRounds).toBe(3);
+    expect(service.repairBudget.stopReason).toBe("max_rounds");
+    expect(service.canRepair()).toBe(false);
+    await expect(service.repair({})).rejects.toMatchObject({ code: "ARCHITECT_REPAIR_STOPPED" });
+    expect(generate).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops after two consecutive rounds without improvement", async () => {
+    const service = new ArchitectService({ generate: generatorFor(), repairBudget: { maxRounds: 9, maxCostUsd: 100 } });
+    await service.repair({ feedback: { report: { passRate: 0.5 } } });
+    service.recordRepairOutcome({ score: 0.5, improved: false });
+    expect(service.repairBudget.noImprovementRounds).toBe(1);
+    await service.repair({ feedback: { report: { passRate: 0.5 } } });
+    service.recordRepairOutcome({ score: 0.5, improved: false });
+    expect(service.repairBudget.noImprovementRounds).toBe(2);
+    expect(service.repairBudget.stopReason).toBe("no_improvement");
+    await expect(service.repair({ feedback: { report: { passRate: 0.9 } } }))
+      .rejects.toMatchObject({ code: "ARCHITECT_REPAIR_STOPPED" });
+  });
+
+  it("resets the no-improvement counter when the score improves", async () => {
+    const service = new ArchitectService({ generate: generatorFor(), repairBudget: { maxRounds: 9, maxCostUsd: 100 } });
+    await service.repair({ feedback: { report: { passRate: 0.5 } } });
+    service.recordRepairOutcome({ score: 0.5, improved: false });
+    expect(service.repairBudget.noImprovementRounds).toBe(1);
+    await service.repair({ feedback: { report: { passRate: 0.9 } } });
+    service.recordRepairOutcome({ score: 0.9, improved: true });
+    expect(service.repairBudget.noImprovementRounds).toBe(0);
+    expect(service.repairBudget.stopReason).toBeNull();
+  });
+
+  it("stops when the cost budget is exceeded", async () => {
+    const service = new ArchitectService({
+      generate: generatorFor(() => ({ raw: JSON.stringify(rawDefinition()), usage: { costUsd: 0.6 } })),
+      repairBudget: { maxRounds: 9, budget: { maxCostUsd: 0.5 } },
+    });
+    await service.repair({ feedback: { failedTestCaseIds: ["case-1"] } });
+    expect(service.repairBudget.usage.costUsd).toBeCloseTo(0.6);
+    expect(service.repairBudget.stopReason).toBe("budget_exceeded");
+    await expect(service.repair({})).rejects.toMatchObject({ code: "ARCHITECT_REPAIR_STOPPED" });
+  });
+
+  it("stops when the token budget is exceeded", async () => {
+    const service = new ArchitectService({
+      generate: generatorFor(() => ({ raw: JSON.stringify(rawDefinition()), usage: { inputTokens: 60, outputTokens: 60 } })),
+      repairBudget: { maxRounds: 9, budget: { maxTokens: 100 } },
+    });
+    await service.repair({});
+    expect(service.repairBudget.usage.tokens).toBe(120);
+    expect(service.repairBudget.stopReason).toBe("budget_exceeded");
+  });
+
+  it("surfaces a clear error when repair output is not a definition", async () => {
+    const service = new ArchitectService({ generate: generatorFor(() => ({ raw: "抱歉，我无法完成" })) });
+    await expect(service.repair({})).rejects.toMatchObject({ code: "ARCHITECT_INVALID_JSON" });
+    expect(service.repairBudget.repairRounds).toBe(0);
+  });
+});
+
+describe("ArchitectService definition normalization", () => {
+  it("validates requirements and node limits", async () => {
+    const service = new ArchitectService({ generate: generatorFor() });
+    await expect(service.generate({ requirement: "  " })).rejects.toMatchObject({ code: "ARCHITECT_REQUIREMENT_REQUIRED" });
+    await expect(service.generate({ requirement: "x", maxNodes: 0 })).rejects.toMatchObject({ code: "ARCHITECT_NODE_LIMIT" });
+
+    const tooMany = new ArchitectService({
+      generate: generatorFor(() => JSON.stringify(rawDefinition("多节点", {
+        edges: [],
+        nodes: [
+          { id: "a", type: "processor", name: "a", config: {}, dependsOn: [] },
+          { id: "b", type: "processor", name: "b", config: {}, dependsOn: ["a"] },
+        ],
+      }))),
+    });
+    await expect(tooMany.generate({ requirement: "x", maxNodes: 1 })).rejects.toMatchObject({ code: "ARCHITECT_NODE_LIMIT" });
+  });
+
+  it("merges an incremental modification into the current definition", async () => {
+    const service = new ArchitectService({
+      generate: generatorFor(() => JSON.stringify({
+        changedNodeIds: ["work"],
+        nodes: [{ id: "work", type: "processor", name: "改写后", config: { operation: "format", format: "text" }, dependsOn: ["start"] }],
+      })),
+    });
+    const result = await service.generate({ requirement: "改写 work 节点", currentDefinition: rawDefinition() });
+    const work = result.definition.nodes.find((node) => node.id === "work");
+    expect(work.name).toBe("改写后");
+    expect(work.config).toMatchObject({ operation: "format", format: "text" });
+    expect(result.definition.nodes.map((node) => node.id).sort()).toEqual(["start", "work"]);
+    expect(result.changedNodeIds).toContain("work");
+  });
+});

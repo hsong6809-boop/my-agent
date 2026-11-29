@@ -21,6 +21,10 @@ describe("reliability IPC validation", () => {
       parts: [{ type: "text", text: "hello" }],
     } }).params.sessionId).toBe(sessionId);
     expect(validateEngineRequest({ method: "POST", path: `/session/${sessionId}/permissions/per_1`, body: { response: "once" } }).params.permissionId).toBe("per_1");
+    expect(validateEngineRequest({ method: "POST", path: `/session/${sessionId}/message`, body: {
+      model: { providerID: "opencode-go", modelID: "glm" },
+      parts: [{ type: "text", text: "line one\nline two" }],
+    } }).body.parts[0].text).toContain("\n");
   });
 
   it("rejects arbitrary endpoints, methods, encoded traversal and invalid IDs", () => {

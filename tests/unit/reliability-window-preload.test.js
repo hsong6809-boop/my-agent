@@ -133,6 +133,10 @@ describe("reliability sandboxed preload bridge", () => {
       "listSkills", "saveSkill", "deleteSkill", "runSkill",
       "listSubagents", "listSubagentRuns", "delegateTask", "cancelSubagent",
       "getMetrics", "getSettings", "saveSettings", "configureRemoteAccess", "checkForUpdates", "exportData", "deleteData",
+      "listChains", "getChainDraft", "createChain", "updateChainDraft", "validateChainDraft", "sendChainArchitectMessage", "confirmChainChange",
+      "runChainTests", "reviewChainTest", "fixChainDraft", "confirmChainFix", "startChainRun", "getChainRun", "controlChainRun",
+      "respondChainRun", "submitChainRunFeedback", "createChainDraftFromVersion", "setDefaultChainVersion", "archiveChain", "deleteChain",
+      "importChain", "exportChain",
       "onEvent",
     ].sort());
     agent.resumeTask("task-1", true);

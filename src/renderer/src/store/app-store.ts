@@ -16,6 +16,7 @@ import type {
 } from "@/lib/types";
 import type { ProjectRecord } from "@/lib/agent";
 import { useRuntime } from "./runtime-store";
+import { useChains } from "./chain-store";
 import type { RuntimeEvent } from "@/lib/runtime-types";
 
 export interface ModelChoice {
@@ -31,6 +32,7 @@ export interface ModelChoice {
 
 export type PermissionReply = "once" | "always" | "reject";
 export type ThemeMode = "light" | "dark" | "system";
+export type AppMode = "agent" | "chain";
 
 /** 待发送的附件：url 是 data URL */
 export interface PendingAttachment {
@@ -64,7 +66,9 @@ export interface AppState {
   sessionBusy: Record<string, boolean>;
   notice: string | null;
   theme: ThemeMode;
+  mode: AppMode;
 
+  setMode(mode: AppMode): void;
   boot(): Promise<void>;
   loadProjectData(focusSessionId?: string | null): Promise<void>;
   /**
@@ -153,6 +157,12 @@ export const useApp = create<AppState>()((set, get) => ({
   sessionBusy: {},
   notice: null,
   theme:(localStorage.getItem("myAgent.theme") as ThemeMode) || "system",
+  mode: (localStorage.getItem("myAgent.mode") as AppMode) || "agent",
+
+  setMode(mode) {
+    localStorage.setItem("myAgent.mode", mode);
+    set({ mode });
+  },
 
   async boot() {
     const meta = await window.agent.meta();
@@ -346,8 +356,19 @@ export const useApp = create<AppState>()((set, get) => ({
     }
   },
   handleEvent(event) {
+    if (event.type?.startsWith("chain.")) {
+      useChains.getState().handleEvent(event);
+      return;
+    }
     if (event.type === "runtime.event") {
       const payload = event.properties?.event as RuntimeEvent | undefined;
+      if (payload?.type?.startsWith("chain.")) {
+        useChains.getState().handleEvent({
+          type: payload.type,
+          properties: (payload.properties ?? payload) as unknown as Record<string, unknown>,
+        });
+        return;
+      }
       if (payload) useRuntime.getState().handleEvent(payload);
       return;
     }
