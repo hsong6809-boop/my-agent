@@ -1,0 +1,15 @@
+{
+  "name": "chain-workspace-prototype",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../node_modules/vite/bin/vite.js --config vite.config.js",
+    "build": "node ../../node_modules/vite/bin/vite.js build"
+  },
+  "dependencies": {
+    "lucide-react": "^0.548.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}
