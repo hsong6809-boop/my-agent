@@ -1,6 +1,6 @@
 ---
 feature: chain-workspace
-status: in-progress
+status: delivered
 updated: 2026-11-29
 source: feat/chain-mode
 ---
@@ -9,7 +9,9 @@ source: feat/chain-mode
 
 ## Report
 
-[Not finalized yet]
+**What was built** — 独立Vite链路工作区：领域图校验、依赖调度、运行状态机、JSON Schema输出契约、超时/重试、Mock执行器、localStorage持久化与恢复、纵向三栏UI、节点提示词编辑、依赖连线、验收返工和运行历史。未修改主程序入口、IPC、preload或导航。
+
+**Verification** — `ELECTRON_OVERRIDE_DIST_PATH=<本机Electron dist> npm run check` PASS（typecheck、lint、26个测试文件/182个测试、主程序build）；`npm run build --prefix prototypes/chain-workspace` PASS；实际浏览器验证一句话生成、串并行运行、暂停/继续、提示词保存、依赖连线、刷新恢复、新增节点、验收失败/返工/人工确认及旧数据迁移，控制台无错误。独立评审三轮修复后确认无剩余critical。
 
 ## [S1] Problem
 
@@ -74,12 +76,12 @@ source: feat/chain-mode
 
 ## Tasks
 
-- [ ] T1: 实现领域模型与图校验 — acceptance: 非法依赖、环、未知角色和超限并行被拒绝，错误指向具体节点。(covers: S2.2, S2.3)
-- [ ] T2: 实现调度器、状态机与Mock执行器 — acceptance: 串并行顺序正确，暂停/继续/取消/重试/验收返工可观测。(covers: S2.4, S2.8)
-- [ ] T3: 实现提示词编译与持久化 — acceptance: 白名单变量正确替换，刷新后恢复定义和运行历史，损坏数据不静默覆盖。(covers: S2.5, S2.6)
-- [ ] T4: 将工作区接入领域运行时并增加拖拽连线 — acceptance: 原有点击操作保留，拖拽建立依赖后立即校验并持久化。(covers: S2.7)
-- [ ] T5: 完成构建、单测和浏览器验证 — acceptance: 新增测试通过，原型构建通过，关键交互实际点击通过且控制台无错误。(covers: S2.10)
-- [ ] T6: 独立评审并定稿规格 — acceptance: 评审无未解决critical项，规格状态更新为delivered并记录验证结果。(covers: S2.9)
+- [x] T1: 实现领域模型与图校验 — acceptance: 非法依赖、环、未知角色和超限并行被拒绝，错误指向具体节点。(covers: S2.2, S2.3)
+- [x] T2: 实现调度器、状态机与Mock执行器 — acceptance: 串并行顺序正确，暂停/继续/取消/重试/验收返工可观测。(covers: S2.4, S2.8)
+- [x] T3: 实现提示词编译与持久化 — acceptance: 白名单变量正确替换，刷新后恢复定义和运行历史，损坏数据不静默覆盖。(covers: S2.5, S2.6)
+- [x] T4: 将工作区接入领域运行时并增加拖拽连线 — acceptance: 原有点击操作保留，拖拽建立依赖后立即校验并持久化。(covers: S2.7)
+- [x] T5: 完成构建、单测和浏览器验证 — acceptance: 新增测试通过，原型构建通过，关键交互实际点击通过且控制台无错误。(covers: S2.10)
+- [x] T6: 独立评审并定稿规格 — acceptance: 评审无未解决critical项，规格状态更新为delivered并记录验证结果。(covers: S2.9)
 
 ## Journey log
 
@@ -87,3 +89,4 @@ source: feat/chain-mode
 - 独立评审发现非法节点类型会使图校验抛错、嵌套损坏数据会进入运行时；现增加类型守卫、逐层存储校验和旧示例契约迁移。
 - 独立评审发现在途重试会双跑、取消分支会被终态集合误判为成功；现限制活动运行重试、恢复取消兄弟分支，并明确成功只接受 succeeded/skipped。
 - 浏览器联调发现暂停恢复竞态、新增节点与旧快照不兼容；现用executionId隔离旧回调，展示层为新增节点补pending状态。
+- 最终复审确认异步Schema、损坏运行元数据和在途兄弟重试边界均已关闭，无剩余critical。
