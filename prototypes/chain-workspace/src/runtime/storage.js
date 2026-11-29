@@ -25,6 +25,18 @@ function normalizeDocument(value) {
   if (value.schemaVersion !== SCHEMA_VERSION) throw new Error(`不支持的链路数据版本: ${value.schemaVersion}`);
   if (!Array.isArray(value.chains) || !Array.isArray(value.runs)) throw new Error("链路数据缺少 chains 或 runs");
 
+  const document = clone(value);
+  for (const chain of document.chains) {
+    if (Array.isArray(chain?.nodes)) {
+      for (const node of chain.nodes) migrateLegacyOutputSchema(node);
+    }
+  }
+  for (const run of document.runs) {
+    if (Array.isArray(run?.chainSnapshot?.nodes)) {
+      for (const node of run.chainSnapshot.nodes) migrateLegacyOutputSchema(node);
+    }
+  }
+
   const chainIds = new Set();
   for (const [index, chain] of value.chains.entries()) {
     const label = chain?.id || `第 ${index + 1} 条链路`;
@@ -48,13 +60,6 @@ function normalizeDocument(value) {
       if (!validateNodeStatus(nodeRun.status)) throw new Error(`${label} 节点 ${node.id} 状态非法: ${nodeRun.status}`);
       if (!Array.isArray(nodeRun.logs)) throw new Error(`${label} 节点 ${node.id} 日志格式无效`);
     }
-  }
-  const document = clone(value);
-  for (const chain of document.chains) {
-    for (const node of chain.nodes) migrateLegacyOutputSchema(node);
-  }
-  for (const run of document.runs) {
-    for (const node of run.chainSnapshot.nodes) migrateLegacyOutputSchema(node);
   }
   return document;
 }

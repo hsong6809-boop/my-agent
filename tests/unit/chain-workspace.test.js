@@ -71,7 +71,13 @@ describe("chain graph validation", () => {
   it("rejects malformed node shapes without throwing", () => {
     const definition = { title: "坏链路", goal: "目标", version: 1, nodes: [null, { id: "a", role: "worker", prompt: "任务", dependsOn: null }] };
     expect(() => validateChain(definition, { knownRoles: ROLES })).not.toThrow();
-    expect(validateChain(definition, { knownRoles: ROLES }).errors.map((error) => error.code)).toEqual(expect.arrayContaining(["INVALID_NODE", "INVALID_DEPENDENCIES"]));
+    expect(validateChain(definition, { knownRoles: ROLES }).errors.map((error) => error.code)).toEqual(expect.arrayContaining(["INVALID_NODE", "INVALID_DEPENDENCIES", "INVALID_OUTPUT_SCHEMA"]));
+  });
+
+  it("rejects empty output contracts and unknown stages", () => {
+    const definition = chain([{ ...node("root", [], "planner"), stage: "unknown", outputSchema: "" }]);
+    const errors = validateChain(definition, { knownRoles: ROLES }).errors.map((error) => error.code);
+    expect(errors).toEqual(expect.arrayContaining(["INVALID_STAGE", "INVALID_OUTPUT_SCHEMA"]));
   });
 });
 
@@ -95,6 +101,7 @@ describe("prompt compiler", () => {
     expect(validateNodeOutput({ summary: "ok" }, schema)).toEqual({ summary: "ok" });
     expect(() => validateNodeOutput({}, schema)).toThrow(/输出不符合契约/);
     expect(() => validateNodeOutput([], schema)).toThrow(/JSON 对象/);
+    expect(() => validateNodeOutput({ summary: "ok" }, "")).toThrow(/合法 JSON Schema/);
   });
 });
 
@@ -161,6 +168,28 @@ describe("ChainRuntime", () => {
     expect(() => runtime.retryNode(run.id, "root")).toThrow(/仍在运行/);
     runtime.cancelRun(run.id);
     await waitForStatus(runtime, run.id, "cancelled");
+  });
+
+  it("invalidates in-flight siblings before retrying a failed run", async () => {
+    let failA = true;
+    const executor = {
+      execute: async ({ node }) => {
+        if (node.id === "a" && failA) {
+          failA = false;
+          throw Object.assign(new Error("a 失败"), { code: "FAILED_A" });
+        }
+        if (node.id === "b") await new Promise((resolve) => setTimeout(resolve, 80));
+        return { summary: "ok" };
+      },
+    };
+    const definition = chain([node("a"), node("b")]);
+    const runtime = new ChainRuntime({ storage: new MemoryStorage(), executor, knownRoles: ROLES, maxParallel: 2 });
+    runtime.saveChain(definition);
+    const run = runtime.startRun(definition.id);
+    await waitForStatus(runtime, run.id, "failed");
+    runtime.retryNode(run.id, "a");
+    await waitForStatus(runtime, run.id, "succeeded");
+    expect(runtime.getRun(run.id).nodes.b.status).toBe("succeeded");
   });
 
   it("restarts cancelled sibling branches instead of reporting a false success", async () => {

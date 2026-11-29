@@ -165,6 +165,14 @@ export class ChainRuntime {
       throw new Error("只能重试失败、取消或已完成的节点");
     }
 
+    for (const nodeRun of Object.values(run.nodes)) {
+      if (nodeRun.status === "running") {
+        nodeRun.status = "pending";
+        nodeRun.executionId = null;
+        nodeRun.finishedAt = null;
+        nodeRun.error = null;
+      }
+    }
     for (const [key, controller] of this.controllers) {
       if (key.startsWith(`${runId}:`)) controller.abort();
     }

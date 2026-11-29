@@ -49,20 +49,28 @@ export function parseNodeOutput(output) {
   }
 }
 
+export function isValidOutputSchema(schema) {
+  if (typeof schema !== "string" || !schema.trim()) return false;
+  try {
+    const schemaObject = JSON.parse(schema);
+    ajv.compile(schemaObject);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function validateNodeOutput(output, schema) {
   const parsed = parseNodeOutput(output);
-  if (!schema) return parsed;
+  if (!isValidOutputSchema(schema)) {
+    const error = new Error("节点必须配置合法 JSON Schema 输出契约");
+    error.code = "INVALID_OUTPUT_SCHEMA";
+    throw error;
+  }
   let validate = schemaValidators.get(schema);
   if (!validate) {
-    try {
-      const schemaObject = typeof schema === "string" ? JSON.parse(schema) : schema;
-      validate = ajv.compile(schemaObject);
-      schemaValidators.set(schema, validate);
-    } catch (cause) {
-      const error = new Error(`输出契约不是合法 JSON Schema: ${cause.message}`);
-      error.code = "INVALID_OUTPUT_SCHEMA";
-      throw error;
-    }
+    validate = ajv.compile(typeof schema === "string" ? JSON.parse(schema) : schema);
+    schemaValidators.set(schema, validate);
   }
   if (!validate(parsed)) {
     const error = new Error(`输出不符合契约: ${ajv.errorsText(validate.errors)}`);
