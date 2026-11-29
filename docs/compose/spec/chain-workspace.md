@@ -9,9 +9,9 @@ source: feat/chain-mode
 
 ## Report
 
-**What was built** — 独立Vite链路工作区：领域图校验、依赖调度、运行状态机、JSON Schema输出契约、超时/重试、Mock执行器、localStorage持久化与恢复、纵向三栏UI、节点提示词编辑、依赖连线、验收返工和运行历史。未修改主程序入口、IPC、preload或导航。
+**What was built** — 独立Vite链路工作区：领域图校验、依赖调度、运行状态机、JSON Schema输出契约、超时/重试、Mock执行器、localStorage持久化与恢复、纵向三栏UI、节点提示词编辑、依赖连线、验收返工和运行历史。已通过同源多页面入口嵌入主程序“链路”页；主进程、IPC和preload未改动。
 
-**Verification** — `ELECTRON_OVERRIDE_DIST_PATH=<本机Electron dist> npm run check` PASS（typecheck、lint、26个测试文件/182个测试、主程序build）；`npm run build --prefix prototypes/chain-workspace` PASS；实际浏览器验证一句话生成、串并行运行、暂停/继续、提示词保存、依赖连线、刷新恢复、新增节点、验收失败/返工/人工确认及旧数据迁移，控制台无错误。独立评审三轮修复后确认无剩余critical。
+**Verification** — `ELECTRON_OVERRIDE_DIST_PATH=<本机Electron dist> npm run check` PASS（typecheck、lint、39个测试文件/365个测试、主程序build）；`npm run build --prefix prototypes/chain-workspace` PASS；实际浏览器验证一句话生成、串并行运行、暂停/继续、提示词保存、依赖连线、刷新恢复、新增节点、验收失败/返工/人工确认及旧数据迁移，控制台无错误。真实Electron smoke点击左侧“链路”入口并确认iframe加载6个节点，主右侧检查器不重复显示。独立评审三轮修复后确认无剩余critical。
 
 ## [S1] Problem
 
@@ -21,7 +21,7 @@ source: feat/chain-mode
 
 ### S2.1 独立边界
 
-功能继续位于 `prototypes/chain-workspace/`，作为独立Vite应用运行。模块不得导入 `src/main/**`、`src/preload/**` 或 `src/renderer/**`，不得注册IPC，不得调用opencode或真实模型。与主程序的唯一约定是后续替换执行器适配器。
+功能核心继续位于 `prototypes/chain-workspace/`，既可独立运行，也通过主程序renderer内的转发入口和同源iframe嵌入“链路”页。模块不得导入 `src/main/**` 或 `src/preload/**`，不得注册IPC，不得调用opencode或真实模型。与主程序的执行约定仍是后续替换执行器适配器。
 
 ### S2.2 领域模型
 
@@ -67,9 +67,13 @@ source: feat/chain-mode
 
 核心校验、调度、状态转换、提示词编译、持久化和Mock执行使用Vitest单元测试。原型使用独立Vite构建和实际浏览器点击验证；至少覆盖生成链路、并行执行、暂停/继续、编辑提示词、拖拽依赖、验收返工、添加节点和本地恢复。主程序既有测试不因本功能产生新增失败。
 
+### S2.11 主程序嵌入
+
+主程序左侧导航新增“链路”页，使用同源多页面Vite入口 `chain-workspace.html` 和renderer转发文件加载工作区，避免开发服务器跨根目录脚本404。工作区通过 `embedded=1` 隐藏自身侧栏，主程序在链路页隐藏旧右侧检查器，保留自身标题栏、导航和状态栏。链路页在引擎未启动时也可打开；真实执行仍为Mock，主进程、IPC和preload不变。
+
 ## [S3] Out of Scope
 
-- 不接入Electron、IPC、preload或主程序导航。
+- 不接入主进程执行器、IPC或preload；仅做renderer页面嵌入。
 - 不调用真实模型、opencode、Orchestrator或TaskRunner。
 - 不支持运行时动态增删节点、任意环、跨链路记忆或分布式执行。
 - 不实现多用户权限、云同步和商业插件市场。
@@ -82,6 +86,7 @@ source: feat/chain-mode
 - [x] T4: 将工作区接入领域运行时并增加拖拽连线 — acceptance: 原有点击操作保留，拖拽建立依赖后立即校验并持久化。(covers: S2.7)
 - [x] T5: 完成构建、单测和浏览器验证 — acceptance: 新增测试通过，原型构建通过，关键交互实际点击通过且控制台无错误。(covers: S2.10)
 - [x] T6: 独立评审并定稿规格 — acceptance: 评审无未解决critical项，规格状态更新为delivered并记录验证结果。(covers: S2.9)
+- [x] T7: 合并并嵌入主程序链路页 — acceptance: 真实Electron主程序左侧“链路”入口可打开工作区，构建包含独立页面，旧右侧检查器不重复显示。(covers: S2.11)
 
 ## Journey log
 
@@ -90,3 +95,4 @@ source: feat/chain-mode
 - 独立评审发现在途重试会双跑、取消分支会被终态集合误判为成功；现限制活动运行重试、恢复取消兄弟分支，并明确成功只接受 succeeded/skipped。
 - 浏览器联调发现暂停恢复竞态、新增节点与旧快照不兼容；现用executionId隔离旧回调，展示层为新增节点补pending状态。
 - 最终复审确认异步Schema、损坏运行元数据和在途兄弟重试边界均已关闭，无剩余critical。
+- 用户要求合并后直接在主程序体验；新增同源多页面入口和embedded模式。真实Electron smoke发现HTML跨根目录脚本在dev下404，改用renderer内转发入口解决。
