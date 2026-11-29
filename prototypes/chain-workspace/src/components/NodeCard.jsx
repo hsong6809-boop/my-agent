@@ -48,7 +48,12 @@ function formatDuration(seconds) {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-export function NodeCard({ node, run, selected, onSelect, onRetry }) {
+function formatLogTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+export function NodeCard({ node, run, selected, connecting, onSelect, onRetry, onStartConnection, onCompleteConnection }) {
   const [logsOpen, setLogsOpen] = useState(false);
   const role = ROLES[node.role];
   const RoleIcon = ROLE_ICONS[node.role] ?? GitBranch;
@@ -69,7 +74,36 @@ export function NodeCard({ node, run, selected, onSelect, onRetry }) {
       role="button"
       tabIndex={0}
       aria-label={`${node.title}，${status.label}`}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("text/chain-node-id")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        const sourceId = event.dataTransfer.getData("text/chain-node-id");
+        if (!sourceId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCompleteConnection(sourceId, node.id);
+      }}
     >
+      <button
+        className="connection-port input"
+        aria-label={`连接到 ${node.title}`}
+        title="拖到这里建立依赖"
+        onClick={(event) => { event.stopPropagation(); if (connecting) onCompleteConnection(connecting, node.id); }}
+      />
+      <button
+        className={`connection-port output ${connecting ? "active" : ""}`}
+        aria-label={`从 ${node.title} 建立依赖`}
+        title="拖到目标节点或点击后选择目标"
+        draggable
+        onClick={(event) => { event.stopPropagation(); onStartConnection(connecting === node.id ? null : node.id); }}
+        onDragStart={(event) => {
+          event.dataTransfer.setData("text/chain-node-id", node.id);
+          event.dataTransfer.effectAllowed = "link";
+          onStartConnection(node.id);
+        }}
+        onDragEnd={() => onStartConnection(null)}
+      />
       <div className="node-card-top">
         <div className={`role-icon tone-${role.tone}`}>
           <RoleIcon size={16} strokeWidth={1.8} />
@@ -142,7 +176,7 @@ export function NodeCard({ node, run, selected, onSelect, onRetry }) {
             <p>暂无日志，节点开始运行后会显示在这里。</p>
           ) : run.logs.map((log, index) => (
             <div key={`${log.time}-${index}`}>
-              <time>{log.time}</time>
+              <time>{formatLogTime(log.time)}</time>
               <span>{log.text}</span>
             </div>
           ))}

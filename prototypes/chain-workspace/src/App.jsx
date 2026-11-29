@@ -1,84 +1,81 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Database, RotateCcw, X } from "lucide-react";
 import { Sidebar } from "./components/Sidebar";
 import { WorkspaceHeader, GoalComposer } from "./components/WorkspaceHeader";
 import { ChainCanvas } from "./components/ChainCanvas";
 import { Inspector } from "./components/Inspector";
 import { RunStatusBar } from "./components/RunStatusBar";
 import { AddNodeDialog, NewChainDialog } from "./components/Dialogs";
-import {
-  CHAIN_PRESETS,
-  PRESETS,
-  ROLES,
-  STAGE_META,
-  createDemoRun,
-  createNodes,
-  createRun,
-  pickPreset,
-} from "./data";
+import { CHAIN_PRESETS, PRESETS, ROLES, createNodes, pickPreset } from "./data";
+import { createChainDefinition, createNodeRun, createRunSnapshot, isoNow } from "./core/models";
+import { ChainRuntime } from "./runtime/chain-runtime";
+import { MockExecutor } from "./runtime/mock-executor";
+import { LocalStorageStorage } from "./runtime/storage";
 
-function orderedStages(nodes) {
-  return [...new Set(nodes.map((node) => node.stage))]
-    .sort((a, b) => STAGE_META[a].order - STAGE_META[b].order);
+function bootRuntime() {
+  try {
+    const runtime = new ChainRuntime({
+      storage: new LocalStorageStorage(window.localStorage),
+      executor: new MockExecutor({ stepDelayMs: 220 }),
+      knownRoles: new Set(Object.keys(ROLES)),
+      maxParallel: 4,
+    });
+    const seeded = runtime.listChains().length === 0;
+    if (seeded) {
+      for (const preset of CHAIN_PRESETS) {
+        const definition = PRESETS[preset.preset];
+        runtime.saveChain(createChainDefinition({
+          id: preset.id,
+          title: preset.title,
+          goal: definition.goal,
+          nodes: createNodes(preset.preset, definition.goal),
+        }));
+      }
+    }
+    runtime.recoverInterruptedRuns();
+    return { runtime, seeded };
+  } catch (error) {
+    return { error };
+  }
 }
 
-function activateStage(run, nodes, stage) {
-  const next = { ...run, nodes: { ...run.nodes }, status: "running" };
-  for (const node of nodes.filter((item) => item.stage === stage)) {
-    next.nodes[node.id] = {
-      status: "running",
-      progress: 8,
-      attempt: next.nodes[node.id]?.attempt ?? 1,
-      elapsed: next.nodes[node.id]?.elapsed ?? 0,
-      logs: [{ time: currentTime(), text: "任务已启动，正在读取上游输出" }],
-    };
-  }
-  return next;
+function relativeTime(value) {
+  const elapsed = Date.now() - new Date(value).getTime();
+  if (elapsed < 60_000) return "刚刚";
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)} 小时前`;
+  return `${Math.floor(elapsed / 86_400_000)} 天前`;
 }
 
-function currentTime() {
-  return new Date().toLocaleTimeString("zh-CN", { hour12: false });
-}
-
-function advanceRun(previous, definitions) {
-  const running = Object.entries(previous.nodes).filter(([, value]) => value.status === "running");
-  if (!running.length) return previous;
-
-  const next = { ...previous, nodes: { ...previous.nodes } };
-  let stageFinished = true;
-  for (const [id, value] of running) {
-    const progress = Math.min(100, value.progress + 22);
-    const logs = [...value.logs];
-    if (progress >= 46 && value.progress < 46) logs.push({ time: currentTime(), text: "已形成中间结果，正在检查输出契约" });
-    if (progress >= 78 && value.progress < 78) logs.push({ time: currentTime(), text: "正在完成验证并整理交付摘要" });
-    next.nodes[id] = { ...value, progress, elapsed: value.elapsed + 2, logs };
-    if (progress < 100) stageFinished = false;
-  }
-
-  if (!stageFinished) return next;
-
-  for (const [id] of running) {
-    next.nodes[id] = { ...next.nodes[id], status: "succeeded", progress: 100, logs: [...next.nodes[id].logs, { time: currentTime(), text: "节点完成，输出已通过结构校验" }] };
-  }
-
-  const firstRunningId = running[0][0];
-  const currentStage = definitions.find((node) => node.id === firstRunningId)?.stage;
-  const stages = orderedStages(definitions);
-  const nextStage = stages[stages.indexOf(currentStage) + 1];
-  if (!nextStage) return { ...next, status: "succeeded" };
-  return activateStage(next, definitions, nextStage);
+function StartupError({ error, onReset }) {
+  return (
+    <main className="startup-error">
+      <div className="startup-error-card">
+        <div className="startup-error-icon"><Database size={22} /></div>
+        <h1>本地链路数据无法读取</h1>
+        <p>{error.message}</p>
+        <p>现有数据没有被覆盖。你可以重置本地原型数据后重新开始。</p>
+        <button className="primary-button" onClick={onReset}>重置本地数据</button>
+      </div>
+    </main>
+  );
 }
 
 export default function App() {
-  const initialGoal = PRESETS.product.goal;
-  const [chains, setChains] = useState(CHAIN_PRESETS);
-  const [activeChainId, setActiveChainId] = useState("launch");
-  const [chainTitle, setChainTitle] = useState("产品发布筹备");
-  const [goal, setGoal] = useState(initialGoal);
-  const [nodes, setNodes] = useState(() => createNodes("product", initialGoal));
-  const [run, setRun] = useState(() => createDemoRun(createNodes("product", initialGoal)));
-  const [selectedNodeId, setSelectedNodeId] = useState("market");
-  const [version, setVersion] = useState(3);
+  const [boot] = useState(bootRuntime);
+  const runtime = boot.runtime;
+  const initialChains = runtime ? runtime.listChains() : [];
+  const initialChain = initialChains[0] ?? null;
+  const [chains, setChains] = useState(initialChains);
+  const [activeChainId, setActiveChainId] = useState(initialChain?.id ?? null);
+  const [chain, setChain] = useState(initialChain);
+  const [run, setRun] = useState(() => {
+    if (!runtime || !initialChain) return null;
+    const latest = runtime.listRuns(initialChain.id)[0];
+    if (latest) return latest;
+    return boot.seeded ? runtime.startRun(initialChain.id, { goal: initialChain.goal }) : null;
+  });
+  const [selectedNodeId, setSelectedNodeId] = useState(initialChain?.nodes.find((node) => node.stage === "execute")?.id ?? initialChain?.nodes[0]?.id ?? null);
   const [dirty, setDirty] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [dialog, setDialog] = useState(null);
@@ -87,9 +84,21 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [connectionSource, setConnectionSource] = useState(null);
+  const [storageError, setStorageError] = useState(null);
   const canvasRef = useRef(null);
 
-  const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? nodes[0];
+  const selectedNode = chain?.nodes.find((node) => node.id === selectedNodeId) ?? chain?.nodes[0] ?? null;
+  const displayRun = useMemo(() => {
+    const base = run?.chainId === chain?.id ? run : createRunSnapshot(chain);
+    return {
+      ...base,
+      nodes: Object.fromEntries(chain.nodes.map((node) => {
+        const nodeRun = base.nodes[node.id] ?? createNodeRun();
+        return [node.id, { ...nodeRun, elapsed: Math.round((nodeRun.usage?.elapsedMs ?? 0) / 1000) }];
+      })),
+    };
+  }, [run, chain]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -97,20 +106,22 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2600);
+    const timer = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
   useEffect(() => {
-    if (run.status !== "running") return;
-    const timer = window.setInterval(() => {
-      setRun((previous) => advanceRun(previous, nodes));
-    }, 1700);
-    return () => window.clearInterval(timer);
-  }, [run.status, nodes]);
+    if (!runtime) return undefined;
+    return runtime.subscribe((event) => {
+      setChains(runtime.listChains());
+      if (event.run) setRun(event.run);
+      if (event.error) setStorageError(event.error);
+    });
+  }, [runtime]);
 
   useEffect(() => {
     function onKeyDown(event) {
+      if (event.key === "Escape") setConnectionSource(null);
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
         setDialog("new");
@@ -124,126 +135,113 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  if (boot.error) {
+    return <StartupError error={boot.error} onReset={() => { window.localStorage.removeItem("chain-workspace:v1"); window.location.reload(); }} />;
+  }
+
   function notify(message) {
     setToast(message);
   }
 
   function saveChain() {
-    setVersion((value) => value + 1);
-    setDirty(false);
-    notify(`已保存为 v${version + 1}`);
+    const next = { ...chain, version: chain.version + 1, updatedAt: isoNow() };
+    try {
+      const saved = runtime.saveChain(next);
+      setChain(saved);
+      setDirty(false);
+      notify(`已保存为 v${saved.version}`);
+    } catch (error) {
+      notify(error.errors?.[0]?.message ?? error.message);
+    }
   }
 
   function startRun() {
-    if (run.status === "paused") {
-      setRun((previous) => ({
-        ...previous,
-        status: "running",
-        nodes: Object.fromEntries(Object.entries(previous.nodes).map(([id, value]) => [id, value.status === "paused" ? { ...value, status: "running" } : value])),
-      }));
-      notify("已继续运行");
-      return;
+    try {
+      if (run?.chainId === chain.id && run.status === "paused") {
+        setRun(runtime.resumeRun(run.id));
+        notify("已继续运行");
+      } else {
+        setRun(runtime.startRun(chain.id, { goal: chain.goal }));
+        notify("链路已启动");
+      }
+    } catch (error) {
+      notify(error.message);
     }
-    const fresh = createRun(nodes);
-    const firstStage = orderedStages(nodes)[0];
-    setRun(firstStage ? activateStage(fresh, nodes, firstStage) : fresh);
-    notify("链路已启动");
   }
 
   function pauseRun() {
-    setRun((previous) => ({
-      ...previous,
-      status: "paused",
-      nodes: Object.fromEntries(Object.entries(previous.nodes).map(([id, value]) => [id, value.status === "running" ? { ...value, status: "paused" } : value])),
-    }));
+    if (!run) return;
+    setRun(runtime.pauseRun(run.id));
     notify("运行已暂停，当前进度已保留");
   }
 
   function cancelRun() {
-    setRun((previous) => ({
-      ...previous,
-      status: "cancelled",
-      nodes: Object.fromEntries(Object.entries(previous.nodes).map(([id, value]) => [id, ["running", "paused"].includes(value.status) ? { ...value, status: "cancelled" } : value])),
-    }));
+    if (!run) return;
+    setRun(runtime.cancelRun(run.id));
     notify("运行已取消");
   }
 
   function retryNode(nodeId) {
-    const downstream = new Set([nodeId]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const node of nodes) {
-        if (!downstream.has(node.id) && node.dependsOn.some((id) => downstream.has(id))) {
-          downstream.add(node.id);
-          changed = true;
-        }
-      }
+    if (!run || run.chainId !== chain.id) {
+      notify("请先启动一次链路，再试运行单个节点");
+      return;
     }
-    setRun((previous) => {
-      const next = { ...previous, nodes: { ...previous.nodes }, status: "running" };
-      for (const id of downstream) {
-        next.nodes[id] = id === nodeId
-          ? { status: "running", progress: 8, attempt: (previous.nodes[id]?.attempt ?? 0) + 1, elapsed: 0, logs: [{ time: currentTime(), text: "正在按最新提示词重新执行" }] }
-          : { status: "pending", progress: 0, attempt: previous.nodes[id]?.attempt ?? 1, elapsed: 0, logs: [] };
-      }
-      return next;
-    });
-    setSelectedNodeId(nodeId);
-    notify("已从当前节点重新运行，下游将依次刷新");
+    try {
+      setRun(runtime.retryNode(run.id, nodeId));
+      setSelectedNodeId(nodeId);
+      notify("已从当前节点重新运行，下游将依次刷新");
+    } catch (error) {
+      notify(error.message);
+    }
   }
 
   function simulateReject() {
-    const reviewer = nodes.find((node) => node.role === "reviewer");
+    const reviewer = chain.nodes.find((node) => node.role === "reviewer");
     if (!reviewer) return;
-    setRun((previous) => ({
-      ...previous,
-      status: "waiting",
-      nodes: {
-        ...previous.nodes,
-        [reviewer.id]: {
-          ...previous.nodes[reviewer.id],
-          status: "failed",
-          progress: 100,
-          logs: [...(previous.nodes[reviewer.id]?.logs ?? []), { time: currentTime(), text: "验收未通过：定价页内容缺失，发布任务负责人不明确" }],
-        },
-      },
-    }));
-    setSelectedNodeId(reviewer.id);
-    notify("已模拟验收不通过");
+    runtime.setFailNodes([reviewer.id]);
+    if (!run || !["succeeded", "failed", "waiting", "cancelled"].includes(run.status)) {
+      notify("已设置Mock验收失败，将在下次执行验收节点时生效");
+      return;
+    }
+    try {
+      setRun(runtime.retryNode(run.id, reviewer.id));
+      setSelectedNodeId(reviewer.id);
+      notify("正在模拟验收不通过");
+    } catch (error) {
+      notify(error.message);
+    }
   }
 
   function confirmReview() {
-    const reviewer = nodes.find((node) => node.role === "reviewer");
-    const deliverStage = orderedStages(nodes).at(-1);
-    setRun((previous) => {
-      const next = {
-        ...previous,
-        status: "running",
-        nodes: {
-          ...previous.nodes,
-          ...(reviewer ? { [reviewer.id]: { ...previous.nodes[reviewer.id], status: "succeeded", progress: 100 } } : {}),
-        },
-      };
-      return deliverStage ? activateStage(next, nodes, deliverStage) : next;
-    });
+    if (!run) return;
+    setRun(runtime.confirmReview(run.id));
     notify("已人工确认通过，继续交付");
   }
 
+  function rework() {
+    const reviewer = chain.nodes.find((node) => node.role === "reviewer");
+    const target = chain.nodes.find((node) => node.role === "writer")
+      ?? chain.nodes.find((node) => node.role === "researcher")
+      ?? chain.nodes.find((node) => node.id === reviewer?.dependsOn[0])
+      ?? chain.nodes[0];
+    if (!target) return;
+    runtime.setFailNodes([]);
+    retryNode(target.id);
+  }
+
   function saveNode(nextNode) {
-    setNodes((current) => current.map((node) => node.id === nextNode.id ? nextNode : node));
+    setChain((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === nextNode.id ? nextNode : node) }));
     setDirty(true);
     notify("节点修改已应用，保存链路后生成新版本");
   }
 
   function deleteNode(nodeId) {
     if (!window.confirm("删除这个节点？依赖它的下游节点会断开连接。")) return;
-    const remaining = nodes.filter((node) => node.id !== nodeId).map((node) => ({ ...node, dependsOn: node.dependsOn.filter((id) => id !== nodeId) }));
-    setNodes(remaining);
-    setRun(createRun(remaining));
-    setSelectedNodeId(remaining[0]?.id ?? null);
+    const nodes = chain.nodes.filter((node) => node.id !== nodeId).map((node) => ({ ...node, dependsOn: node.dependsOn.filter((id) => id !== nodeId) }));
+    setChain((current) => ({ ...current, nodes }));
+    setSelectedNodeId(nodes[0]?.id ?? null);
     setDirty(true);
-    notify("节点已删除");
+    notify("节点已删除，保存链路后生效");
   }
 
   function addNode(input) {
@@ -262,68 +260,98 @@ export default function App() {
       timeout: 180,
       retries: 1,
     };
-    const next = [...nodes, node];
-    setNodes(next);
-    setRun(createRun(next));
+    setChain((current) => ({ ...current, nodes: [...current.nodes, node] }));
     setSelectedNodeId(id);
     setDirty(true);
     setDialog(null);
     notify("节点已添加，可在右侧编辑提示词");
   }
 
+  function connectNodes(sourceId, targetId) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const target = chain.nodes.find((node) => node.id === targetId);
+    if (target.dependsOn.includes(sourceId)) {
+      notify("这两个节点已经存在依赖");
+      setConnectionSource(null);
+      return;
+    }
+    const next = {
+      ...chain,
+      version: chain.version + 1,
+      updatedAt: isoNow(),
+      nodes: chain.nodes.map((node) => node.id === targetId ? { ...node, dependsOn: [...node.dependsOn, sourceId] } : node),
+    };
+    try {
+      const saved = runtime.saveChain(next);
+      setChain(saved);
+      setDirty(false);
+      setConnectionSource(null);
+      notify(`已建立依赖：${chain.nodes.find((node) => node.id === sourceId)?.title} → ${target.title}`);
+    } catch (error) {
+      notify(error.errors?.[0]?.message ?? error.message);
+      setConnectionSource(null);
+    }
+  }
+
   function generateChain(nextGoal, createNew = false) {
     setGenerating(true);
     window.setTimeout(() => {
-      const preset = pickPreset(nextGoal);
-      const nextNodes = createNodes(preset, nextGoal);
-      const title = createNew ? nextGoal.slice(0, 18) : chainTitle;
-      setGoal(nextGoal);
-      setNodes(nextNodes);
-      setRun(createRun(nextNodes));
-      setSelectedNodeId(nextNodes[0]?.id ?? null);
-      setVersion(createNew ? 1 : version + 1);
-      setDirty(false);
-      setGenerating(false);
-      if (createNew) {
-        const id = `chain-${Date.now()}`;
-        setChains((current) => [{ id, title, preset, updated: "刚刚" }, ...current]);
-        setActiveChainId(id);
-        setChainTitle(title);
+      try {
+        const preset = pickPreset(nextGoal);
+        const definition = createChainDefinition({
+          id: createNew ? undefined : chain.id,
+          title: createNew ? nextGoal.slice(0, 18) : chain.title,
+          goal: nextGoal,
+          nodes: createNodes(preset, nextGoal),
+          version: createNew ? 1 : chain.version + 1,
+          createdAt: createNew ? undefined : chain.createdAt,
+        });
+        const saved = runtime.saveChain(definition);
+        setChains(runtime.listChains());
+        setActiveChainId(saved.id);
+        setChain(saved);
+        setRun(null);
+        setSelectedNodeId(saved.nodes[0]?.id ?? null);
+        setDirty(false);
+        setGenerating(false);
         setDialog(null);
+        notify(`已生成 ${saved.nodes.length} 个节点，可逐项调整后运行`);
+      } catch (error) {
+        setGenerating(false);
+        notify(error.message);
       }
-      notify(`已生成 ${nextNodes.length} 个节点，可逐项调整后运行`);
-    }, 850);
+    }, 550);
   }
 
-  function selectChain(chain) {
-    const preset = PRESETS[chain.preset] ?? PRESETS.product;
-    const nextNodes = createNodes(chain.preset, preset.goal);
-    setActiveChainId(chain.id);
-    setChainTitle(chain.title);
-    setGoal(preset.goal);
-    setNodes(nextNodes);
-    setRun(createDemoRun(nextNodes));
-    setSelectedNodeId(nextNodes.find((node) => node.stage === "execute")?.id ?? nextNodes[0]?.id);
-    setVersion(3);
+  function selectChain(nextChain) {
+    const stored = runtime.getChain(nextChain.id);
+    if (!stored) return;
+    setActiveChainId(stored.id);
+    setChain(stored);
+    setRun(runtime.listRuns(stored.id)[0] ?? null);
+    setSelectedNodeId(stored.nodes.find((node) => node.stage === "execute")?.id ?? stored.nodes[0]?.id ?? null);
     setDirty(false);
     setSidebarOpen(false);
+    setConnectionSource(null);
   }
 
   function exportChain() {
-    const payload = JSON.stringify({ title: chainTitle, goal, version, nodes }, null, 2);
+    const payload = JSON.stringify(chain, null, 2);
     const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `${chainTitle}.chain.json`;
+    anchor.download = `${chain.title}.chain.json`;
     anchor.click();
     URL.revokeObjectURL(url);
     notify("链路定义已导出");
   }
 
+  const sidebarChains = chains.map((item) => ({ ...item, updated: relativeTime(item.updatedAt) }));
+
   return (
     <div className={`app-shell ${inspectorOpen ? "" : "inspector-closed"}`}>
       <Sidebar
-        chains={chains}
+        chains={sidebarChains}
         activeChain={activeChainId}
         onSelectChain={selectChain}
         onNewChain={() => setDialog("new")}
@@ -334,10 +362,10 @@ export default function App() {
 
       <main className="workspace-main">
         <WorkspaceHeader
-          title={chainTitle}
-          version={version}
+          title={chain.title}
+          version={chain.version}
           dirty={dirty}
-          runStatus={run.status}
+          runStatus={displayRun.status}
           onSave={saveChain}
           onRun={startRun}
           onPause={pauseRun}
@@ -347,30 +375,48 @@ export default function App() {
           onToggleInspector={() => setInspectorOpen((value) => !value)}
         />
 
+        {storageError && (
+          <div className="storage-error" role="alert">
+            <AlertCircle size={14} />
+            <span>本地保存失败：{storageError.message}</span>
+            <button onClick={() => setStorageError(null)} aria-label="关闭保存错误"><X size={13} /></button>
+          </div>
+        )}
+
         <div className="workspace-body">
           <section className="chain-main">
-            <GoalComposer goal={goal} onChange={setGoal} onGenerate={() => generateChain(goal)} generating={generating} />
-            {run.status === "waiting" && (
+            <GoalComposer
+              goal={chain.goal}
+              onChange={(goal) => { setChain((current) => ({ ...current, goal })); setDirty(true); }}
+              onGenerate={() => generateChain(chain.goal)}
+              generating={generating}
+            />
+            {displayRun.status === "waiting" && (
               <div className="review-banner" role="alert">
                 <AlertCircle size={16} />
                 <div>
                   <strong>验收未通过</strong>
-                  <span>定价页内容缺失，发布任务负责人不明确。可以选择返工或人工确认。</span>
+                  <span>{displayRun.nodes[displayRun.waitingNodeId]?.error?.message ?? "验收节点要求返工"}</span>
                 </div>
-                <button className="secondary-button" onClick={() => retryNode(nodes.find((node) => node.role === "writer")?.id)}><RotateCcw size={13} />返工并重试</button>
+                <button className="secondary-button" onClick={rework}><RotateCcw size={13} />返工并重试</button>
                 <button className="primary-button" onClick={confirmReview}><CheckCircle2 size={13} />人工确认通过</button>
-                <button className="icon-button" onClick={() => setRun((previous) => ({ ...previous, status: "paused" }))} aria-label="关闭验收提示"><X size={14} /></button>
               </div>
             )}
             <ChainCanvas
-              nodes={nodes}
-              run={run}
+              nodes={chain.nodes}
+              run={displayRun}
               selectedNodeId={selectedNode?.id}
-              onSelectNode={setSelectedNodeId}
+              onSelectNode={(nodeId) => {
+                if (connectionSource && connectionSource !== nodeId) connectNodes(connectionSource, nodeId);
+                else setSelectedNodeId(nodeId);
+              }}
               onRetryNode={retryNode}
               onAddNode={() => setDialog("add")}
               follow={follow}
               onToggleFollow={() => setFollow((value) => !value)}
+              connectionSource={connectionSource}
+              onStartConnection={setConnectionSource}
+              onCompleteConnection={connectNodes}
               canvasRef={canvasRef}
             />
           </section>
@@ -378,8 +424,8 @@ export default function App() {
           {inspectorOpen && selectedNode && (
             <Inspector
               node={selectedNode}
-              nodes={nodes}
-              run={run.nodes[selectedNode.id] ?? { status: "pending" }}
+              nodes={chain.nodes}
+              run={displayRun.nodes[selectedNode.id]}
               onClose={() => setInspectorOpen(false)}
               onSave={saveNode}
               onDelete={deleteNode}
@@ -389,11 +435,11 @@ export default function App() {
           )}
         </div>
 
-        <RunStatusBar nodes={nodes} run={run} />
+        <RunStatusBar nodes={chain.nodes} run={displayRun} />
       </main>
 
       {dialog === "new" && <NewChainDialog onClose={() => setDialog(null)} onCreate={(value) => generateChain(value, true)} />}
-      {dialog === "add" && <AddNodeDialog nodes={nodes} onClose={() => setDialog(null)} onAdd={addNode} />}
+      {dialog === "add" && <AddNodeDialog nodes={chain.nodes} onClose={() => setDialog(null)} onAdd={addNode} />}
       {toast && <div className="toast" role="status"><CheckCircle2 size={15} />{toast}</div>}
     </div>
   );

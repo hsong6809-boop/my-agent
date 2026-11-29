@@ -31,7 +31,9 @@ export function parseNodeOutput(output) {
   if (output && typeof output === "object") return output;
   if (typeof output !== "string") throw new Error("节点输出必须是对象或 JSON 字符串");
   try {
-    return JSON.parse(output);
+    const parsed = JSON.parse(output);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("节点输出必须是JSON对象");
+    return parsed;
   } catch {
     const error = new Error("节点输出不是合法 JSON");
     error.code = "INVALID_NODE_OUTPUT";

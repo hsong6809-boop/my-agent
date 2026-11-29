@@ -3,7 +3,6 @@ import {
   Download,
   GitBranch,
   Menu,
-  MoreHorizontal,
   PanelRight,
   Pause,
   Play,
@@ -61,7 +60,6 @@ export function WorkspaceHeader({
           <button className="icon-button cancel-button" onClick={onCancel} aria-label="取消运行" title="取消运行"><Square size={14} /></button>
         )}
         <button className="primary-button run-button" onClick={primaryAction.onClick}><ActionIcon size={14} />{primaryAction.label}</button>
-        <button className="icon-button more-button" aria-label="更多操作"><MoreHorizontal size={17} /></button>
         <button className="icon-button inspector-toggle" onClick={onToggleInspector} aria-label="切换节点检查器"><PanelRight size={16} /></button>
       </div>
     </header>

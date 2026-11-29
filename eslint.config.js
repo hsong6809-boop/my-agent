@@ -7,6 +7,7 @@ module.exports = [
     ignores: [
       "node_modules/**",
       "src/renderer/dist/**",
+      "prototypes/**/dist/**",
       "release/**",
       "release-tmp/**",
       ".worktrees/**",
@@ -51,7 +52,7 @@ module.exports = [
     },
   },
   {
-    files: ["src/renderer/**/*.{ts,tsx}", "vite.config.ts", "vitest.config.ts"],
+    files: ["src/renderer/**/*.{ts,tsx}", "prototypes/**/*.{js,jsx}", "vite.config.ts", "vitest.config.ts"],
     languageOptions: { globals: globals.browser },
   },
   {

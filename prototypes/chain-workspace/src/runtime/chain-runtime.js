@@ -82,6 +82,13 @@ export class ChainRuntime {
   startRun(chainId, input = {}) {
     const chain = this.getChain(chainId);
     if (!chain) throw new Error(`链路不存在: ${chainId}`);
+    const validation = validateChain(chain, { knownRoles: this.knownRoles, maxParallel: this.maxParallel });
+    if (!validation.valid) {
+      const error = new Error(validation.errors[0].message);
+      error.code = "CHAIN_VALIDATION_FAILED";
+      error.errors = validation.errors;
+      throw error;
+    }
     const active = this.document.runs.find((run) => run.chainId === chainId && ["running", "paused", "waiting"].includes(run.status));
     if (active) throw new Error(`链路已有活动运行: ${active.id}`);
     const run = createRunSnapshot(chain, input);
@@ -202,6 +209,26 @@ export class ChainRuntime {
 
   setFailNodes(nodeIds) {
     if (typeof this.executor.setFailNodes === "function") this.executor.setFailNodes(nodeIds);
+  }
+
+  recoverInterruptedRuns() {
+    let changed = false;
+    for (const run of this.document.runs) {
+      if (run.status !== "running") continue;
+      run.status = "paused";
+      run.updatedAt = isoNow();
+      for (const node of run.chainSnapshot.nodes) {
+        if (run.nodes[node.id].status === "running") {
+          run.nodes[node.id].status = "paused";
+          run.nodes[node.id].executionId = null;
+        }
+      }
+      changed = true;
+    }
+    if (changed) {
+      this._persist();
+      this._publish("run.recovered", null);
+    }
   }
 
   resetStorage() {

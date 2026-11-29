@@ -464,6 +464,37 @@ button:disabled {
   grid-template-rows: 58px minmax(0, 1fr) 45px;
 }
 
+.workspace-main:has(.storage-error) {
+  grid-template-rows: 58px auto minmax(0, 1fr) 45px;
+}
+
+.storage-error {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-bottom: 1px solid color-mix(in oklch, var(--red) 25%, var(--border));
+  background: var(--red-soft);
+  padding: 7px 18px;
+  color: var(--red);
+  font-size: 10.5px;
+}
+
+.storage-error span {
+  flex: 1;
+}
+
+.storage-error button {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
 .workspace-header {
   display: flex;
   align-items: center;
@@ -801,6 +832,39 @@ button:disabled {
   color: var(--brand);
 }
 
+.canvas-toolbar-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.connection-hint {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--brand-soft);
+  padding: 4px 7px;
+  color: var(--brand);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-hint button {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .canvas-scroll {
   min-height: 0;
   flex: 1;
@@ -968,7 +1032,7 @@ button:disabled {
 
 .node-card {
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface);
@@ -995,6 +1059,43 @@ button:disabled {
   width: 2px;
   background: var(--brand);
   content: "";
+}
+
+.connection-port {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0;
+  padding: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+
+.connection-port.input {
+  left: -6px;
+  background: var(--text-faint);
+}
+
+.connection-port.output {
+  right: -6px;
+  cursor: crosshair;
+}
+
+.node-card:hover .connection-port,
+.node-card.selected .connection-port,
+.connection-port.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.connection-port:hover {
+  transform: translateY(-50%) scale(1.25);
 }
 
 .node-card-top {
@@ -1236,6 +1337,7 @@ button:disabled {
 
 .node-logs {
   margin: 0 -12px;
+  border-radius: 0 0 8px 8px;
   border-top: 1px solid var(--border);
   background: var(--terminal);
   padding: 9px 12px 10px;
@@ -1793,6 +1895,51 @@ button:disabled {
 .prototype-note {
   border-left: 1px solid var(--border);
   padding-left: 14px;
+}
+
+.startup-error {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  background: var(--bg);
+  padding: 24px;
+}
+
+.startup-error-card {
+  width: min(440px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 26px;
+  text-align: center;
+}
+
+.startup-error-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 14px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.startup-error h1 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.startup-error p {
+  margin: 9px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.startup-error .primary-button {
+  margin-top: 18px;
 }
 
 .dialog-backdrop {

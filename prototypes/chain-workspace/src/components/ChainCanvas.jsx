@@ -12,6 +12,9 @@ export function ChainCanvas({
   onAddNode,
   follow,
   onToggleFollow,
+  connectionSource,
+  onStartConnection,
+  onCompleteConnection,
   canvasRef,
 }) {
   const stageKeys = [...new Set(nodes.map((node) => node.stage))]
@@ -42,10 +45,18 @@ export function ChainCanvas({
           <span>执行链路</span>
           <span className="caption-count">{nodes.length} 个节点</span>
         </div>
-        <button className={`follow-button ${follow ? "active" : ""}`} onClick={onToggleFollow}>
-          <ChevronsDown size={13} />
-          跟随运行
-        </button>
+        <div className="canvas-toolbar-actions">
+          {connectionSource && (
+            <span className="connection-hint">
+              正在从「{nodes.find((node) => node.id === connectionSource)?.title}」连线，点击或拖到目标节点
+              <button onClick={() => onStartConnection(null)}>取消</button>
+            </span>
+          )}
+          <button className={`follow-button ${follow ? "active" : ""}`} onClick={onToggleFollow}>
+            <ChevronsDown size={13} />
+            跟随运行
+          </button>
+        </div>
       </div>
       <div className="canvas-scroll" ref={canvasRef}>
       <div className="chain-canvas">
@@ -77,8 +88,11 @@ export function ChainCanvas({
                         node={node}
                         run={run.nodes[node.id] ?? { status: "pending", progress: 0, logs: [], elapsed: 0, attempt: 1 }}
                         selected={selectedNodeId === node.id}
+                        connecting={connectionSource === node.id}
                         onSelect={onSelectNode}
                         onRetry={onRetryNode}
+                        onStartConnection={onStartConnection}
+                        onCompleteConnection={onCompleteConnection}
                       />
                     </div>
                   ))}
