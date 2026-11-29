@@ -1,5 +1,9 @@
+import Ajv from "ajv";
+
 const VARIABLE_PATTERN = /{{\s*([^{}]+?)\s*}}/g;
 const ALLOWED_PATTERN = /^(?:input\.goal|upstream\.([A-Za-z0-9_-]+)\.output)$/;
+const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true });
+const schemaValidators = new Map();
 
 function stringifyOutput(value) {
   if (value == null) return "";
@@ -28,15 +32,43 @@ export function compilePrompt(prompt, { goal = "", upstream = {} } = {}) {
 }
 
 export function parseNodeOutput(output) {
-  if (output && typeof output === "object") return output;
-  if (typeof output !== "string") throw new Error("节点输出必须是对象或 JSON 字符串");
-  try {
-    const parsed = JSON.parse(output);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("节点输出必须是JSON对象");
-    return parsed;
-  } catch {
-    const error = new Error("节点输出不是合法 JSON");
+  if (output && typeof output === "object" && !Array.isArray(output)) return output;
+  if (typeof output !== "string") {
+    const error = new Error("节点输出必须是 JSON 对象");
     error.code = "INVALID_NODE_OUTPUT";
     throw error;
   }
+  try {
+    const parsed = JSON.parse(output);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("节点输出必须是 JSON 对象");
+    return parsed;
+  } catch {
+    const error = new Error("节点输出不是合法 JSON 对象");
+    error.code = "INVALID_NODE_OUTPUT";
+    throw error;
+  }
+}
+
+export function validateNodeOutput(output, schema) {
+  const parsed = parseNodeOutput(output);
+  if (!schema) return parsed;
+  let validate = schemaValidators.get(schema);
+  if (!validate) {
+    try {
+      const schemaObject = typeof schema === "string" ? JSON.parse(schema) : schema;
+      validate = ajv.compile(schemaObject);
+      schemaValidators.set(schema, validate);
+    } catch (cause) {
+      const error = new Error(`输出契约不是合法 JSON Schema: ${cause.message}`);
+      error.code = "INVALID_OUTPUT_SCHEMA";
+      throw error;
+    }
+  }
+  if (!validate(parsed)) {
+    const error = new Error(`输出不符合契约: ${ajv.errorsText(validate.errors)}`);
+    error.code = "OUTPUT_SCHEMA_FAILED";
+    error.details = validate.errors;
+    throw error;
+  }
+  return parsed;
 }

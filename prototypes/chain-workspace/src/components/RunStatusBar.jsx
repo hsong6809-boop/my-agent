@@ -5,7 +5,8 @@ export function RunStatusBar({ nodes, run }) {
   const running = nodes.filter((node) => run.nodes[node.id]?.status === "running").length;
   const percent = nodes.length ? Math.round((completed / nodes.length) * 100) : 0;
   const elapsed = Object.values(run.nodes).reduce((total, node) => total + (node.elapsed ?? 0), 0);
-  const cost = (elapsed * 0.0008).toFixed(3);
+  const tokens = Object.values(run.nodes).reduce((total, node) => total + (node.usage?.tokens ?? 0), 0);
+  const cost = Object.values(run.nodes).reduce((total, node) => total + (node.usage?.costUsd ?? 0), 0).toFixed(3);
 
   return (
     <footer className="run-status-bar">
@@ -20,7 +21,7 @@ export function RunStatusBar({ nodes, run }) {
       </div>
       <div className="run-metrics">
         <span><Clock3 size={13} />{Math.floor(elapsed / 60)}m {elapsed % 60}s</span>
-        <span><Cpu size={13} />模拟 12.4k tokens</span>
+        <span><Cpu size={13} />Mock · {tokens} tokens</span>
         <span><CircleDollarSign size={13} />${cost}</span>
         <span><Bot size={13} />{nodes.length} 个 Agent</span>
       </div>

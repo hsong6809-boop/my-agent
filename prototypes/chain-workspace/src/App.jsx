@@ -220,9 +220,9 @@ export default function App() {
 
   function rework() {
     const reviewer = chain.nodes.find((node) => node.role === "reviewer");
-    const target = chain.nodes.find((node) => node.role === "writer")
+    const target = chain.nodes.find((node) => node.id === reviewer?.dependsOn[0])
+      ?? chain.nodes.find((node) => node.role === "writer")
       ?? chain.nodes.find((node) => node.role === "researcher")
-      ?? chain.nodes.find((node) => node.id === reviewer?.dependsOn[0])
       ?? chain.nodes[0];
     if (!target) return;
     runtime.setFailNodes([]);
@@ -352,6 +352,7 @@ export default function App() {
     <div className={`app-shell ${inspectorOpen ? "" : "inspector-closed"}`}>
       <Sidebar
         chains={sidebarChains}
+        runs={runtime.listRuns().slice(0, 3)}
         activeChain={activeChainId}
         onSelectChain={selectChain}
         onNewChain={() => setDialog("new")}

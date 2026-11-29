@@ -9,8 +9,19 @@ import {
   Sun,
 } from "lucide-react";
 
+const RUN_LABELS = {
+  idle: "待运行",
+  running: "运行中",
+  paused: "已暂停",
+  waiting: "待返工",
+  succeeded: "通过",
+  failed: "失败",
+  cancelled: "已停止",
+};
+
 export function Sidebar({
   chains,
+  runs,
   activeChain,
   onSelectChain,
   onNewChain,
@@ -68,28 +79,17 @@ export function Sidebar({
             <ChevronDown size={14} />
           </button>
         </div>
-        <button className="history-item">
-          <span className="history-status success"><Clock3 size={12} /></span>
-          <span>
-            <strong>产品发布筹备</strong>
-            <small>今天 14:18 · 6 个节点</small>
-          </span>
-          <span className="history-result">通过</span>
-        </button>
-        <button className="history-item">
-          <span className="history-status failed"><Clock3 size={12} /></span>
-          <span>
-            <strong>代码变更审查</strong>
-            <small>昨天 22:06 · 验收未通过</small>
-          </span>
-        </button>
-        <button className="history-item">
-          <span className="history-status neutral"><Clock3 size={12} /></span>
-          <span>
-            <strong>公众号文章生产</strong>
-            <small>3 天前 · 已手动停止</small>
-          </span>
-        </button>
+        {runs.slice(0, 3).map((run) => (
+          <button className="history-item" key={run.id}>
+            <span className={`history-status ${run.status === "succeeded" ? "success" : run.status === "failed" ? "failed" : "neutral"}`}><Clock3 size={12} /></span>
+            <span>
+              <strong>{run.chainSnapshot.title}</strong>
+              <small>{new Date(run.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {Object.keys(run.nodes).length} 个节点</small>
+            </span>
+            <span className="history-result">{RUN_LABELS[run.status] ?? run.status}</span>
+          </button>
+        ))}
+        {runs.length === 0 && <p className="history-empty">运行后会在这里留下记录</p>}
       </div>
 
       <div className="sidebar-footer">

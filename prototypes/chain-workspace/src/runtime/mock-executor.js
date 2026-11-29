@@ -59,6 +59,7 @@ export class MockExecutor {
       promptPreview: prompt.slice(0, 160),
       artifacts: [`${node.id}.json`],
       verification: { status: "passed", commands: [] },
+      ...(node.role === "reviewer" ? { passed: true, issues: [], reworkNode: null } : {}),
     };
   }
 }

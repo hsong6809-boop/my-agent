@@ -1,5 +1,5 @@
-import { clone, createId, createRunSnapshot, isoNow, TERMINAL_NODE_STATUSES } from "../core/models";
-import { compilePrompt, parseNodeOutput } from "../core/prompt";
+import { clone, createId, createRunSnapshot, isoNow } from "../core/models";
+import { compilePrompt, validateNodeOutput } from "../core/prompt";
 import { downstreamNodeIds, validateChain } from "../core/validation";
 import { createEmptyDocument } from "./storage";
 
@@ -160,9 +160,24 @@ export class ChainRuntime {
     const run = this._mutableRun(runId);
     const node = run.chainSnapshot.nodes.find((item) => item.id === nodeId);
     if (!node) throw new Error(`节点不存在: ${nodeId}`);
-    if (!["failed", "cancelled", "paused", "succeeded"].includes(run.nodes[nodeId].status) && run.status !== "waiting") {
-      throw new Error("只能重试失败、取消、暂停或已完成的节点");
+    if (["running", "paused"].includes(run.status)) throw new Error("当前链路仍在运行，请先暂停或取消后再重试");
+    if (!["failed", "cancelled", "succeeded"].includes(run.nodes[nodeId].status) && run.status !== "waiting") {
+      throw new Error("只能重试失败、取消或已完成的节点");
     }
+
+    for (const [key, controller] of this.controllers) {
+      if (key.startsWith(`${runId}:`)) controller.abort();
+    }
+    if (run.status === "cancelled") {
+      for (const nodeRun of Object.values(run.nodes)) {
+        if (nodeRun.status === "cancelled") {
+          nodeRun.status = "pending";
+          nodeRun.executionId = null;
+          nodeRun.finishedAt = null;
+        }
+      }
+    }
+
     const affected = downstreamNodeIds(run.chainSnapshot, nodeId);
     for (const id of affected) {
       const previous = run.nodes[id];
@@ -269,6 +284,15 @@ export class ChainRuntime {
     const controller = new AbortController();
     const executionId = createId("execution");
     const key = `${runId}:${executionId}`;
+    let timedOut = false;
+    let rejectTimeout;
+    const timeoutMs = Math.max(1, Number(node.timeout) || 180) * 1000;
+    const timeoutPromise = new Promise((_, reject) => { rejectTimeout = reject; });
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      rejectTimeout(Object.assign(new Error(`节点执行超时: ${node.timeout}s`), { code: "NODE_TIMEOUT" }));
+    }, timeoutMs);
     this.controllers.set(key, controller);
     nodeRun.executionId = executionId;
     nodeRun.status = "running";
@@ -282,7 +306,7 @@ export class ChainRuntime {
     const upstream = Object.fromEntries(node.dependsOn.map((id) => [id, run.nodes[id]?.output]));
     try {
       const prompt = compilePrompt(node.prompt, { goal: run.input.goal ?? run.chainSnapshot.goal, upstream });
-      const result = await this.executor.execute({
+      const execution = this.executor.execute({
         node,
         prompt,
         upstream,
@@ -293,7 +317,13 @@ export class ChainRuntime {
           if (current.nodes[node.id].executionId === executionId) this._onExecutorEvent(runId, node.id, event);
         },
       });
-      const output = parseNodeOutput(result);
+      const result = await Promise.race([execution, timeoutPromise]);
+      const output = validateNodeOutput(result, node.outputSchema);
+      if (node.role === "reviewer" && output.passed === false) {
+        const error = new Error(output.issues?.length ? `验收未通过: ${output.issues.join("；")}` : "验收未通过");
+        error.code = "REVIEW_REJECTED";
+        throw error;
+      }
       const current = this._mutableRun(runId);
       if (current.nodes[node.id].executionId !== executionId || current.status === "cancelled") return;
       const finished = current.nodes[node.id];
@@ -304,11 +334,12 @@ export class ChainRuntime {
       finished.finishedAt = isoNow();
       finished.usage.elapsedMs = Date.now() - new Date(finished.startedAt).getTime();
       current.updatedAt = finished.finishedAt;
-      this._log(current, node, "节点完成，输出已通过 JSON 校验");
+      this._log(current, node, "节点完成，输出已通过契约校验");
       this._persist();
       this._publish("node.succeeded", current);
       this._pump(runId);
-    } catch (error) {
+    } catch (cause) {
+      const error = timedOut ? Object.assign(new Error(`节点执行超时: ${node.timeout}s`), { code: "NODE_TIMEOUT" }) : cause;
       const current = this._mutableRun(runId);
       const finished = current.nodes[node.id];
       if (finished.executionId !== executionId) return;
@@ -325,17 +356,29 @@ export class ChainRuntime {
         current.status = "waiting";
         current.waitingNodeId = node.id;
         this._log(current, node, `验收未通过: ${error.message}`);
+      } else if (finished.attempt <= Number(node.retries ?? 0)) {
+        finished.status = "pending";
+        finished.progress = 0;
+        finished.attempt += 1;
+        finished.executionId = null;
+        finished.error = null;
+        finished.finishedAt = null;
+        current.status = "running";
+        current.finishedAt = null;
+        this._log(current, node, `节点失败，准备第 ${finished.attempt} 次尝试: ${error.message}`);
+        setTimeout(() => this._pump(runId), 200);
       } else {
         finished.status = "failed";
         current.status = "failed";
         current.finishedAt = isoNow();
         this._log(current, node, `节点失败: ${error.message}`);
       }
-      current.updatedAt = finished.finishedAt;
+      current.updatedAt = finished.finishedAt ?? isoNow();
       this._persist();
       this._publish(finished.status === "failed" ? "node.failed" : "node.updated", current);
       if (current.status === "failed") this._publish("run.failed", current);
     } finally {
+      clearTimeout(timeout);
       if (this.controllers.get(key) === controller) this.controllers.delete(key);
     }
   }
@@ -354,8 +397,10 @@ export class ChainRuntime {
     const statuses = Object.values(run.nodes).map((node) => node.status);
     if (statuses.some((status) => status === "failed")) {
       run.status = "failed";
-    } else if (statuses.every((status) => TERMINAL_NODE_STATUSES.has(status))) {
+    } else if (statuses.every((status) => status === "succeeded" || status === "skipped")) {
       run.status = "succeeded";
+    } else if (statuses.includes("cancelled")) {
+      run.status = "cancelled";
     } else {
       run.status = "failed";
       run.error = { code: "CHAIN_DEADLOCK", message: "没有可执行节点，链路无法继续" };

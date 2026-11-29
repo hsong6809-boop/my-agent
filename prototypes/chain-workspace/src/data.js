@@ -261,63 +261,36 @@ export function pickPreset(goal = "") {
   return "product";
 }
 
+const OBJECT_OUTPUT_SCHEMA = {
+  type: "object",
+  required: ["summary"],
+  properties: { summary: { type: "string" } },
+  additionalProperties: true,
+};
+
+const REVIEW_OUTPUT_SCHEMA = {
+  type: "object",
+  required: ["passed", "issues"],
+  properties: {
+    passed: { type: "boolean" },
+    issues: { type: "array", items: { type: "string" } },
+    reworkNode: { type: ["string", "null"] },
+  },
+  additionalProperties: true,
+};
+
 export function createNodes(presetKey, _goal) {
   const preset = PRESETS[presetKey] ?? PRESETS.product;
   return preset.nodes.map((node) => ({
     ...node,
     title: node.title,
     prompt: node.prompt,
+    outputSchema: JSON.stringify(node.role === "reviewer" ? REVIEW_OUTPUT_SCHEMA : OBJECT_OUTPUT_SCHEMA, null, 2),
     model: ROLES[node.role].model,
     tools: [...ROLES[node.role].tools],
     timeout: 180,
     retries: 1,
   }));
-}
-
-function emptyRunNode() {
-  return {
-    status: "pending",
-    progress: 0,
-    attempt: 1,
-    logs: [],
-    elapsed: 0,
-  };
-}
-
-export function createRun(nodes) {
-  return {
-    status: "idle",
-    nodes: Object.fromEntries(nodes.map((node) => [node.id, emptyRunNode()])),
-  };
-}
-
-export function createDemoRun(nodes) {
-  const run = createRun(nodes);
-  const plan = run.nodes.goal;
-  plan.status = "succeeded";
-  plan.progress = 100;
-  plan.elapsed = 18;
-  plan.logs = [
-    { time: "14:32:01", text: "已读取目标与项目上下文" },
-    { time: "14:32:06", text: "确定 3 个发布目标和 5 条验收标准" },
-    { time: "14:32:18", text: "规划完成，派发 2 个并行任务" },
-  ];
-
-  for (const id of ["market", "content"]) {
-    const node = run.nodes[id];
-    node.status = "running";
-    node.progress = id === "market" ? 46 : 28;
-    node.elapsed = id === "market" ? 24 : 15;
-    node.logs = [
-      { time: "14:32:20", text: "任务已启动，正在读取上游输出" },
-      {
-        time: "14:32:26",
-        text: id === "market" ? "正在整理竞品定位与定价信息" : "正在生成官网页面与发布文案提纲",
-      },
-    ];
-  }
-  run.status = "running";
-  return run;
 }
 
 export const CHAIN_PRESETS = [

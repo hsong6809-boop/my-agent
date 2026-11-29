@@ -9,18 +9,25 @@ export function validateChain(chain, { knownRoles = null, maxNodes = 24, maxPara
   if (!chain || typeof chain !== "object") return { valid: false, errors: [issue("INVALID_CHAIN", "链路定义必须是对象")] };
   if (typeof chain.title !== "string" || !chain.title.trim()) errors.push(issue("INVALID_TITLE", "链路名称不能为空"));
   if (typeof chain.goal !== "string" || !chain.goal.trim()) errors.push(issue("INVALID_GOAL", "链路目标不能为空"));
+  if (!Number.isInteger(chain.version) || chain.version < 1) errors.push(issue("INVALID_VERSION", "链路版本必须是正整数"));
   if (!Array.isArray(chain.nodes) || chain.nodes.length === 0) errors.push(issue("EMPTY_CHAIN", "链路至少需要一个节点"));
   if (Array.isArray(chain.nodes) && chain.nodes.length > maxNodes) errors.push(issue("TOO_MANY_NODES", `链路最多支持 ${maxNodes} 个节点`));
   if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 4) errors.push(issue("INVALID_CONCURRENCY", "并行上限必须是 1～4 的整数"));
 
-  const nodes = Array.isArray(chain.nodes) ? chain.nodes : [];
+  const rawNodes = Array.isArray(chain.nodes) ? chain.nodes : [];
+  const invalidNodeCount = rawNodes.filter((node) => !node || typeof node !== "object").length;
+  if (invalidNodeCount) errors.push(issue("INVALID_NODE", `${invalidNodeCount} 个节点不是有效对象`));
+  const nodes = rawNodes.filter((node) => node && typeof node === "object");
   const byId = new Map();
   for (const node of nodes) {
     if (!node || typeof node !== "object") {
       errors.push(issue("INVALID_NODE", "节点必须是对象"));
       continue;
     }
-    if (typeof node.id !== "string" || !node.id.trim()) errors.push(issue("INVALID_NODE_ID", "节点 ID 不能为空"));
+    if (typeof node.id !== "string" || !node.id.trim()) {
+      errors.push(issue("INVALID_NODE_ID", "节点 ID 不能为空"));
+      continue;
+    }
     if (byId.has(node.id)) errors.push(issue("DUPLICATE_NODE_ID", `节点 ID 重复: ${node.id}`, node.id));
     byId.set(node.id, node);
     if (knownRoles && !knownRoles.has(node.role)) errors.push(issue("UNKNOWN_ROLE", `未知角色: ${node.role}`, node.id));
@@ -32,6 +39,10 @@ export function validateChain(chain, { knownRoles = null, maxNodes = 24, maxPara
     if (!node || !Array.isArray(node.dependsOn)) continue;
     const seen = new Set();
     for (const dependencyId of node.dependsOn) {
+      if (typeof dependencyId !== "string" || !dependencyId.trim()) {
+        errors.push(issue("INVALID_DEPENDENCY_ID", "依赖节点 ID 必须是非空字符串", node.id));
+        continue;
+      }
       if (dependencyId === node.id) errors.push(issue("SELF_DEPENDENCY", "节点不能依赖自己", node.id));
       if (seen.has(dependencyId)) errors.push(issue("DUPLICATE_DEPENDENCY", `重复依赖: ${dependencyId}`, node.id));
       seen.add(dependencyId);
@@ -55,7 +66,9 @@ export function validateChain(chain, { knownRoles = null, maxNodes = 24, maxPara
     visiting.delete(nodeId);
     visited.add(nodeId);
   };
-  for (const node of nodes) visit(node.id, []);
+  for (const node of nodes) {
+    if (typeof node.id === "string" && node.id) visit(node.id, []);
+  }
 
   const roots = nodes.filter((node) => Array.isArray(node.dependsOn) && node.dependsOn.length === 0);
   const dependedOn = new Set(nodes.flatMap((node) => Array.isArray(node.dependsOn) ? node.dependsOn : []));
@@ -64,21 +77,25 @@ export function validateChain(chain, { knownRoles = null, maxNodes = 24, maxPara
   if (nodes.length && terminals.length === 0) errors.push(issue("NO_TERMINAL", "链路没有出口节点"));
 
   const layers = topologicalLayers(chain);
-  if (layers.some((layer) => layer.length > maxParallel)) {
-    errors.push(issue("PARALLEL_LIMIT", `同一层最多并行 ${maxParallel} 个节点`));
+  const wideLayer = layers.find((layer) => layer.length > maxParallel);
+  if (wideLayer) {
+    errors.push(issue("PARALLEL_LIMIT", `同一层最多并行 ${maxParallel} 个节点`, wideLayer[0]));
   }
 
   return { valid: errors.length === 0, errors };
 }
 
 export function topologicalLayers(chain) {
-  const nodes = Array.isArray(chain?.nodes) ? chain.nodes : [];
+  const nodes = Array.isArray(chain?.nodes) ? chain.nodes.filter((node) => node && typeof node.id === "string" && node.id) : [];
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const remaining = new Set(nodes.map((node) => node.id));
   const completed = new Set();
   const layers = [];
   while (remaining.size) {
-    const layer = nodes.filter((node) => remaining.has(node.id) && node.dependsOn.every((id) => completed.has(id) || !byId.has(id)));
+    const layer = nodes.filter((node) => {
+      const dependencies = Array.isArray(node.dependsOn) ? node.dependsOn : [];
+      return remaining.has(node.id) && dependencies.every((id) => completed.has(id) || !byId.has(id));
+    });
     if (!layer.length) break;
     layers.push(layer.map((node) => node.id));
     for (const node of layer) {
@@ -95,7 +112,8 @@ export function downstreamNodeIds(chain, nodeId) {
   while (changed) {
     changed = false;
     for (const node of chain.nodes) {
-      if (!result.has(node.id) && node.dependsOn.some((id) => result.has(id))) {
+      const dependencies = Array.isArray(node?.dependsOn) ? node.dependsOn : [];
+      if (node?.id && !result.has(node.id) && dependencies.some((id) => result.has(id))) {
         result.add(node.id);
         changed = true;
       }

@@ -8,6 +8,7 @@
     "build": "node ../../node_modules/vite/bin/vite.js build"
   },
   "dependencies": {
+    "ajv": "^8.20.0",
     "lucide-react": "^0.548.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
