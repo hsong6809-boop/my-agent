@@ -46,19 +46,33 @@ function normalizeDocument(value) {
     chainIds.add(chain.id);
   }
 
+  const runIds = new Set();
   for (const [index, run] of value.runs.entries()) {
     const label = run?.id || `第 ${index + 1} 次运行`;
     if (!run || typeof run !== "object") throw new Error(`${label} 不是有效对象`);
+    if (typeof run.id !== "string" || !run.id) throw new Error(`${label} ID 无效`);
+    if (runIds.has(run.id)) throw new Error(`运行 ID 重复: ${run.id}`);
+    runIds.add(run.id);
     if (!chainIds.has(run.chainId)) throw new Error(`${label} 引用了不存在的链路: ${run.chainId}`);
     if (!validateRunStatus(run.status)) throw new Error(`${label} 状态非法: ${run.status}`);
+    if (typeof run.createdAt !== "string" || Number.isNaN(Date.parse(run.createdAt))) throw new Error(`${label} 创建时间无效`);
+    if (typeof run.updatedAt !== "string" || Number.isNaN(Date.parse(run.updatedAt))) throw new Error(`${label} 更新时间无效`);
+    if (!run.input || typeof run.input !== "object" || Array.isArray(run.input)) throw new Error(`${label} 输入格式无效`);
     const validation = validateChain(run.chainSnapshot, { maxParallel: 4 });
     if (!validation.valid) throw new Error(`${label} 快照无效: ${validation.errors[0].message}`);
+    if (run.chainVersion !== run.chainSnapshot.version) throw new Error(`${label} 链路版本与快照不一致`);
     if (!run.nodes || typeof run.nodes !== "object" || Array.isArray(run.nodes)) throw new Error(`${label} 缺少节点运行状态`);
     for (const node of run.chainSnapshot.nodes) {
       const nodeRun = run.nodes[node.id];
       if (!nodeRun || typeof nodeRun !== "object") throw new Error(`${label} 缺少节点 ${node.id} 的运行状态`);
       if (!validateNodeStatus(nodeRun.status)) throw new Error(`${label} 节点 ${node.id} 状态非法: ${nodeRun.status}`);
-      if (!Array.isArray(nodeRun.logs)) throw new Error(`${label} 节点 ${node.id} 日志格式无效`);
+      if (!Number.isFinite(nodeRun.progress) || nodeRun.progress < 0 || nodeRun.progress > 100) throw new Error(`${label} 节点 ${node.id} 进度无效`);
+      if (!Number.isInteger(nodeRun.attempt) || nodeRun.attempt < 1) throw new Error(`${label} 节点 ${node.id} 尝试次数无效`);
+      if (!Array.isArray(nodeRun.logs) || nodeRun.logs.some((log) => !log || typeof log.time !== "string" || typeof log.text !== "string")) throw new Error(`${label} 节点 ${node.id} 日志格式无效`);
+      if (!nodeRun.usage || typeof nodeRun.usage !== "object" || ["elapsedMs", "tokens", "costUsd"].some((key) => !Number.isFinite(nodeRun.usage[key]) || nodeRun.usage[key] < 0)) throw new Error(`${label} 节点 ${node.id} 用量格式无效`);
+      for (const field of ["startedAt", "finishedAt"]) {
+        if (nodeRun[field] != null && (typeof nodeRun[field] !== "string" || Number.isNaN(Date.parse(nodeRun[field])))) throw new Error(`${label} 节点 ${node.id} ${field} 无效`);
+      }
     }
   }
   return document;

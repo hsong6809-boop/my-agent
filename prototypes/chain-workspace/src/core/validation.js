@@ -14,6 +14,8 @@ export function validateChain(chain, { knownRoles = null, maxNodes = 24, maxPara
   if (typeof chain.title !== "string" || !chain.title.trim()) errors.push(issue("INVALID_TITLE", "链路名称不能为空"));
   if (typeof chain.goal !== "string" || !chain.goal.trim()) errors.push(issue("INVALID_GOAL", "链路目标不能为空"));
   if (!Number.isInteger(chain.version) || chain.version < 1) errors.push(issue("INVALID_VERSION", "链路版本必须是正整数"));
+  if (typeof chain.createdAt !== "string" || Number.isNaN(Date.parse(chain.createdAt))) errors.push(issue("INVALID_CREATED_AT", "链路创建时间无效"));
+  if (typeof chain.updatedAt !== "string" || Number.isNaN(Date.parse(chain.updatedAt))) errors.push(issue("INVALID_UPDATED_AT", "链路更新时间无效"));
   if (!Array.isArray(chain.nodes) || chain.nodes.length === 0) errors.push(issue("EMPTY_CHAIN", "链路至少需要一个节点"));
   if (Array.isArray(chain.nodes) && chain.nodes.length > maxNodes) errors.push(issue("TOO_MANY_NODES", `链路最多支持 ${maxNodes} 个节点`));
   if (!Number.isInteger(maxParallel) || maxParallel < 1 || maxParallel > 4) errors.push(issue("INVALID_CONCURRENCY", "并行上限必须是 1～4 的整数"));

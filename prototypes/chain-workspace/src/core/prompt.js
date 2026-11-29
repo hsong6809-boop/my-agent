@@ -53,6 +53,7 @@ export function isValidOutputSchema(schema) {
   if (typeof schema !== "string" || !schema.trim()) return false;
   try {
     const schemaObject = JSON.parse(schema);
+    if (schemaObject?.$async === true) return false;
     ajv.compile(schemaObject);
     return true;
   } catch {
@@ -70,6 +71,11 @@ export function validateNodeOutput(output, schema) {
   let validate = schemaValidators.get(schema);
   if (!validate) {
     validate = ajv.compile(typeof schema === "string" ? JSON.parse(schema) : schema);
+    if (validate.$async) {
+      const error = new Error("不支持异步 JSON Schema");
+      error.code = "INVALID_OUTPUT_SCHEMA";
+      throw error;
+    }
     schemaValidators.set(schema, validate);
   }
   if (!validate(parsed)) {

@@ -74,10 +74,13 @@ describe("chain graph validation", () => {
     expect(validateChain(definition, { knownRoles: ROLES }).errors.map((error) => error.code)).toEqual(expect.arrayContaining(["INVALID_NODE", "INVALID_DEPENDENCIES", "INVALID_OUTPUT_SCHEMA"]));
   });
 
-  it("rejects empty output contracts and unknown stages", () => {
+  it("rejects empty output contracts, async schemas and unknown stages", () => {
     const definition = chain([{ ...node("root", [], "planner"), stage: "unknown", outputSchema: "" }]);
     const errors = validateChain(definition, { knownRoles: ROLES }).errors.map((error) => error.code);
     expect(errors).toEqual(expect.arrayContaining(["INVALID_STAGE", "INVALID_OUTPUT_SCHEMA"]));
+    const asyncSchema = JSON.stringify({ $async: true, type: "object" });
+    expect(validateChain(chain([{ ...node("root", [], "planner"), outputSchema: asyncSchema }]), { knownRoles: ROLES }).errors.map((error) => error.code)).toContain("INVALID_OUTPUT_SCHEMA");
+    expect(() => validateNodeOutput({}, asyncSchema)).toThrow(/合法 JSON Schema/);
   });
 });
 
@@ -268,13 +271,17 @@ describe("ChainRuntime", () => {
   });
 
   it("rejects nested corrupt chain and run records", () => {
-    expect(() => new MemoryStorage({ schemaVersion: 1, chains: [{ id: "bad", title: "坏链路", goal: "目标", version: 1, nodes: [null] }], runs: [] })).toThrow(/无效: 1 个节点不是有效对象/);
+    expect(() => new MemoryStorage({ schemaVersion: 1, chains: [{ id: "bad", title: "坏链路", goal: "目标", version: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), nodes: [null] }], runs: [] })).toThrow(/无效: 1 个节点不是有效对象/);
     const definition = chain([node("root", [], "planner")]);
     const snapshot = createRunSnapshot(definition);
     snapshot.status = "running";
     snapshot.nodes.root.status = "running";
     snapshot.nodes.root.logs = null;
     expect(() => new MemoryStorage({ schemaVersion: 1, chains: [definition], runs: [snapshot] })).toThrow(/日志格式无效/);
+    const missingTime = createRunSnapshot(definition);
+    missingTime.status = "running";
+    missingTime.createdAt = null;
+    expect(() => new MemoryStorage({ schemaVersion: 1, chains: [definition], runs: [missingTime] })).toThrow(/创建时间无效/);
   });
 
   it("reports corrupted local storage instead of overwriting it", () => {
