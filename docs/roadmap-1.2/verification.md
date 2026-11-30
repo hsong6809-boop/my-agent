@@ -15,6 +15,18 @@
 - `.zcode/` 与根目录 `ui*.xml` 加入 `.gitignore`，原有忽略规则保留。
 - E2E 首次复用了旧 Vite 服务，4 条均加载到其它工作树；改用 `CI=1 E2E_PORT=5187` 冷启动后 4/4 通过。
 
+### Windows NSIS 安装包与安装验证（2026-11-30）
+
+- 基线提交：`2162ac3`。
+- 常规 `electron-builder` 依赖扫描在当前工作区超时；改用完整 Electron 运行时 + 当前 `resources/app` 的 prepackaged 方式生成 NSIS。
+- 安装包：`release-current/lian code Setup 1.1.0.exe`，大小 `301718747` 字节。
+- SHA-256：`f01e2064e5fe133bd556f44f4d99e8f04350aa35beb5d9777ee50d69687108eb`。
+- SHA-512：`66fd1c6b20be3d71d4f1b837ced5a833f77f5643f09b4484a5b225dc2b2878b361f6489a7e6fb875915c398bbd10fa924207a08ce2fec326dd99ef4968773c5f`。
+- 静默安装退出码 `0`，安装路径：`%LOCALAPPDATA%\Programs\lian code`，版本 `1.1.0.0`。
+- 安装后的 `app-services.js`、`workflows/runner.js`、`skill-market.js`、preload、shared constants 和 renderer `index.html` 与当前提交逐文件 SHA-256 匹配。
+- `selfsigned` 与 `better-sqlite3` Windows x64 原生模块均存在；启动应用后窗口标题为 `lian code`，冒烟通过后正常关闭。
+- 未执行：升级覆盖演练、卸载、N-1 数据回滚、真实 Electron/preload/fake-sidecar E2E。
+
 ### 独立审计（只读代理 + 复现脚本）
 
 对本轮全部改动做了逐文件审计，输出 3 个 P0 / 7 个 P1 / 若干 P2，全部经实际复现脚本确认。已修复项：

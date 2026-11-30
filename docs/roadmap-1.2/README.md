@@ -25,5 +25,5 @@
 5. 技能市场服务层/IPC/SkillsPage 市场视图已接入（默认关闭，源经配置注入）；官方源 URL/公钥与真实下载验证未完成。
 6. 启动已按 11 阶段经 StartupCoordinator 驱动，`app:startup-status/retry` + StartupPanel（失败重试、reduced-motion）已落地；真实引擎下 ST 验收未做。
 7. E2E 以系统 Edge 作为执行器通过；Playwright 官方 CFT 包在镜像 404、官方 CDN 停滞，CI 需自行安装浏览器。
-8. 待办：真实 Electron E2E；Android APK/设备 smoke；NSIS/发布链路；SM/WF/ST 正式验收记录。
+8. Windows NSIS `1.1.0` 已生成并静默安装验证，核心文件哈希与当前提交一致；待办：真实 Electron E2E、Android APK/设备 smoke、升级/卸载/N-1 发布演练、SM/WF/ST 正式验收记录。
 9. 整理时已从 `stash@{0}` 恢复被重置的 55 个已修改文件，临时 `.zcode/` 与 `ui*.xml` 已加入忽略规则，原 stash 保留未删除；提交状态以 Git 历史为准。
