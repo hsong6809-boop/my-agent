@@ -61,4 +61,44 @@ function listAllSessionsFromIndex() {
   }
 }
 
-module.exports = { listAllSessionsFromIndex, dbPath };
+/** 按会话 id 查目录等元信息,找不到返回 null(调用方自行降级) */
+function findSessionInIndex(sessionId) {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return null;
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = require("node:sqlite"));
+  } catch {
+    return null;
+  }
+  const file = dbPath();
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          `SELECT id, parent_id, project_id, directory, title, time_created, time_updated
+             FROM session
+            WHERE id = ?`,
+        )
+        .get(sessionId);
+      if (!row) return null;
+      return {
+        id: row.id,
+        parentID: row.parent_id || undefined,
+        title: row.title || "",
+        directory: row.directory,
+        projectID: row.project_id,
+        time: {
+          created: Number(row.time_created) || 0,
+          updated: Number(row.time_updated) || 0,
+        },
+      };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { listAllSessionsFromIndex, findSessionInIndex, dbPath };

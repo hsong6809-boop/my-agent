@@ -4,16 +4,60 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     const tasks: any[] = [];
     const memories: any[] = [];
+    const events = new EventTarget();
+    const posts: Array<{ path: string; body: any }> = [];
     const agent = {
       meta: async () => ({ dev: true, projectId: "prj_0123456789ab", projectDir: "D:/demo" }),
       ready: async () => ({ ok: true }),
       listProjects: async () => ({ projects: [{ id: "prj_0123456789ab", name: "demo", path: "D:/demo", pinned: true, createdAt: 1, lastOpenedAt: 1 }], activeProjectId: "prj_0123456789ab", connected: true }),
       listAllSessions: async () => ({ ok: true, sessions: [] }),
-      get: async (path: string) => ({ ok: true, status: 200, data: path === "/config/providers" ? { connected: [], default: {}, providers: [] } : path === "/agent" ? [] : [] }),
-      post: async () => ({ ok: true, status: 200, data: {} }),
+      listRecentFiles: async () => [
+        { path: "docs/readme.md", name: "readme.md", ext: "md", size: 1024, mtime: Date.now() },
+        { path: "data/report.csv", name: "report.csv", ext: "csv", size: 512, mtime: Date.now() - 1000 },
+      ],
+      openFile: async (path: string) => ({
+        ok: true,
+        file: {
+          path,
+          name: path.split("/").pop(),
+          dir: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
+          kind: path.endsWith(".md") ? "markdown" : "csv",
+          mime: path.endsWith(".md") ? "text/markdown" : "text/csv",
+          size: 1024,
+          previewUrl: null,
+          text: path.endsWith(".md") ? "# 预览标题\n\n正文内容" : "名称,数量\n苹果,12",
+        },
+      }),
+      openFileExternal: async () => ({ ok: true }),
+      openExternal: async () => ({ ok: true }),
+      onBrowserOpen: () => () => {},
+      attachBrowser: async () => ({ ok: true }),
+      replyToolApproval: async () => ({ ok: true }),
+      get: async (path: string) => ({
+        ok: true,
+        status: 200,
+        data: path === "/config/providers"
+          ? { connected: ["provider"], default: { provider: "model" }, providers: [{ id: "provider", name: "Provider", models: { model: { name: "Model", limit: { context: 1000 } } } }] }
+          : path === "/agent" ? [{ name: "build", mode: "primary" }] : [],
+      }),
+      post: async (path: string, body: any) => {
+        posts.push({ path, body });
+        if (path === "/session") {
+          const session = { id: "ses_0123456789ab", title: body.title, directory: "D:/demo", time: { created: Date.now(), updated: Date.now() } };
+          events.dispatchEvent(new MessageEvent("engine", { data: { type: "session.created", properties: { info: session } } }));
+          return { ok: true, status: 200, data: session };
+        }
+        if (path.endsWith("/message")) return { ok: false, status: 500, data: "模型服务暂时不可用" };
+        return { ok: true, status: 200, data: {} };
+      },
       del: async () => ({ ok: true, status: 200, data: {} }),
       request: async () => ({ ok: true, status: 200, data: {} }),
-      onEvent: () => () => {},
+      onEvent: (callback: (event: unknown) => void) => {
+        const listener = (event: Event) => callback((event as MessageEvent).data);
+        events.addEventListener("engine", listener);
+        return () => events.removeEventListener("engine", listener);
+      },
+      emit: (event: unknown) => events.dispatchEvent(new MessageEvent("engine", { data: event })),
       setTheme: async () => ({ ok: true }),
       listTasks: async () => tasks,
       createTask: async (input: any) => {
@@ -58,6 +102,7 @@ test.beforeEach(async ({ page }) => {
       checkForUpdates: async () => ({ ok: false, reason: "not configured" }),
       exportData: async () => ({ ok: true }),
       deleteData: async () => ({ ok: true }),
+      posts,
     };
     (window as any).agent = agent;
   });
@@ -65,7 +110,7 @@ test.beforeEach(async ({ page }) => {
 
 test("runtime views render and autonomous task creation works", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("My Agent", { exact: true })).toBeVisible();
+  await expect(page.getByText("lian code", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "任务", exact: true }).click();
   await expect(page.getByRole("heading", { name: "自主任务" })).toBeVisible();
   await page.getByPlaceholder("任务标题").fill("Smoke task");
@@ -82,10 +127,87 @@ test("runtime views render and autonomous task creation works", async ({ page })
     ["MCP", "MCP"],
     ["技能", "技能"],
     ["子 Agent", "子 Agent"],
-    ["可观测性", "运行可观测性"],
-    ["设置", "设置与数据"],
+    ["设置与数据", "设置与数据"],
   ] as const) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
   }
+
+  // 按钮内含 Ctrl+K 提示，可访问名不是精确文本
+  await expect(page.getByRole("button", { name: /打开命令面板/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看引擎状态", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "可观测性", exact: true })).toHaveCount(0);
+});
+
+test("chat layout follows window size and inspector collapses", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.goto("/");
+  await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "压缩上下文", exact: true })).toHaveCount(0);
+  await expect(page.locator("footer").filter({ hasText: "sidecar connected" }).getByText("demo", { exact: true })).toHaveCount(0);
+
+  // 收起后 aria-hidden=true 会从可访问性树移除，role 查询不再命中；用 CSS 定位
+  const inspector = page.locator('aside[aria-label="右侧面板"]');
+  const main = page.locator("main");
+  const before = await main.boundingBox();
+  await page.getByRole("button", { name: "收起右侧栏", exact: true }).first().click();
+  await expect(inspector).toHaveAttribute("aria-hidden", "true");
+  await expect.poll(async () => (await main.boundingBox())?.width ?? 0).toBeGreaterThan(before?.width ?? 0);
+  await page.getByRole("button", { name: "展开右侧栏", exact: true }).click();
+  await expect(inspector).toHaveAttribute("aria-hidden", "false");
+
+  await page.setViewportSize({ width: 1120, height: 760 });
+  // 窄窗口下右侧栏自动收起（主区宽度随视口变化，不能拿 1440 的宽度做增长断言）
+  await expect(inspector).toHaveAttribute("aria-hidden", "true");
+  const composer = await page.getByPlaceholder(/输入消息/).boundingBox();
+  expect(composer, `composer 应可见: ${JSON.stringify(composer)}`).not.toBeNull();
+  expect(composer!.x, `composer 位置: ${JSON.stringify(composer)}`).toBeGreaterThanOrEqual(300);
+  expect(composer!.x + composer!.width).toBeLessThanOrEqual(1120);
+});
+
+test("file panel previews markdown and csv from the side panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.goto("/");
+  const panel = page.getByRole("complementary", { name: "右侧面板" });
+  await panel.getByRole("button", { name: "文件面板", exact: true }).click();
+  await expect(panel.getByText("readme.md", { exact: true })).toBeVisible();
+  await expect(panel.getByText("report.csv", { exact: true })).toBeVisible();
+
+  await panel.getByText("readme.md", { exact: true }).click();
+  await expect(panel.locator(".md-body h1")).toHaveText("预览标题");
+  await panel.getByRole("button", { name: "返回文件列表" }).click();
+
+  await panel.getByText("report.csv", { exact: true }).click();
+  await expect(panel.locator("th").first()).toHaveText("名称");
+  await expect(panel.locator("td", { hasText: "苹果" })).toHaveCount(1);
+
+  await expect(panel.getByRole("button", { name: "浏览器面板", exact: true })).toBeVisible();
+});
+
+test("send failures expose retry, reminder and abort feedback", async ({ page }) => {
+  await page.goto("/");
+  const input = page.getByPlaceholder(/输入消息/);
+  await input.fill("请检查这个项目");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByText("模型服务暂时不可用", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重试上一条", exact: true })).toBeVisible();
+
+  await page.evaluate(() => {
+    const engine = (event: unknown) => (window as any).agent.emit({ type: "engine.event", properties: { event } });
+    engine({ type: "session.error", properties: { sessionID: "ses_0123456789ab", error: { data: { message: "连接中断，请重试" } } } });
+    engine({ type: "session.status", properties: { sessionID: "ses_0123456789ab", status: { type: "busy" } } });
+  });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("连接中断，请重试");
+  await expect(alert.getByRole("button", { name: "终止", exact: true })).toBeVisible();
+  await alert.getByRole("button", { name: "终止", exact: true }).click();
+  await expect.poll(async () => page.evaluate(() => (window as any).agent.posts.some((call: any) => call.path.endsWith("/abort")))).toBe(true);
+  await alert.getByRole("button", { name: "提醒", exact: true }).click();
+  await expect(page.getByText(/提醒已记录/)).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as any).agent.emit({ type: "engine.event", properties: { event: { type: "session.status", properties: { sessionID: "ses_0123456789ab", status: { type: "idle" } } } } });
+  });
+  await alert.getByRole("button", { name: "重试", exact: true }).click();
+  await expect.poll(async () => page.evaluate(() => (window as any).agent.posts.filter((call: any) => call.path.endsWith("/message")).length)).toBeGreaterThan(1);
 });

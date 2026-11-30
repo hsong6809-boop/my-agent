@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "sources": [],
+  "pendingSource": {
+    "id": "lian-code-official",
+    "enabled": false,
+    "catalogUrl": null,
+    "catalogSignatureUrl": null,
+    "status": "pending-https-hosting-and-production-key",
+    "trust": {
+      "algorithm": "Ed25519",
+      "keyId": "lian-code-official-1",
+      "publicKey": null,
+      "fingerprint": null
+    }
+  }
+}

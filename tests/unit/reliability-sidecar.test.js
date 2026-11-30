@@ -154,6 +154,32 @@ describe("reliability sidecar supervision", () => {
     await sidecar.stop();
   });
 
+  it("forwards external cancellation to the actual HTTP request", async () => {
+    let httpAborted = false;
+    let markStarted;
+    const httpStarted = new Promise((resolve) => { markStarted = resolve; });
+    const { sidecar } = harness(async (url, options) => {
+      if (url.endsWith("/provider")) return okResponse();
+      markStarted();
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => {
+          httpAborted = true;
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+    });
+    await sidecar.start();
+    const controller = new AbortController();
+    const pending = sidecar.request("POST", "/session/ses_1/message", {}, { signal: controller.signal });
+    await httpStarted;
+    controller.abort();
+    const result = await pending;
+    expect(httpAborted).toBe(true);
+    expect(result.status).toBe(499);
+    expect(result.error.code).toBe("REQUEST_ABORTED");
+    await sidecar.stop();
+  });
+
   it("restarts a crashed process with a new generation and the pool hides it while unhealthy", async () => {
     const { sidecar, children } = harness(async () => okResponse());
     const pool = new SidecarPool({ max: 1, sidecarFactory: () => sidecar });

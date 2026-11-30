@@ -3,12 +3,7 @@ import { GitBranch } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 
-function baseName(p: string): string {
-  const parts = p.replace(/\\/g, "/").split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? p;
-}
-
-/** 主区底部状态条：引擎连接、分支、项目归属 */
+/** 主区底部状态条：引擎连接、分支、会话 */
 export function StatusBar() {
   const connected = useApp((s) => s.engine.connected);
   const projectDir = useApp((s) => s.projectDir);
@@ -55,8 +50,6 @@ export function StatusBar() {
         <span className="truncate font-mono">
           {sessionId ? `session / ${sessionId.slice(0, 12)}` : "no session"}
         </span>
-        <span className="opacity-40">·</span>
-        <span className="truncate">{baseName(projectDir)}</span>
       </span>
     </footer>
   );

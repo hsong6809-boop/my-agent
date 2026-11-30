@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Save, Trash2, Upload } from "lucide-react";
+import { Activity, Keyboard, RefreshCw, Save, Smartphone, Trash2, Upload } from "lucide-react";
+import { MobilePairDialog } from "@/components/MobilePairDialog";
 import type { RemoteAccessSettings } from "@/lib/runtime-types";
 
 interface Settings {
@@ -11,10 +12,11 @@ interface Settings {
   memoryRetentionDays?: number;
 }
 
-export function SettingsPage() {
+export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: () => void; onOpenCommands: () => void }) {
   const [settings, setSettings] = useState<Settings>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mobilePairingOpen, setMobilePairingOpen] = useState(false);
 
   useEffect(() => {
     window.agent.getSettings().then((value) => setSettings(value as Settings)).catch((err) => setMessage(String(err)));
@@ -34,7 +36,8 @@ export function SettingsPage() {
       setSettings(await window.agent.saveSettings(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))) as Settings);
       if (settings.remoteAccess?.enabled) {
         const remote = await window.agent.configureRemoteAccess(settings.remoteAccess);
-        setMessage(`远程访问已启用：http://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，访问令牌：${remote.token ?? "未返回"}${remote.allowApprovals ? `，审批令牌：${remote.approvalToken ?? "未返回"}` : "，远程审批默认关闭"}`);
+        const scheme = remote.scheme ?? "https";
+        setMessage(`远程访问已启用：${scheme}://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，访问令牌：${remote.token ?? "未返回"}${remote.allowApprovals ? `，审批令牌：${remote.approvalToken ?? "未返回"}` : "，远程审批默认关闭"}${remote.warning ? `。${remote.warning}` : ""}`);
       } else {
         setMessage("设置已保存");
       }
@@ -61,6 +64,15 @@ export function SettingsPage() {
         {message && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px]">{message}</div>}
 
         <section className="rounded-xl border border-border bg-background p-4">
+          <h2 className="text-[13.5px] font-semibold">工作台工具</h2>
+          <p className="mt-1 text-[12px] text-muted-foreground">项目切换已整合到左侧项目会话树，此处不再提供重复入口。</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={onOpenCommands} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] hover:bg-accent"><Keyboard className="size-3.5" />打开命令面板<span className="font-mono text-[10.5px] text-muted-foreground">Ctrl+K</span></button>
+            <button onClick={onOpenStatus} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] hover:bg-accent"><Activity className="size-3.5" />查看引擎状态</button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-border bg-background p-4">
           <h2 className="text-[13.5px] font-semibold">更新</h2>
           <label className="mt-3 block text-[11.5px] text-muted-foreground">Generic 更新源 URL<input value={settings.updateUrl ?? ""} onChange={(e) => setSettings((prev) => ({ ...prev, updateUrl: e.target.value }))} placeholder="未配置时关闭更新检查" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-[12px] outline-none" /></label>
           <button disabled={busy} onClick={() => void run(() => window.agent.checkForUpdates())} className="mt-3 flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px]"><RefreshCw className="size-3.5" />检查更新</button>
@@ -79,6 +91,10 @@ export function SettingsPage() {
             <label className="text-[11.5px] text-muted-foreground">端口<input type="number" value={remote.port} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, port: Number(e.target.value) } }))} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" /></label>
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">公网访问请自行配置 TLS 或 VPN；应用不会自动建立隧道。</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button onClick={() => setMobilePairingOpen(true)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] hover:bg-accent"><Smartphone className="size-3.5" />连接手机</button>
+            <span className="text-[11px] text-muted-foreground">在手机上遥控本机执行 Agent 任务（监听地址需为“局域网”）。</span>
+          </div>
         </section>
 
         <section className="rounded-xl border border-border bg-background p-4">
@@ -96,6 +112,7 @@ export function SettingsPage() {
 
         <button disabled={busy} onClick={() => void save()} className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-[12.5px] text-primary-foreground disabled:opacity-40"><Save className="size-3.5" />保存设置</button>
       </div>
+      <MobilePairDialog open={mobilePairingOpen} onClose={() => setMobilePairingOpen(false)} />
     </div>
   );
 }

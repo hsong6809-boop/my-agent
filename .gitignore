@@ -18,10 +18,12 @@ sbom.json
 .mimocode/
 .playwright-mcp/
 .workbuddy/
+.zcode/
 designs/
 composer-check.png
 pelican-car.svg
 scripts/_shot2.js
+/ui*.xml
 
 # 本地环境与密钥
 .env

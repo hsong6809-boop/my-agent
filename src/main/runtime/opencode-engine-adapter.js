@@ -138,7 +138,7 @@ class OpenCodeEngineAdapter extends EventEmitter {
     try {
       response = await this.request(method, path, body, context);
     } catch (error) {
-      if (error instanceof EngineError) throw error;
+      if (error instanceof EngineError || error?.name === "AbortError") throw error;
       throw new EngineError(engineMessage(error), { details: errorRecord(error) });
     }
     if (!response || typeof response.ok !== "boolean") {
@@ -151,16 +151,20 @@ class OpenCodeEngineAdapter extends EventEmitter {
     const response = await this._call(method, path, body, context);
     if (response.ok) return response.data;
     if (allowNotFound && response.status === 404) return null;
-    throw new EngineError(engineMessage(response), {
+    const aborted = response.error?.code === "REQUEST_ABORTED";
+    const error = new EngineError(engineMessage(response), {
+      code: aborted ? "ABORTED" : "ENGINE_ERROR",
       details: { status: response.status, path, data: response.data },
     });
+    if (aborted) error.name = "AbortError";
+    throw error;
   }
 
   /**
-   * @param {{ title?: string, summary?: string, model?: *, agent?: string, signal?: AbortSignal, projectId?: string }} [options]
+   * @param {{ title?: string, summary?: string, model?: *, agent?: string, signal?: AbortSignal, timeoutMs?: number, projectId?: string }} [options]
    */
-  async createSession({ title = "Autonomous task", summary = "", model, agent, signal, projectId } = {}) {
-    const data = await this._request("POST", "/session", { title }, { context: { projectId } });
+  async createSession({ title = "Autonomous task", summary = "", model, agent, signal, timeoutMs, projectId } = {}) {
+    const data = await this._request("POST", "/session", { title }, { context: { projectId, signal, timeoutMs } });
     if (!data?.id) throw new EngineError("创建会话失败：引擎未返回 session id");
     this._session(data.id);
     if (summary) {
@@ -171,18 +175,18 @@ class OpenCodeEngineAdapter extends EventEmitter {
           model,
           agent,
         },
-        { signal, projectId },
+        { signal, timeoutMs, projectId },
       );
     }
     return data;
   }
 
-  /** @param {string} sessionId @param {{ projectId?: string }} [options] */
-  async sessionExists(sessionId, { projectId } = {}) {
+  /** @param {string} sessionId @param {{ projectId?: string, signal?: AbortSignal, timeoutMs?: number }} [options] */
+  async sessionExists(sessionId, { projectId, signal, timeoutMs } = {}) {
     if (!sessionId) return false;
     const data = await this._request("GET", `/session/${encodeURIComponent(sessionId)}`, undefined, {
       allowNotFound: true,
-      context: { projectId },
+      context: { projectId, signal, timeoutMs },
     });
     if (data) this._session(sessionId);
     return Boolean(data);
@@ -252,7 +256,11 @@ class OpenCodeEngineAdapter extends EventEmitter {
       ...(agent ? { agent } : {}),
       parts: [{ type: "text", text }],
     };
-    const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body, { projectId });
+    const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body, {
+      projectId,
+      signal,
+      timeoutMs: timeoutMs ?? this.idleTimeoutMs,
+    });
     const terminal = Promise.race([request, idle]);
     const pending = terminal
       .then(async (response) => {
@@ -287,35 +295,35 @@ class OpenCodeEngineAdapter extends EventEmitter {
     };
   }
 
-  /** @param {string} sessionId @param {{ projectId?: string }} [options] */
-  async abortSession(sessionId, { projectId } = {}) {
+  /** @param {string} sessionId @param {{ projectId?: string, signal?: AbortSignal, timeoutMs?: number }} [options] */
+  async abortSession(sessionId, { projectId, signal, timeoutMs } = {}) {
     if (!sessionId) return;
-    await this._request("POST", `/session/${encodeURIComponent(sessionId)}/abort`, {}, { context: { projectId } });
+    await this._request("POST", `/session/${encodeURIComponent(sessionId)}/abort`, {}, { context: { projectId, signal, timeoutMs } });
   }
 
   /**
    * @param {string} sessionId
    * @param {string} permissionId
    * @param {string} response
-   * @param {{ projectId?: string }} [options]
+   * @param {{ projectId?: string, signal?: AbortSignal, timeoutMs?: number, taskPermission?: boolean }} [options]
    */
-  async replyPermission(sessionId, permissionId, response, { projectId } = {}) {
+  async replyPermission(sessionId, permissionId, response, { projectId, signal, timeoutMs, taskPermission } = {}) {
     await this._request(
       "POST",
       `/session/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(permissionId)}`,
       { response },
-      { context: { projectId } },
+      { context: { projectId, signal, timeoutMs, taskPermission } },
     );
     const session = this._session(sessionId);
     session.permission = null;
   }
 
-  /** @param {string} sessionId @param {*} model @param {{ projectId?: string }} [options] */
-  async summarize(sessionId, model, { projectId } = {}) {
+  /** @param {string} sessionId @param {*} model @param {{ projectId?: string, signal?: AbortSignal, timeoutMs?: number }} [options] */
+  async summarize(sessionId, model, { projectId, signal, timeoutMs } = {}) {
     const data = await this._request("POST", `/session/${encodeURIComponent(sessionId)}/summarize`, {
       providerID: model?.providerID,
       modelID: model?.modelID,
-    }, { context: { projectId } });
+    }, { context: { projectId, signal, timeoutMs } });
     return data;
   }
 

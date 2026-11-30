@@ -1,26 +1,28 @@
 import {
-  Activity,
   Bot,
   Database,
+  GitBranch,
   MessageSquare,
   Puzzle,
   Settings,
   Sparkles,
   ListTodo,
+  Workflow,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type MainView = "chat" | "tasks" | "memory" | "agents" | "skills" | "mcp" | "observability" | "settings";
+export type MainView = "chat" | "tasks" | "chain" | "workflows" | "memory" | "agents" | "skills" | "mcp" | "settings";
 
 const ITEMS: Array<{ id: MainView; label: string; icon: typeof MessageSquare }> = [
   { id: "chat", label: "会话", icon: MessageSquare },
   { id: "tasks", label: "任务", icon: ListTodo },
+  { id: "chain", label: "链路", icon: Workflow },
+  { id: "workflows", label: "工作流", icon: GitBranch },
   { id: "memory", label: "记忆", icon: Database },
   { id: "agents", label: "子 Agent", icon: Bot },
   { id: "skills", label: "技能", icon: Sparkles },
   { id: "mcp", label: "MCP", icon: Puzzle },
-  { id: "observability", label: "可观测性", icon: Activity },
-  { id: "settings", label: "设置", icon: Settings },
+  { id: "settings", label: "设置与数据", icon: Settings },
 ];
 
 /** 主视图导航栏：贴在侧栏左侧的窄图标条，窗口标题栏不掺内容导航 */

@@ -80,7 +80,11 @@ describe("reliability IPC boundary", () => {
   });
 
   it("registers only the documented bridge channels", () => {
-    expect([...electronMock.handlers.keys()].sort()).toEqual(Object.values(IPC).filter((channel) => channel !== IPC.EVENT).sort());
+    // BROWSER_OPEN 是主进程单向推送，不注册 handler
+    const expected = Object.values(IPC)
+      .filter((channel) => channel !== IPC.EVENT && channel !== IPC.BROWSER_OPEN)
+      .sort();
+    expect([...electronMock.handlers.keys()].sort()).toEqual(expected);
   });
 
   it("rejects forged frames and origin-prefix bypasses with a requestId", async () => {

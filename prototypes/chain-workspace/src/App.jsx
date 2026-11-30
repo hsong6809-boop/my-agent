@@ -62,6 +62,8 @@ function StartupError({ error, onReset }) {
 }
 
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  const embedded = params.get("embedded") === "1";
   const [boot] = useState(bootRuntime);
   const runtime = boot.runtime;
   const initialChains = runtime ? runtime.listChains() : [];
@@ -80,7 +82,7 @@ export default function App() {
   const [generating, setGenerating] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState(null);
-  const [theme, setTheme] = useState("light");
+  const [theme, setTheme] = useState(params.get("theme") === "dark" ? "dark" : "light");
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [follow, setFollow] = useState(true);
@@ -349,17 +351,19 @@ export default function App() {
   const sidebarChains = chains.map((item) => ({ ...item, updated: relativeTime(item.updatedAt) }));
 
   return (
-    <div className={`app-shell ${inspectorOpen ? "" : "inspector-closed"}`}>
-      <Sidebar
-        chains={sidebarChains}
-        runs={runtime.listRuns().slice(0, 3)}
-        activeChain={activeChainId}
-        onSelectChain={selectChain}
-        onNewChain={() => setDialog("new")}
-        theme={theme}
-        onToggleTheme={() => setTheme((value) => value === "dark" ? "light" : "dark")}
-      />
-      {sidebarOpen && <button className="sidebar-scrim" aria-label="关闭链路导航" onClick={() => setSidebarOpen(false)} />}
+    <div className={`app-shell ${embedded ? "embedded" : ""} ${inspectorOpen ? "" : "inspector-closed"}`}>
+      {!embedded && (
+        <Sidebar
+          chains={sidebarChains}
+          runs={runtime.listRuns().slice(0, 3)}
+          activeChain={activeChainId}
+          onSelectChain={selectChain}
+          onNewChain={() => setDialog("new")}
+          theme={theme}
+          onToggleTheme={() => setTheme((value) => value === "dark" ? "light" : "dark")}
+        />
+      )}
+      {!embedded && sidebarOpen && <button className="sidebar-scrim" aria-label="关闭链路导航" onClick={() => setSidebarOpen(false)} />}
 
       <main className="workspace-main">
         <WorkspaceHeader

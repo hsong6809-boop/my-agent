@@ -7,7 +7,7 @@ module.exports = [
     ignores: [
       "node_modules/**",
       "src/renderer/dist/**",
-      "prototypes/**/dist/**",
+      "prototypes/**",
       "release/**",
       "release-tmp/**",
       ".worktrees/**",
@@ -15,8 +15,7 @@ module.exports = [
       ".workbuddy/**",
       ".mimocode/**",
       ".agents/**",
-      "designs/**",
-      "scripts/_shot2.js",
+      "android/**",
     ],
   },
   js.configs.recommended,

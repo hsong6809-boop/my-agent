@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileText, Image as ImageIcon, ListTodo, Paperclip, X } from "lucide-react";
+import { FileText, Image as ImageIcon, ListTodo, Paperclip, RotateCcw, Square, X } from "lucide-react";
 import { useApp, modelKey, type PendingAttachment } from "@/store/app-store";
 import { useRuntime } from "@/store/runtime-store";
 import { cn } from "@/lib/utils";
@@ -42,6 +42,10 @@ export function Composer() {
   const createTask = useRuntime((s) => s.createTask);
   const send = useApp((s) => s.send);
   const abort = useApp((s) => s.abort);
+  const sessionId = useApp((s) => s.sessionId);
+  // 只认当前会话的那条，切走就不该再显示别的会话的重试入口
+  const lastRequest = useApp((s) => (s.sessionId ? s.lastRequests[s.sessionId] : undefined));
+  const clearLastRequest = useApp((s) => s.clearLastRequest);
   const runCommand = useApp((s) => s.runCommand);
   const searchFiles = useApp((s) => s.searchFiles);
   const commands = useApp((s) => s.commands);
@@ -72,6 +76,7 @@ export function Composer() {
   const fileRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [text, setText] = useState("");
   const [menu, setMenu] = useState<Menu | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -87,7 +92,7 @@ export function Composer() {
 
   const flashHint = (text: string) => {
     setHint(text);
-    setTimeout(() => setHint(""), 3500);
+    setTimeout(() => setHint(""), 5000);
   };
 
   const addFiles = async (files: FileList | File[]) => {
@@ -153,11 +158,13 @@ export function Composer() {
     if (!menu) return;
     if (menu.kind === "slash") {
       el.value = `/${choice.value} `;
+      setText(el.value);
     } else {
       const caret = el.selectionStart ?? el.value.length;
       const before = el.value.slice(0, caret);
       const after = el.value.slice(caret);
       el.value = before.replace(/@[^\s@]*$/, choice.value) + after;
+      setText(el.value);
     }
     setMenu(null);
     resize(el);
@@ -173,6 +180,7 @@ export function Composer() {
     const slash = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim());
     if (slash && !attachments.length && commands.some((c) => c.name === slash[1])) {
       el.value = "";
+      setText("");
       resize(el);
       setMenu(null);
       void runCommand(slash[1], slash[2] ?? "");
@@ -185,6 +193,7 @@ export function Composer() {
         return;
       }
       el.value = "";
+      setText("");
       resize(el);
       setMenu(null);
       void createTask({ projectId, title: text.trim().slice(0, 24), goal: text.trim() }).catch((err) => {
@@ -195,10 +204,14 @@ export function Composer() {
 
     const files = attachments;
     el.value = "";
+    // textarea 是受控的，只清 DOM 不清 state 会被 React 立刻写回去
+    setText("");
     resize(el);
     setMenu(null);
     setAttachments([]);
-    void send(text, files);
+    void send(text, files).catch((error) => {
+      flashHint(`发送失败：${error instanceof Error ? error.message : String(error)}。可点击“重试上一条”。`);
+    });
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -245,6 +258,7 @@ export function Composer() {
       if (last) {
         e.preventDefault();
         e.currentTarget.value = last;
+        setText(last);
         resize(e.currentTarget);
       }
     }
@@ -342,7 +356,9 @@ export function Composer() {
             ref={ref}
             rows={2}
             placeholder="输入消息，Enter 发送，Shift+Enter 换行；/ 命令，@ 引用文件，可拖入附件"
+            value={text}
             onChange={(e) => {
+              setText(e.currentTarget.value);
               resize(e.currentTarget);
               refreshMenu(e.currentTarget);
             }}
@@ -431,18 +447,38 @@ export function Composer() {
 
             {sending ? (
               <button
-                onClick={() => void abort()}
-                className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent"
+                onClick={() => void abort().catch((error) => flashHint(`终止失败：${error instanceof Error ? error.message : String(error)}`))}
+                title="终止当前任务（Esc）"
+                className="flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-1 text-[12.5px] text-destructive transition-colors hover:bg-destructive/10"
               >
-                中断
+                <Square className="size-3" />
+                终止
               </button>
             ) : (
-              <button
-                onClick={submit}
-                className="rounded-lg bg-primary px-3 py-1 text-[12.5px] text-primary-foreground transition-opacity hover:opacity-90"
-              >
-                {autonomous ? "创建任务" : "发送"}
-              </button>
+              <>
+                {lastRequest && (
+                  <button
+                    onClick={() => {
+                      const request = lastRequest;
+                      clearLastRequest(sessionId ?? undefined);
+                      void send(request.text, request.attachments).catch((error) => {
+                        flashHint(`重试失败：${error instanceof Error ? error.message : String(error)}`);
+                      });
+                    }}
+                    title="重新发送本会话的上一条请求"
+                    className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <RotateCcw className="size-3" />重试上一条
+                  </button>
+                )}
+                <button
+                  onClick={submit}
+                  disabled={!text.trim() && attachments.length === 0}
+                  className="rounded-lg bg-primary px-3 py-1 text-[12.5px] text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {autonomous ? "创建任务" : "发送"}
+                </button>
+              </>
             )}
           </div>
         </div>

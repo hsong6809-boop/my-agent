@@ -3,6 +3,7 @@
  * @property {number} [status]
  * @property {*} [details]
  * @property {string} [requestId]
+ * @property {boolean} [retryable]
  */
 
 class AppError extends Error {
@@ -11,13 +12,14 @@ class AppError extends Error {
    * @param {string} message
    * @param {AppErrorOptions} [options]
    */
-  constructor(code, message, { status = 400, details, requestId } = {}) {
+  constructor(code, message, { status = 400, details, requestId, retryable } = {}) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = status;
     this.details = details;
     this.requestId = requestId;
+    this.retryable = retryable;
   }
 }
 

@@ -8,6 +8,7 @@ const { EventEmitter } = require("events");
 const electronMock = {
   userData: "",
   windows: [],
+  guests: new Map(),
   shell: { openExternal: vi.fn() },
 };
 
@@ -40,6 +41,7 @@ require.cache[electronPath] = {
     BrowserWindow,
     screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] },
     shell: electronMock.shell,
+    webContents: { fromId: (id) => electronMock.guests.get(id) ?? null },
     protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
     net: { fetch: vi.fn() },
   },
@@ -57,6 +59,7 @@ const tempDirs = [];
 afterEach(() => {
   vi.restoreAllMocks();
   electronMock.windows.length = 0;
+  electronMock.guests.clear();
   electronMock.shell.openExternal.mockReset();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -93,6 +96,61 @@ describe("reliability window sandbox and navigation", () => {
     expect(externalEvent.preventDefault).toHaveBeenCalled();
   });
 
+  it("挂载 webview 时清除 preload 并拒绝私网和危险协议", () => {
+    electronMock.userData = fs.mkdtempSync(path.join(os.tmpdir(), "reliability-window-"));
+    tempDirs.push(electronMock.userData);
+    const win = createWindow();
+    const attach = win.webContents.listeners("will-attach-webview")[0];
+    const preferences = { preload: "evil.js", nodeIntegration: true, nodeIntegrationInSubFrames: true, contextIsolation: false, sandbox: false, webSecurity: false };
+    const allowed = { preventDefault: vi.fn() };
+    attach(allowed, preferences, { src: "https://example.com/" });
+    expect(allowed.preventDefault).not.toHaveBeenCalled();
+    expect(preferences).toMatchObject({
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      partition: "persist:browser",
+    });
+    expect(preferences.preload).toBeUndefined();
+    for (const src of ["http://127.0.0.1/admin", "http://192.168.1.10/", "file:///etc/passwd", "javascript:alert(1)"]) {
+      const event = { preventDefault: vi.fn() };
+      attach(event, {}, { src });
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+    }
+    const preview = { preventDefault: vi.fn() };
+    attach(preview, {}, { src: "preview://doc/token" });
+    expect(preview.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("guest attach 后持续拦截导航重定向并拒绝媒体权限", () => {
+    electronMock.userData = fs.mkdtempSync(path.join(os.tmpdir(), "reliability-window-"));
+    tempDirs.push(electronMock.userData);
+    const win = createWindow();
+    const guest = new EventEmitter();
+    let permissionHandler;
+    let openHandler;
+    guest.session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionRequestHandler: (handler) => { permissionHandler = handler; },
+      setPermissionCheckHandler: vi.fn(),
+    };
+    guest.setWindowOpenHandler = (handler) => { openHandler = handler; };
+    win.webContents.emit("did-attach-webview", {}, guest);
+    for (const eventName of ["will-navigate", "will-redirect"]) {
+      const event = { preventDefault: vi.fn() };
+      guest.emit(eventName, event, "https://example.com/redirect");
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      guest.emit(eventName, event, "http://169.254.169.254/latest");
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+    }
+    expect(openHandler({ url: "https://example.com/popup" })).toEqual({ action: "deny" });
+    const callback = vi.fn();
+    permissionHandler(guest, "media", callback);
+    expect(callback).toHaveBeenCalledWith(false);
+  });
+
   it("stores window bounds atomically with a backup", () => {
     electronMock.userData = fs.mkdtempSync(path.join(os.tmpdir(), "reliability-window-"));
     tempDirs.push(electronMock.userData);
@@ -124,15 +182,20 @@ describe("reliability sandboxed preload bridge", () => {
     });
     expect(required).toEqual(["electron"]);
     expect(Object.keys(agent).sort()).toEqual([
-      "meta", "ready", "listAllSessions", "setTheme", "exportFile", "listProjects", "openProject",
+      "meta", "ready", "startupStatus", "retryStartup", "listAllSessions", "listRecentFiles", "openFile", "openFileExternal", "openExternal", "onBrowserOpen",
+      "attachBrowser", "replyToolApproval",
+      "setTheme", "exportFile", "listProjects", "openProject",
       "activateProject", "updateProject", "removeProject", "markProjectSession", "pickProjectDir",
       "request", "get", "post", "del",
       "listTasks", "createTask", "pauseTask", "resumeTask", "cancelTask", "deleteTask",
       "memoryStatus", "listMemories", "searchMemories", "createMemory", "updateMemory", "deleteMemory", "reindexMemories", "listMemorySources", "indexMemorySource",
       "listMcpServers", "saveMcpServer", "deleteMcpServer", "toggleMcpServer", "reconnectMcpServer",
       "listSkills", "saveSkill", "deleteSkill", "runSkill",
+      "listSkillMarketSources", "listSkillMarketCatalog", "getSkillMarketContent", "installMarketSkill", "updateMarketSkill", "getSkillMarketOperation", "rollbackSkill", "uninstallSkill",
       "listSubagents", "listSubagentRuns", "delegateTask", "cancelSubagent",
+      "listWorkflows", "createWorkflow", "updateWorkflow", "archiveWorkflow", "startWorkflow", "getWorkflowRun", "cancelWorkflow", "retryWorkflow", "confirmWorkflow", "listWorkflowEvents",
       "getMetrics", "getSettings", "saveSettings", "configureRemoteAccess", "checkForUpdates", "exportData", "deleteData",
+      "startMobilePairing", "listMobileDevices", "revokeMobileDevice",
       "onEvent",
     ].sort());
     agent.resumeTask("task-1", true);

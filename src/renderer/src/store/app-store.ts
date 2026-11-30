@@ -16,6 +16,8 @@ import type {
 } from "@/lib/types";
 import type { ProjectRecord } from "@/lib/agent";
 import { useRuntime } from "./runtime-store";
+import { useInspector } from "./inspector";
+import { useApproval, type ApprovalRequest } from "./approval";
 import type { RuntimeEvent } from "@/lib/runtime-types";
 
 export interface ModelChoice {
@@ -63,6 +65,8 @@ export interface AppState {
   sending: boolean;
   sessionBusy: Record<string, boolean>;
   notice: string | null;
+  /** 每个会话各自记住最后一条待重发内容，切换会话互不影响 */
+  lastRequests: Record<string, { text: string; attachments?: PendingAttachment[] }>;
   theme: ThemeMode;
 
   boot(): Promise<void>;
@@ -99,6 +103,7 @@ export interface AppState {
   removeProject(id: string): Promise<void>;
   editAndResend(messageID: string, text: string): Promise<void>;
   clearError(): void;
+  clearLastRequest(sessionId?: string): void;
   selectModel(key: string): void;
   selectAgent(name: string): void;
   setTheme(mode: ThemeMode): void;
@@ -111,6 +116,43 @@ export interface AppState {
 
 const MODEL_KEY = "myAgent.model";
 const modelKey = (m: ModelChoice) => `${m.providerID}/${m.modelID}`;
+
+/** 流式事件合并窗口：把一个窗口内的 delta 合成一次 set，避免每个片段都重渲染整棵树 */
+const STREAM_FLUSH_MS = 16;
+/** 单批上限，防止一次性堆积过多事件时卡住主线程 */
+const MAX_EVENT_BATCH = 400;
+
+let pendingEngineEvents: EngineEvent[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushEngineEvents() {
+  if (!pendingEngineEvents.length) return;
+  const batch = pendingEngineEvents.splice(0, MAX_EVENT_BATCH);
+  useApp.setState((s) => {
+    let engine = s.engine;
+    for (const event of batch) engine = applyEvent(engine, event);
+    return { engine };
+  });
+  // 还有剩余说明这一窗口收到的太多，下一窗口继续
+  if (pendingEngineEvents.length) scheduleEngineFlush();
+}
+
+function scheduleEngineFlush() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushEngineEvents();
+  }, STREAM_FLUSH_MS);
+}
+
+/** 切项目/退出前清空队列，别把上一个项目的事件套到新状态上 */
+function dropPendingEngineEvents() {
+  pendingEngineEvents = [];
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
 
 const normPath = (p?: string) =>
   (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -152,32 +194,40 @@ export const useApp = create<AppState>()((set, get) => ({
   sending: false,
   sessionBusy: {},
   notice: null,
+  lastRequests: {},
   theme:(localStorage.getItem("myAgent.theme") as ThemeMode) || "system",
 
   async boot() {
-    const meta = await window.agent.meta();
-    set({ projectDir: meta.projectDir, projectId: meta.projectId ?? null, dev: meta.dev });
+    try {
+      const meta = await window.agent.meta();
+      set({ projectDir: meta.projectDir, projectId: meta.projectId ?? null, dev: meta.dev });
 
-    // 先订阅再等引擎：项目切换和连接状态事件要在引擎起来之前就挂好
-    if (!stopEngineEvents) {
-      stopEngineEvents = window.agent.onEvent((payload) =>
-        get().handleEvent(payload as EngineEvent),
-      );
+      // 先订阅再等引擎：项目切换和连接状态事件要在引擎起来之前就挂好
+      if (!stopEngineEvents) {
+        stopEngineEvents = window.agent.onEvent((payload) =>
+          get().handleEvent(payload as EngineEvent),
+        );
+      }
+
+      const ready = await window.agent.ready();
+      if (!ready.ok) {
+        // 保持未 booted：由 StartupPanel 展示失败阶段并提供「重试启动」，成功后重新走 boot()
+        set({ bootError: `引擎启动失败：${ready.error ?? "未知原因"}` });
+        return;
+      }
+      set({ bootError: null });
+
+      await get().refreshProjects();
+      void useRuntime.getState().hydrate().catch((err) => {
+        set({ notice: `任务加载失败：${err instanceof Error ? err.message : String(err)}` });
+      });
+      const active = get().projects.find((p) => p.id === get().projectId) ?? null;
+      await get().applyProjectChange(active, active?.lastSessionId);
+      set({ booted: true });
+    } catch (err) {
+      // 任何一步失败都不能让界面卡死在空白启动面板：暴露错误，StartupPanel 可重试
+      set({ bootError: `启动初始化失败：${err instanceof Error ? err.message : String(err)}` });
     }
-
-    const ready = await window.agent.ready();
-    if (!ready.ok) {
-      set({ booted: true, bootError: `引擎启动失败：${ready.error ?? "未知原因"}` });
-      return;
-    }
-
-    await get().refreshProjects();
-    void useRuntime.getState().hydrate().catch((err) => {
-      set({ notice: `任务加载失败：${err instanceof Error ? err.message : String(err)}` });
-    });
-    const active = get().projects.find((p) => p.id === get().projectId) ?? null;
-    await get().applyProjectChange(active, active?.lastSessionId);
-    set({ booted: true });
   },
 
   /** 项目切换的唯一重建入口。事件与 activate 快照两条路都往这里走，靠 switchTargetId 去重 */
@@ -196,6 +246,7 @@ export const useApp = create<AppState>()((set, get) => ({
     }
     switchTargetId = targetId;
     const seq = ++switchSeq;
+    dropPendingEngineEvents();
 
     set({
       projectId: targetId,
@@ -346,6 +397,27 @@ export const useApp = create<AppState>()((set, get) => ({
     }
   },
   handleEvent(event) {
+    if (event.type === "tool.approval-request") {
+      useApproval.getState().push(event.properties as unknown as ApprovalRequest);
+      return;
+    }
+    if (event.type === "browser.open") {
+      const url = event.properties?.url;
+      // 纵深防御：主进程已 normalize，这里再挡一次非 http 协议
+      if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+        useInspector.getState().openBrowser(url);
+      }
+      return;
+    }
+    if (event.type === "browser.close") {
+      useInspector.getState().closeBrowser();
+      return;
+    }
+    if (event.type === "tool.approval-expired") {
+      const id = event.properties?.id;
+      if (typeof id === "string") useApproval.getState().expire(id);
+      return;
+    }
     if (event.type === "runtime.event") {
       const payload = event.properties?.event as RuntimeEvent | undefined;
       if (payload) useRuntime.getState().handleEvent(payload);
@@ -362,7 +434,22 @@ export const useApp = create<AppState>()((set, get) => ({
       const connected = Boolean(event.properties?.connected);
       const wasConnected = get().engine.connected;
       set((s) => ({ engine: { ...s.engine, connected } }));
-      if (!wasConnected && connected) void get().resync();
+      if (!wasConnected && connected) {
+        // 重连后会重拉快照，积压的流式片段必须作废，
+        // 否则它们会在快照之后追加一遍，表现为文本重复
+        dropPendingEngineEvents();
+        void get().resync();
+      }
+      return;
+    }
+
+    if (event.type === "engine.degraded") {
+      const projectId = event.properties?.projectId as string | undefined;
+      if (projectId && projectId !== get().projectId) return;
+      // 事件流丢过数据，状态可能停在运行中：作废积压并重拉一次
+      dropPendingEngineEvents();
+      set((s) => ({ engine: { ...s.engine, status: {} } }));
+      void get().resync();
       return;
     }
 
@@ -371,13 +458,9 @@ export const useApp = create<AppState>()((set, get) => ({
       if (projectId && projectId !== get().projectId) return;
       const payload = event.properties?.event as EngineEvent | undefined;
       if (!payload) return;
-      if (payload.type === "engine.connection") {
-        const wasConnected = get().engine.connected;
-        set((s) => ({ engine: applyEvent(s.engine, payload) }));
-        if (!wasConnected && payload.properties?.connected) void get().resync();
-      } else {
-        set((s) => ({ engine: applyEvent(s.engine, payload) }));
-      }
+      // 流式片段先入队，由合并窗口一次写入，减少渲染次数
+      pendingEngineEvents.push(payload);
+      scheduleEngineFlush();
       return;
     }
 
@@ -411,6 +494,17 @@ export const useApp = create<AppState>()((set, get) => ({
       const errors = { ...s.engine.errors };
       delete errors[id];
       return { engine: { ...s.engine, errors } };
+    });
+  },
+
+  clearLastRequest(sessionId) {
+    const id = sessionId ?? get().sessionId;
+    if (!id) return;
+    set((s) => {
+      if (!s.lastRequests[id]) return s;
+      const next = { ...s.lastRequests };
+      delete next[id];
+      return { lastRequests: next };
     });
   },
 
@@ -579,6 +673,8 @@ export const useApp = create<AppState>()((set, get) => ({
       return;
     }
 
+    // 快照会覆盖整段消息，先把队列里还没落地的片段作废，避免重复追加
+    dropPendingEngineEvents();
     set((s) => ({
       engine: {
         ...replaceMessages(s.engine, id, messagesRes.data ?? []),
@@ -672,6 +768,7 @@ export const useApp = create<AppState>()((set, get) => ({
       set({ notice: "没有可用模型，检查 opencode 的 provider 配置" });
       return;
     }
+    if (get().sending || (get().sessionId && get().sessionBusy[get().sessionId!])) return;
 
     const parts: unknown[] = [];
     if (trimmed) parts.push({ type: "text", text: trimmed });
@@ -704,6 +801,7 @@ export const useApp = create<AppState>()((set, get) => ({
       sessionBusy: { ...s.sessionBusy, [sessionId]: true },
       sending: s.sessionId === sessionId ? true : s.sending,
       notice: null,
+      lastRequests: { ...s.lastRequests, [sessionId]: { text: trimmed, attachments: files } },
     }));
     try {
       const res = await window.agent.post<Message>(
@@ -716,14 +814,27 @@ export const useApp = create<AppState>()((set, get) => ({
       );
       if (!res.ok || (res.data as any)?.info?.error) {
         const err = (res.data as any)?.info?.error;
-        set({
-          notice:
-            typeof res.data === "string"
-              ? res.data
-              : (err?.data?.message ?? err?.name ?? `请求失败（${res.status}）`),
-        });
+        const message =
+          typeof res.data === "string"
+            ? res.data
+            : (err?.data?.message ?? err?.name ?? `请求失败（${res.status}）`);
+        // 超时只说明引擎没在时限内回执，消息通常已经受理、内容仍会经事件流到达。
+        // 这种情况弹顶部横幅只会误导，交给日志记录即可。
+        const transientTimeout = res.status === 408 || res.status === 504;
+        if (!transientTimeout) set({ notice: message });
       }
       await get().refreshSessions();
+      // 兜底：首条消息若迟迟没有落到界面上（事件丢失、引擎冷启动等），
+      // 自己补拉一次，省得用户靠切会话才能看到记录
+      const finalSessionId = sessionId;
+      setTimeout(() => {
+        if (get().sessionId !== finalSessionId) return;
+        const list = get().engine.messages[finalSessionId];
+        if (!list || list.length === 0) void get().selectSession(finalSessionId);
+      }, 6000);
+    } catch (error) {
+      set({ notice: `发送失败：${error instanceof Error ? error.message : String(error)}` });
+      throw error;
     } finally {
       set((s) => {
         const sessionBusy = { ...s.sessionBusy };
@@ -739,7 +850,31 @@ export const useApp = create<AppState>()((set, get) => ({
   async abort() {
     const sessionId = get().sessionId;
     if (!sessionId) return;
-    await window.agent.post(`/session/${sessionId}/abort`, {});
+    set((s) => ({
+      sessionBusy: { ...s.sessionBusy, [sessionId]: true },
+      sending: true,
+      notice: "正在终止当前任务…",
+    }));
+    try {
+      const res = await window.agent.post(`/session/${sessionId}/abort`, {});
+      if (!res.ok) {
+        set({ notice: `终止失败（${res.status}）：${typeof res.data === "string" ? res.data : "引擎未接受终止请求"}` });
+        return;
+      }
+      set({ notice: "终止请求已发送，等待引擎确认停止…" });
+    } catch (error) {
+      set({ notice: `终止失败：${error instanceof Error ? error.message : String(error)}` });
+      throw error;
+    } finally {
+      set((s) => {
+        const sessionBusy = { ...s.sessionBusy };
+        delete sessionBusy[sessionId];
+        return {
+          sessionBusy,
+          sending: s.sessionId === sessionId ? Boolean(sessionBusy[sessionId]) : s.sending,
+        };
+      });
+    }
   },
 
   async replyPermission(id, reply) {

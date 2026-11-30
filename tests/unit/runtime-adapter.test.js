@@ -56,7 +56,7 @@ describe("OpenCodeEngineAdapter", () => {
         agent: "build",
         parts: [{ type: "text", text: "execute" }],
       },
-      context: { projectId: "prj_a" },
+      context: { projectId: "prj_a", signal: undefined, timeoutMs: 1000 },
     });
     expect(usage).toEqual([
       expect.objectContaining({ inputTokens: 15, contextTokens: 15, costUsd: 0.02 }),
@@ -100,6 +100,23 @@ describe("OpenCodeEngineAdapter", () => {
     const failing = setup(async () => response("unavailable", { ok: false, status: 503 }));
     await expect(failing.adapter.sendMessage("s", { text: "work" })).rejects.toMatchObject({ status: 502 });
     failing.adapter.close();
+  });
+
+  it("passes cancellation and timeout to the engine HTTP request", async () => {
+    const controller = new AbortController();
+    let received;
+    const { adapter } = setup(async (_method, _path, _body, context) => {
+      received = context;
+      return new Promise((_resolve, reject) => {
+        context.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+      });
+    });
+    const pending = adapter.sendMessage("s", { text: "work" }, { signal: controller.signal, timeoutMs: 1234, projectId: "prj_a" });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(received).toMatchObject({ signal: controller.signal, timeoutMs: 1234, projectId: "prj_a" });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    adapter.close();
   });
 
   it("bounds idle waiting with a timeout", async () => {

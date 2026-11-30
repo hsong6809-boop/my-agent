@@ -38,6 +38,7 @@ class FakeEngine extends EventEmitter {
     this.script = script;
     this.sessions = new Set(sessions);
     this.calls = [];
+    this.messageOptions = [];
     this.created = [];
     this.aborted = [];
     this.summarized = [];
@@ -56,9 +57,10 @@ class FakeEngine extends EventEmitter {
     return this.sessions.has(id);
   }
 
-  async sendMessage(sessionId, body, { signal } = {}) {
+  async sendMessage(sessionId, body, { signal, timeoutMs, projectId } = {}) {
     const index = this.calls.length;
     this.calls.push({ sessionId, ...body });
+    this.messageOptions.push({ signal, timeoutMs, projectId });
     const handler = this.script[index] ?? (() => ({ text: `result-${index}` }));
     if (typeof handler !== "function") return handler;
     return new Promise((resolve, reject) => {
@@ -171,7 +173,7 @@ describe("TaskRunner", () => {
         () => { attempt += 1; throw new EngineError("temporary model failure"); },
         () => { attempt += 1; return { text: "recovered" }; },
       ],
-      task: { steps: [{ id: "one", retry: { maxAttempts: 2, backoffMs: 10 } }] },
+      task: { steps: [{ id: "one", readOnly: true, retry: { maxAttempts: 2, backoffMs: 10 } }] },
     });
     const result = await runner.run("task-1");
     expect(result.status).toBe("succeeded");
@@ -189,7 +191,7 @@ describe("TaskRunner", () => {
         () => { throw new EngineError("primary unavailable"); },
         () => ({ text: "fallback result" }),
       ],
-      task: { fallbackModels: [{ providerID: "backup", modelID: "model-b" }] },
+      task: { steps: [{ id: "one", readOnly: true }], fallbackModels: [{ providerID: "backup", modelID: "model-b" }] },
     });
     const result = await runner.run("task-1");
     expect(result.status).toBe("succeeded");
@@ -234,7 +236,10 @@ describe("TaskRunner", () => {
 
   it("pauses an in-flight step and resumes it without losing the plan", async () => {
     const gate = deferred();
-    const { store, engine, runner } = setup({ script: [() => gate.promise, () => ({ text: "finished" })] });
+    const { store, engine, runner } = setup({
+      script: [() => gate.promise, () => ({ text: "finished" })],
+      task: { steps: [{ id: "one", readOnly: true }] },
+    });
     const running = runner.run("task-1");
     await waitFor(() => engine.calls.length === 1, "first engine call");
     const paused = await runner.pause("task-1");
@@ -251,6 +256,27 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
+  it("uses a new execution key for a manual retry of a non-idempotent paused step", async () => {
+    const gate = deferred();
+    const { runner } = setup({
+      script: [() => gate.promise, () => ({ text: "manually retried" })],
+      task: { steps: [{ id: "one", sideEffect: true }] },
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => runner.engine.calls.length === 1, "first attempt");
+    const paused = await runner.pause("task-1");
+    expect(paused.plan.steps[0].attempts).toBe(1);
+    expect((await running).status).toBe("paused");
+    const result = await runner.resume("task-1");
+    expect(result.status).toBe("succeeded");
+    expect(result.plan.steps[0].attempts).toBe(2);
+    expect(result.checkpoint.sideEffects.map((item) => item.executionKey)).toEqual([
+      "task-1:launch:one:1",
+      "task-1:launch:one:2",
+    ]);
+    runner.close();
+  });
+
   it("cancels the task and aborts the bound session", async () => {
     const gate = deferred();
     const { engine, runner } = setup({ script: [() => gate.promise] });
@@ -260,6 +286,8 @@ describe("TaskRunner", () => {
     expect(cancelled.status).toBe("cancelled");
     expect(cancelled.plan.steps[0].status).toBe("cancelled");
     expect(engine.aborted).toEqual([cancelled.sessionId]);
+    expect(engine.messageOptions[0].signal.aborted).toBe(true);
+    expect(engine.messageOptions[0].projectId).toBe("project-1");
     expect((await running).status).toBe("cancelled");
     gate.reject(abortError());
     runner.close();
@@ -276,6 +304,7 @@ describe("TaskRunner", () => {
     const running = runner.run("task-1");
     await waitFor(() => store.get("task-1").status === "waiting_permission", "permission state");
     expect(store.get("task-1").plan.steps[0].status).toBe("waiting_permission");
+    await expect(runner.replyPermission("task-1", "permission-other", "once")).rejects.toMatchObject({ code: "PERMISSION_MISMATCH" });
     await runner.replyPermission("task-1", "permission-1", "once");
     expect(engine.replies).toEqual([{ sessionId: "session-1", permissionId: "permission-1", response: "once" }]);
     gate.resolve({ text: "permission granted" });
@@ -303,6 +332,48 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
+  it("resumes from permission.replied without a second reply request", async () => {
+    const gate = deferred();
+    const { store, engine, runner } = setup({
+      script: [({ engine: emitter, sessionId }) => {
+        emitter.emit("event", { type: "permission.asked", properties: { id: "permission-1", sessionID: sessionId } });
+        return gate.promise;
+      }],
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => store.get("task-1").status === "waiting_permission", "permission state");
+    engine.emit("event", { type: "permission.replied", properties: { id: "permission-1", sessionID: "session-1" } });
+    expect(store.get("task-1").status).toBe("running");
+    expect(store.get("task-1").checkpoint.pendingPermission).toBeNull();
+    gate.resolve({ text: "replied" });
+    expect((await running).status).toBe("succeeded");
+    expect(engine.replies).toHaveLength(0);
+    runner.close();
+  });
+
+  it("pauses the duration timer while waiting for permission and resumes it afterwards", async () => {
+    const gate = deferred();
+    let now = 0;
+    const { store, runner } = setup({
+      script: [({ engine: emitter, sessionId }) => {
+        emitter.emit("event", { type: "permission.asked", properties: { id: "permission-1", sessionID: sessionId } });
+        return gate.promise;
+      }],
+      runner: { now: () => now },
+      task: { budget: { maxDurationMs: 100 } },
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => store.get("task-1").status === "waiting_permission", "permission state");
+    now = 200;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(store.get("task-1").status).toBe("waiting_permission");
+    await runner.replyPermission("task-1", "permission-1", "once");
+    expect(store.get("task-1").budget.usage.lastResumedAt).not.toBeNull();
+    gate.resolve({ text: "done" });
+    expect((await running).status).toBe("succeeded");
+    runner.close();
+  });
+
   it("requires confirmation before replaying a non-idempotent interrupted step", async () => {
     const { store, engine, runner } = setup({
       sessions: ["existing-session"],
@@ -311,7 +382,11 @@ describe("TaskRunner", () => {
         status: "running",
         sessionId: "existing-session",
         steps: [{ id: "one", status: "running", attempts: 1 }],
-        checkpoint: { pendingStepId: "one", summary: "prior work" },
+        checkpoint: {
+          pendingStepId: "one",
+          summary: "prior work",
+          sideEffects: [{ executionKey: "task-1:launch:one:1", stepId: "one", attempt: 1, status: "started" }],
+        },
       },
     });
     const waiting = await runner.run("task-1");
@@ -322,6 +397,10 @@ describe("TaskRunner", () => {
     const result = await runner.resume("task-1", { confirmRecovery: true });
     expect(result.status).toBe("succeeded");
     expect(result.plan.steps[0].attempts).toBe(2);
+    expect(result.checkpoint.sideEffects.map((item) => item.executionKey)).toEqual([
+      "task-1:launch:one:1",
+      "task-1:launch:one:2",
+    ]);
     expect(store.get("task-1").checkpoint.recoveryConfirmation).toBeNull();
     runner.close();
   });
@@ -376,6 +455,101 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
+  it("rejects an empty model plan", async () => {
+    const { runner } = setup({ script: [() => ({ text: '{"steps":[]}' })], task: { steps: [] } });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.code).toBe("INVALID_MODEL_PLAN");
+    runner.close();
+  });
+
+  it("does not automatically retry a non-idempotent side effect", async () => {
+    const { engine, runner } = setup({
+      script: [() => { throw new EngineError("temporary failure"); }],
+      task: { steps: [{ id: "one", sideEffect: true, retry: { maxAttempts: 3, backoffMs: 0 } }] },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.plan.steps[0].attempts).toBe(1);
+    expect(engine.calls).toHaveLength(1);
+    expect(result.checkpoint.sideEffects).toHaveLength(1);
+    expect(result.checkpoint.sideEffects[0].idempotencyEnforced).toBe(false);
+    runner.close();
+  });
+
+  it("reuses a persisted execution key only for declared idempotent recovery", async () => {
+    const { store, runner } = setup({
+      sessions: ["existing-session"],
+      script: [() => ({ text: "context restored" }), () => ({ text: "step restored" })],
+      task: {
+        status: "running",
+        sessionId: "existing-session",
+        launchKey: "launch-1",
+        executionKey: "execution-1",
+        steps: [{ id: "one", status: "running", attempts: 1, idempotencyKey: "effect-1" }],
+        checkpoint: {
+          pendingStepId: "one",
+          summary: "prior work",
+          sideEffects: [{
+            key: "effect-1",
+            executionKey: "execution-1:one:1",
+            launchKey: "launch-1",
+            stepId: "one",
+            attempt: 1,
+            status: "started",
+            idempotencyEnforced: false,
+          }],
+        },
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("succeeded");
+    expect(result.checkpoint.sideEffects).toHaveLength(1);
+    expect(result.checkpoint.sideEffects[0]).toMatchObject({
+      executionKey: "execution-1:one:1",
+      status: "completed",
+      recoveryCount: 1,
+      idempotencyEnforced: false,
+    });
+    expect(store.get("task-1").launchKey).toBe("launch-1");
+    runner.close();
+  });
+
+  it("recovers an interrupted idempotent execution from disk without a duplicate record", async () => {
+    const gate = deferred();
+    const initial = setup({
+      script: [() => gate.promise],
+      task: { steps: [{ id: "one", idempotencyKey: "effect-1" }] },
+    });
+    const running = initial.runner.run("task-1");
+    await waitFor(() => initial.engine.calls.length === 1, "persisted execution");
+    initial.runner.close();
+    expect((await running).status).toBe("running");
+    const store = new TaskStore({ filePath: path.join(initial.dir, "tasks.json"), logger: silentLogger });
+    const engine = new FakeEngine({ sessions: ["session-1"], script: [() => ({ text: "recovered" })] });
+    const runner = new TaskRunner({ store, engine, logger: silentLogger, defaultModel: { providerID: "primary", modelID: "model-a" } });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("succeeded");
+    expect(result.checkpoint.sideEffects).toHaveLength(1);
+    expect(result.checkpoint.sideEffects[0]).toMatchObject({ status: "completed", recoveryCount: 1 });
+    expect(engine.calls).toHaveLength(1);
+    runner.close();
+    store.close();
+  });
+
+  it("does not recreate a session when the previous creation outcome is unknown", async () => {
+    const { engine, runner } = setup({
+      task: {
+        checkpoint: { sessionCreation: { executionKey: "execution-1:session:1", generation: 1, status: "started" } },
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.code).toBe("EXECUTION_OUTCOME_UNKNOWN");
+    expect(engine.created).toHaveLength(0);
+    runner.close();
+  });
+
   it("creates a versioned plan when the task has no steps", async () => {
     const { runner } = setup({
       script: [
@@ -392,16 +566,48 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
-  it("records compensation without rewriting the failed attempt", async () => {
+  it("executes registered compensation through persisted states", async () => {
+    const statuses = [];
+    const { runner } = setup({
+      script: [() => { throw new EngineError("failed"); }],
+      runner: { compensationExecutors: { "delete artifact": async () => ({ ok: true }) } },
+      task: { steps: [{ id: "one", retry: { maxAttempts: 1 }, compensation: "delete artifact" }] },
+    });
+    runner.on("compensation.updated", (event) => statuses.push(event.compensationStatus));
+    await runner.run("task-1");
+    const result = await runner.executeCompensation("task-1", "one");
+    expect(statuses).toEqual(["pending", "running", "succeeded"]);
+    expect(result.checkpoint.sideEffects[0].status).toBe("compensated");
+    expect(result.checkpoint.sideEffects[0].compensationStatus).toBe("succeeded");
+    expect(result.checkpoint.compensationLog).toHaveLength(1);
+    expect(result.plan.steps[0].status).toBe("failed");
+    runner.close();
+  });
+
+  it("persists compensation failure instead of claiming rollback", async () => {
+    const { runner } = setup({
+      script: [() => { throw new EngineError("failed"); }],
+      runner: { compensationExecutors: { "delete artifact": async () => { throw new Error("delete failed"); } } },
+      task: { steps: [{ id: "one", retry: { maxAttempts: 1 }, compensation: "delete artifact" }] },
+    });
+    await runner.run("task-1");
+    await expect(runner.executeCompensation("task-1", "one")).rejects.toMatchObject({ code: "COMPENSATION_FAILED" });
+    const task = runner.checkpoint("task-1");
+    expect(task.checkpoint.sideEffects[0]).toMatchObject({ status: "failed", compensationStatus: "failed" });
+    expect(task.checkpoint.compensationLog[0]).toMatchObject({ status: "failed", error: { message: "delete failed" } });
+    runner.close();
+  });
+
+  it("rejects unexecutable compensation without marking it successful", async () => {
     const { runner } = setup({
       script: [() => { throw new EngineError("failed"); }],
       task: { steps: [{ id: "one", retry: { maxAttempts: 1 }, compensation: "delete artifact" }] },
     });
     await runner.run("task-1");
-    const result = runner.recordCompensation("task-1", "one", { status: "ok", action: "delete artifact" });
-    expect(result.checkpoint.sideEffects[0].status).toBe("compensated");
-    expect(result.checkpoint.compensationLog).toHaveLength(1);
-    expect(result.plan.steps[0].status).toBe("failed");
+    expect(() => runner.recordCompensation("task-1", "one", { status: "ok", action: "delete artifact" }))
+      .toThrow(/成功证据/);
+    await expect(runner.executeCompensation("task-1", "one")).rejects.toMatchObject({ code: "COMPENSATION_NOT_EXECUTABLE" });
+    expect(runner.checkpoint("task-1").checkpoint.sideEffects[0].status).toBe("failed");
     runner.close();
   });
 });

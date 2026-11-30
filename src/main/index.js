@@ -4,7 +4,8 @@ const os = require("os");
 const path = require("path");
 const { createWindow } = require("./window");
 const { registerIpc } = require("./ipc");
-const { registerAppProtocol, installAppProtocol } = require("./app-protocol");
+const { registerAppProtocol, installAppProtocol, installPreviewProtocol } = require("./app-protocol");
+const files = require("./files");
 const { ProjectStore, ensureWorkbench } = require("./projects");
 const { SidecarPool } = require("./sidecar-pool");
 const { ProjectManager } = require("./project-manager");
@@ -80,7 +81,17 @@ let win = null;
 let manager = null;
 let services = null;
 
+// 主进程事件出口的旁路监听（手机端 mobile-hub 借此拿到同一份事件流）
+const eventListeners = new Set();
+
 function sendToRenderer(payload) {
+  for (const listener of eventListeners) {
+    try {
+      listener(payload);
+    } catch (err) {
+      console.error("[events] listener failed", err);
+    }
+  }
   if (win && !win.isDestroyed()) {
     win.webContents.send(IPC.EVENT, payload);
     return true;
@@ -103,6 +114,7 @@ function focusWindow() {
 function startApp() {
   app.whenReady().then(async () => {
     installAppProtocol();
+    installPreviewProtocol(() => files);
 
     app.on("web-contents-created", (_e, contents) => {
       contents.on("did-fail-load", (_ev, code, desc, url) =>
@@ -132,7 +144,16 @@ function startApp() {
       environmentProvider: (project) => services?.projectEnvironment(project.id) ?? {},
     });
     manager = new ProjectManager({ store, pool, sendToRenderer });
-    services = new AppServices({ manager, userData, sendToRenderer, getWindow: () => win });
+    services = new AppServices({
+      manager,
+      userData,
+      sendToRenderer,
+      getWindow: () => win,
+      registerEventListener: (listener) => {
+        eventListeners.add(listener);
+        return () => eventListeners.delete(listener);
+      },
+    });
 
     if (!fs.existsSync(DEFAULT_OPENCODE_CLI)) {
       console.error(

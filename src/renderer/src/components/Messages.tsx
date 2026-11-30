@@ -1,7 +1,8 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Streamdown } from "streamdown";
 import {
+  AlertCircle,
   ArrowDown,
   Bot,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
 import type { Message, Part, ToolPart } from "@/lib/types";
 import { ToolCard } from "@/components/tools";
 import { useApp } from "@/store/app-store";
+import { useInspector } from "@/store/inspector";
 import { cn } from "@/lib/utils";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
@@ -20,10 +22,20 @@ function Chevron({ open, className }: { open: boolean; className?: string }) {
   return <Icon className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
 }
 
-/** 正文：流式 markdown。流到一半的残句由 Streamdown 兜住，不会闪烁报错 */
-function TextPartView({ part }: { part: Part & { text?: string } }) {
+/**
+ * 正文。流式阶段用纯文本：每个片段都完整解析一次 markdown 是长回复卡顿的主因，
+ * 等本轮结束再交给 Streamdown 做正式排版。
+ */
+function TextPartView({ part, streaming }: { part: Part & { text?: string }; streaming: boolean }) {
   const text = part.text ?? "";
   if (!text.trim()) return null;
+  if (streaming) {
+    return (
+      <div className="md-body">
+        <p className="whitespace-pre-wrap break-words">{text}</p>
+      </div>
+    );
+  }
   return (
     <div className="md-body">
       <Streamdown>{text}</Streamdown>
@@ -32,15 +44,29 @@ function TextPartView({ part }: { part: Part & { text?: string } }) {
 }
 
 /** 思考块：从属层。用左侧竖线 + 缩进表达"这是内部推演，不是对用户说的话" */
-function ReasoningPartView({ part }: { part: Part & { text?: string } }) {
-  const [open, setOpen] = useState(false);
+function ReasoningPartView({
+  part,
+  defaultOpen = false,
+}: {
+  part: Part & { text?: string };
+  defaultOpen?: boolean;
+}) {
+  // 手动操作优先；没手动过时，流式期间自动展开，结束后保持展开不回弹
+  const [manual, setManual] = useState<boolean | null>(null);
+  const [autoOpened, setAutoOpened] = useState(defaultOpen);
+
+  useEffect(() => {
+    if (defaultOpen) setAutoOpened(true);
+  }, [defaultOpen]);
+
+  const open = manual ?? (defaultOpen || autoOpened);
   const text = part.text ?? "";
   if (!text.trim()) return null;
   return (
     <div className="relative pl-3.5">
       <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/90" />
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setManual(!open)}
         className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
       >
         <Chevron open={open} className="size-3" />
@@ -143,7 +169,13 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function MessageItem({ message }: { message: Message }) {
+const MessageItem = memo(function MessageItem({
+  message,
+  streaming,
+}: {
+  message: Message;
+  streaming: boolean;
+}) {
   const { info, parts } = message;
   const isUser = info.role === "user";
   const send = useApp((s) => s.send);
@@ -270,9 +302,9 @@ function MessageItem({ message }: { message: Message }) {
         {parts.map((part) => {
           switch (part.type) {
             case "text":
-              return <TextPartView key={part.id} part={part} />;
+              return <TextPartView key={part.id} part={part} streaming={streaming} />;
             case "reasoning":
-              return <ReasoningPartView key={part.id} part={part} />;
+              return <ReasoningPartView key={part.id} part={part} defaultOpen={streaming} />;
             case "tool":
               return <ToolCard key={part.id} part={part as ToolPart} />;
             case "file":
@@ -292,21 +324,40 @@ function MessageItem({ message }: { message: Message }) {
       )}
 
       {info.error != null && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-[13px] text-destructive">
-          {typeof info.error === "string"
-            ? info.error
-            : ((info.error as any)?.data?.message ??
-              (info.error as any)?.name ??
-              "模型调用失败")}
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">
+          <div className="flex items-center gap-1.5 font-medium">
+            <AlertCircle className="size-3.5 shrink-0" />
+            {info.finish === "aborted" ? "本轮已终止" : "本轮调用失败"}
+          </div>
+          <p className="mt-1 break-words">
+            {info.finish === "aborted"
+              ? "模型已停止生成。可以编辑上一条消息后重发，或在顶部错误条中重试。"
+              : typeof info.error === "string"
+                ? info.error
+                : ((info.error as any)?.data?.message ??
+                  (info.error as any)?.message ??
+                  (info.error as any)?.name ??
+                  "模型调用失败")}
+          </p>
         </div>
       )}
       </div>
     </div>
   );
-}
+});
 
-/** 运行中的三点头 */
-function ThinkingRow() {
+/** 运行中的三点头 + 已等待秒数：模型首个片段可能要等很久，没有计时会像卡死 */
+function ThinkingRow({ startedAt }: { startedAt: number | null }) {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!startedAt) return;
+    const tick = () => setSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
   return (
     <div className="flex items-center gap-1.5 py-3 pl-9 text-[13px] text-muted-foreground">
       <span className="inline-flex items-center gap-1">
@@ -315,6 +366,7 @@ function ThinkingRow() {
         <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/50" />
       </span>
       思考中…
+      {seconds > 0 && <span className="ml-1 font-mono text-[12px] tabular-nums opacity-60">{seconds}s</span>}
     </div>
   );
 }
@@ -352,6 +404,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   ref,
 ) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const openBrowser = useInspector((s) => s.openBrowser);
   // 吸底是「用户意图」而不是「当前偏移」：程序自己写的 scrollTop 也会触发 scroll，
   // 不能让它把跟随状态误判成「用户往上翻」
   const pinnedRef = useRef(true);
@@ -359,6 +412,16 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   const userIntentAtRef = useRef(0);
   const prevFirstIdRef = useRef<string | undefined>(undefined);
   const [showJump, setShowJump] = useState(false);
+  const lastScrollAtRef = useRef(0);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 只有最后一条助手消息处于“正在生成”状态，其余消息一律走正式 markdown 渲染
+  const streaming = busy;
+  // 本轮开始等待的时刻，用来在空窗期给出计时反馈
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    setStreamStartedAt((prev) => (busy ? (prev ?? Date.now()) : null));
+  }, [busy]);
 
   const count = messages.length + (busy ? 1 : 0);
 
@@ -378,6 +441,13 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     programmaticAtRef.current = performance.now();
   };
 
+  useEffect(
+    () => () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    },
+    [],
+  );
+
   const noteIntent = () => {
     userIntentAtRef.current = performance.now();
   };
@@ -393,6 +463,28 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       const el = boxRef.current;
       if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
     });
+  };
+
+  /**
+   * 流式期间每个片段都会调用一次滚底，读 scrollHeight 会强制布局。
+   * 这里按 60ms 窗口合并，保证跟手又不会把主线程拖垮。
+   */
+  const SCROLL_THROTTLE_MS = 60;
+  const throttledScrollToEnd = () => {
+    const now = performance.now();
+    const elapsed = now - lastScrollAtRef.current;
+    if (elapsed >= SCROLL_THROTTLE_MS) {
+      lastScrollAtRef.current = now;
+      scrollToEnd();
+      return;
+    }
+    if (scrollTimerRef.current) return;
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      if (!pinnedRef.current) return;
+      lastScrollAtRef.current = performance.now();
+      scrollToEnd();
+    }, SCROLL_THROTTLE_MS - elapsed);
   };
 
   const unpin = () => {
@@ -434,7 +526,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       scrollToEnd();
       return;
     }
-    if (pinnedRef.current) scrollToEnd();
+    if (pinnedRef.current) throttledScrollToEnd();
     else setShowJump(true);
     // 依赖只取内容：scrollToEnd 用到的 ref / virtualizer 实例都是稳定的
   }, [messages, busy]);
@@ -497,6 +589,16 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
         ref={boxRef}
         onScroll={onScroll}
         onPointerDown={noteIntent}
+        onClickCapture={(event) => {
+          // markdown 里的 http 链接交给内置浏览器，不打断当前会话上下文
+          const anchor = (event.target as HTMLElement | null)?.closest?.("a[href]");
+          if (!(anchor instanceof HTMLAnchorElement)) return;
+          const href = anchor.getAttribute("href") ?? "";
+          if (!/^https?:\/\//i.test(href)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openBrowser(href);
+        }}
         onWheel={(e) => {
           noteIntent();
           if (e.deltaY < 0) unpin();
@@ -526,9 +628,16 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
                 }}
               >
                 {item.index < messages.length ? (
-                  <MessageItem message={messages[item.index]} />
+                  <MessageItem
+                    message={messages[item.index]}
+                    streaming={
+                      streaming &&
+                      item.index === messages.length - 1 &&
+                      messages[item.index].info.role === "assistant"
+                    }
+                  />
                 ) : (
-                  <ThinkingRow />
+                  <ThinkingRow startedAt={streamStartedAt} />
                 )}
               </div>
             ))}

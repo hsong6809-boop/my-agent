@@ -96,6 +96,44 @@ describe("RuntimeService", () => {
     await service.shutdown();
   });
 
+  it("preserves task execution config and deduplicates persisted launch keys", async () => {
+    const dataDir = tempDir();
+    const service = new RuntimeService({ dataDir, request: async () => response({}), logger: silentLogger });
+    const input = {
+      projectId: "project-1",
+      goal: "configured task",
+      plan: { steps: [{ id: "one", instructions: "work" }] },
+      agent: "build",
+      model: { providerID: "p", modelID: "primary" },
+      stepTimeoutMs: 1234,
+      fallbackModels: [{ providerID: "p", modelID: "backup" }],
+      launchKey: "workflow-run:node:1",
+      executionKey: "workflow-execution-1",
+    };
+    const first = service.createTask(input, { autoStart: false });
+    const duplicate = service.createTask(input, { autoStart: false });
+    expect(duplicate.id).toBe(first.id);
+    expect(service.listTasks()).toHaveLength(1);
+    expect(first).toMatchObject({
+      launchKey: input.launchKey,
+      executionKey: input.executionKey,
+      agent: "build",
+      model: input.model,
+      stepTimeoutMs: 1234,
+      fallbackModels: input.fallbackModels,
+    });
+    expect(first.plan.steps).toHaveLength(1);
+    expect(() => service.createTask({ ...input, goal: "different" }, { autoStart: false })).toThrow(/launchKey/);
+    expect(() => service.createTask({ projectId: "project-1", goal: "empty", steps: [] }, { autoStart: false })).toThrow(/不能为空/);
+    expect(() => service.updatePlan(first.id, [])).toThrow(/不能为空/);
+    expect(() => service.createTask({ projectId: "project-1", goal: "bad timeout", stepTimeoutMs: 0 }, { autoStart: false })).toThrow(/stepTimeoutMs/);
+    await service.shutdown();
+    const restored = new RuntimeService({ dataDir, request: async () => response({}), logger: silentLogger });
+    expect(restored.createTask(input, { autoStart: false }).id).toBe(first.id);
+    expect(restored.listTasks()).toHaveLength(1);
+    await restored.shutdown();
+  });
+
   it("versions plan edits and creates tasks from persisted event schedules", async () => {
     const dataDir = tempDir();
     const fixture = engineFixture();

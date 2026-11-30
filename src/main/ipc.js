@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { ipcMain, dialog } = require("electron");
+const { ipcMain, dialog, shell } = require("electron");
 const fs = require("fs");
 const { IPC } = require("../shared/constants");
 const {
@@ -13,6 +13,8 @@ const {
   isTrustedSender,
 } = require("./validation");
 const { AppError, normalizeError } = require("./lib/errors");
+const files = require("./files");
+const { PREVIEW_BASE } = require("./app-protocol");
 
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
 
@@ -133,11 +135,40 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
   });
 
   secureHandle(IPC.READY, () => services?.ready() ?? manager.ready());
+  secureHandle(IPC.STARTUP_STATUS, () => services?.startupStatus() ?? null);
+  secureHandle(IPC.FILES_RECENT, (_event, payload) => {
+    const limit = Number.isSafeInteger(payload?.limit) ? Math.min(Math.max(payload.limit, 1), 50) : 12;
+    return files.listRecentFiles(manager.activeProject?.path, { limit });
+  });
+  secureHandle(IPC.FILES_OPEN, (_event, payload) => {
+    if (!payload || typeof payload.path !== "string") {
+      throw new AppError("INVALID_SCHEMA", "path 必须是字符串");
+    }
+    return files.openFile(manager.activeProject?.path, payload.path, { previewBase: PREVIEW_BASE })
+      .then((file) => ({ ok: true, file }));
+  });
+  secureHandle(IPC.FILES_OPEN_EXTERNAL, async (_event, payload) => {
+    if (!payload || typeof payload.path !== "string") {
+      throw new AppError("INVALID_SCHEMA", "path 必须是字符串");
+    }
+    const full = files.resolveInsidePath(manager.activeProject?.path, payload.path);
+    const error = await shell.openPath(full);
+    if (error) throw new AppError("FILE_OPEN_FAILED", error, { status: 500 });
+    return { ok: true };
+  });
   secureHandle(IPC.SESSIONS_ALL, (_event, _payload, { requestId, win }) => manager.listAllSessions({
     requestId,
     traceId: requestId,
     windowId: win.id,
   }), { measure: true });
+  secureHandle(IPC.OPEN_EXTERNAL, async (_event, url) => {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+      throw new AppError("INVALID_SCHEMA", "只允许打开 http/https 链接");
+    }
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+
   secureHandle(IPC.PROJECT_LIST, () => manager.list());
 
   secureHandle(IPC.PROJECT_OPEN, async (_event, dir) => manager.open(validateProjectOpen(dir)), { rejectErrors: true });
@@ -204,6 +235,7 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
 
   if (!services) return;
   const serviceHandle = (channel, handler) => secureHandle(channel, handler, { rejectErrors: true });
+  serviceHandle(IPC.STARTUP_RETRY, () => services.startupRetry());
   const requireObject = (value, label = "请求体") => {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("INVALID_SCHEMA", `${label} 必须是对象`);
     return value;
@@ -212,6 +244,14 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     if (typeof value !== "string" || !value.trim()) throw new AppError("INVALID_SCHEMA", `${label} 不能为空`);
     return value;
   };
+
+  serviceHandle(IPC.BROWSER_ATTACH, (_event, webContentsId) => services.attachBrowser(Number(webContentsId)));
+  serviceHandle(IPC.TOOL_APPROVAL_REPLY, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    if (typeof value.approved !== "boolean") throw new AppError("INVALID_SCHEMA", "approved 必须是布尔值");
+    return services.replyToolApproval(value.id, value.approved);
+  });
 
   serviceHandle(IPC.TASKS_LIST, () => services.listTasks());
   serviceHandle(IPC.TASK_CREATE, (_event, input) => {
@@ -280,6 +320,50 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     return services.runSkill(value.name, value.args ?? "");
   });
 
+  // ---- 技能市场（官方源试点） ----
+  serviceHandle(IPC.SKILLS_MARKET_SOURCES, () => services.skillMarketSources());
+  serviceHandle(IPC.SKILLS_MARKET_CATALOG, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.sourceId, "sourceId");
+    return services.skillMarketCatalog(value.sourceId);
+  });
+  serviceHandle(IPC.SKILLS_MARKET_CONTENT, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.sourceId, "sourceId");
+    requireString(value.skillId, "skillId");
+    requireString(value.version, "version");
+    return services.skillMarketContent(value);
+  });
+  serviceHandle(IPC.SKILLS_MARKET_INSTALL, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.sourceId, "sourceId");
+    requireString(value.skillId, "skillId");
+    requireString(value.version, "version");
+    return services.skillMarketInstall(value);
+  });
+  serviceHandle(IPC.SKILLS_MARKET_UPDATE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.sourceId, "sourceId");
+    requireString(value.skillId, "skillId");
+    return services.skillMarketUpdate(value);
+  });
+  serviceHandle(IPC.SKILLS_MARKET_OPERATION, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.operationId, "operationId");
+    return services.skillMarketOperation(value);
+  });
+  serviceHandle(IPC.SKILLS_ROLLBACK, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.skillId, "skillId");
+    requireString(value.version, "version");
+    return services.skillMarketRollback(value);
+  });
+  serviceHandle(IPC.SKILLS_UNINSTALL, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.skillId, "skillId");
+    return services.skillMarketUninstall(value);
+  });
+
   serviceHandle(IPC.AGENTS_LIST, () => services.listSubagents());
   serviceHandle(IPC.SUBAGENT_RUNS_LIST, () => services.listSubagentRuns());
   serviceHandle(IPC.SUBAGENT_DELEGATE, (_event, input) => {
@@ -291,10 +375,64 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
   });
   serviceHandle(IPC.SUBAGENT_CANCEL, (_event, id) => services.cancelSubagent(requireString(id, "id")));
 
+  // ---- Workflow MVP ----
+  serviceHandle(IPC.WORKFLOWS_LIST, () => services.listWorkflows());
+  serviceHandle(IPC.WORKFLOWS_CREATE, (_event, input) => services.createWorkflow(requireObject(input, "工作流定义")));
+  serviceHandle(IPC.WORKFLOWS_UPDATE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    return services.updateWorkflow(value.id, requireObject(value.patch, "patch"), {
+      expectedVersion: value.expectedVersion,
+      expectedStatus: value.expectedStatus,
+    });
+  });
+  serviceHandle(IPC.WORKFLOWS_ARCHIVE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    return services.archiveWorkflow(value.id, { expectedVersion: value.expectedVersion, expectedStatus: value.expectedStatus });
+  });
+  serviceHandle(IPC.WORKFLOWS_START, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.definitionId, "definitionId");
+    return services.startWorkflowRun({ definitionId: value.definitionId, input: value.input });
+  });
+  serviceHandle(IPC.WORKFLOWS_GET_RUN, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.runId, "runId");
+    return services.getWorkflowRun(value.runId, { afterSeq: value.afterSeq });
+  });
+  serviceHandle(IPC.WORKFLOWS_CANCEL, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.runId, "runId");
+    return services.cancelWorkflowRun(value.runId);
+  });
+  serviceHandle(IPC.WORKFLOWS_RETRY, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.runId, "runId");
+    return services.retryWorkflowRun(value.runId);
+  });
+  serviceHandle(IPC.WORKFLOWS_CONFIRM, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.runId, "runId");
+    return services.confirmWorkflowRun(value.runId);
+  });
+  serviceHandle(IPC.WORKFLOWS_EVENTS, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.runId, "runId");
+    return services.getWorkflowRun(value.runId, { afterSeq: value.afterSeq });
+  });
+
   serviceHandle(IPC.METRICS_GET, () => services.metricsSnapshot());
   serviceHandle(IPC.SETTINGS_GET, () => services.getSettings());
   serviceHandle(IPC.SETTINGS_SAVE, (_event, patch) => services.saveSettings(requireObject(patch, "settings")));
   serviceHandle(IPC.REMOTE_CONFIG, (_event, settings) => services.configureRemoteAccess(requireObject(settings, "remoteAccess")));
+  serviceHandle(IPC.MOBILE_PAIR_START, () => services.startMobilePairing());
+  serviceHandle(IPC.MOBILE_DEVICES, () => services.listMobileDevices());
+  serviceHandle(IPC.MOBILE_REVOKE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    return services.revokeMobileDevice(value.id);
+  });
   serviceHandle(IPC.UPDATE_CHECK, () => services.updateService.check());
   serviceHandle(IPC.DATA_EXPORT, () => services.exportData());
   serviceHandle(IPC.DATA_DELETE, (_event, payload) => {

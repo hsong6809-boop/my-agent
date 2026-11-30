@@ -7,8 +7,9 @@ const CSP = [
   "default-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: preview:",
   "font-src 'self' data:",
+  "frame-src 'self' preview:",
   "connect-src 'self'",
 ].join("; ");
 
@@ -41,6 +42,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, "src/renderer/index.html"),
         pelican: path.resolve(__dirname, "src/renderer/pelican.html"),
+        chain: path.resolve(__dirname, "src/renderer/chain-workspace.html"),
       },
     },
   },

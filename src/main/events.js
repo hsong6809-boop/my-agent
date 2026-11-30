@@ -1,4 +1,4 @@
-const { EVENT_RECONNECT_DELAY_MS } = require("../shared/constants");
+const { EVENT_RECONNECT_DELAY_MS, EVENT_MAX_BYTES } = require("../shared/constants");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -54,6 +54,7 @@ class EventStream {
    * @param {number} [options.heartbeatTimeoutMs]
    * @param {number} [options.streamTimeoutMs]
    * @param {number} [options.bufferSize]
+   * @param {number} [options.maxEventBytes]
    * @param {typeof fetch} [options.fetchImpl]
    * @param {(ms: number) => Promise<void>} [options.sleepImpl]
    */
@@ -70,6 +71,7 @@ class EventStream {
     heartbeatTimeoutMs = 45000,
     streamTimeoutMs = 30 * 60 * 1000,
     bufferSize = 1000,
+    maxEventBytes = EVENT_MAX_BYTES,
     fetchImpl = globalThis.fetch,
     sleepImpl = sleep,
   } = {}) {
@@ -86,6 +88,7 @@ class EventStream {
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
     this.streamTimeoutMs = streamTimeoutMs;
     this.bufferSize = bufferSize;
+    this.maxEventBytes = maxEventBytes;
     this.fetchImpl = fetchImpl;
     this.sleepImpl = sleepImpl;
     this.controller = null;
@@ -101,6 +104,8 @@ class EventStream {
     this.streamTimer = null;
     this.lastActivityAt = null;
     this.deliveryBlocked = false;
+    /** 丢弃过超大事件后置真，用于触发一次快照自愈 */
+    this.degraded = false;
   }
 
   start() {
@@ -190,7 +195,30 @@ class EventStream {
           buffer = buffer.slice(boundary.index + boundary[0].length);
           this.#handleChunk(chunk, runId);
         }
-        if (buffer.length > 1024 * 1024) throw new Error("SSE event exceeds 1 MiB");
+        if (buffer.length > this.maxEventBytes) {
+          // 单条事件过大（apply_patch 带文件全文时常见）。
+          // 丢掉这一段而不是断流：断流会让后续所有事件延迟到重连后才到。
+          // 但丢事件意味着状态可能失真（比如错过 session.status），
+          // 所以置降级标记，由上层重拉一次快照自愈。
+          this.logger.warn("SSE event exceeded limit; dropping oversized fragment", {
+            event: "sse.event_too_large",
+            projectId: this.projectId,
+            status: 413,
+            detail: `${buffer.length} > ${this.maxEventBytes}`,
+          });
+          buffer = "";
+          if (!this.degraded) {
+            this.degraded = true;
+            this.onEvent?.({ type: "engine.degraded", properties: { projectId: this.projectId, reason: "oversized-event" } }, {
+              sequence: ++this.sequence,
+              id: `local:degraded:${this.sequence}`,
+              sseId: null,
+              event: "degraded",
+              retry: null,
+              data: null,
+            });
+          }
+        }
       }
       if (buffer.trim()) this.#handleChunk(buffer, runId);
     } finally {

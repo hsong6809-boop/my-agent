@@ -444,26 +444,31 @@ class Sidecar {
     }
   }
 
-  async #ensureWithinDeadline(deadline, timeoutMs) {
+  async #ensureWithinDeadline(deadline, timeoutMs, signal) {
+    if (signal?.aborted) throw new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 });
     if (this.healthy) return;
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      throw new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", { status: 408, details: { timeoutMs } });
+      throw new AppError("REQUEST_TIMEOUT", `sidecar 请求超时（${Math.round(timeoutMs / 1000)} 秒）`, { status: 408, details: { timeoutMs } });
     }
     let timer;
+    let onAbort = () => {};
     try {
       await Promise.race([
         this.ensureRunning(),
         new Promise((_, reject) => {
+          onAbort = () => reject(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }));
           timer = setTimeout(() => reject(new AppError("REQUEST_TIMEOUT", "等待 sidecar 就绪超时", {
             status: 408,
             details: { timeoutMs },
           })), remaining);
           timer.unref?.();
+          signal?.addEventListener("abort", onAbort, { once: true });
         }),
       ]);
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -481,6 +486,7 @@ class Sidecar {
     });
     log.debug("sidecar request", { event: "sidecar.request", method: normalizedMethod, path });
     try {
+      if (options.signal?.aborted) return failureResult(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }), requestId);
       const serializedBody = body === undefined ? undefined : JSON.stringify(body);
       if (serializedBody !== undefined && Buffer.byteLength(serializedBody, "utf8") > (options.maxBodyBytes ?? IPC_MAX_BODY_BYTES)) {
         throw new AppError("BODY_TOO_LARGE", "sidecar 请求体超过大小上限", { status: 413 });
@@ -488,16 +494,16 @@ class Sidecar {
       const maxRetries = normalizedMethod === "GET" ? (this.config.getMaxRetries ?? SIDECAR_GET_MAX_RETRIES) : 0;
       const timeoutMs = options.timeoutMs ?? this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
       const deadline = startedAt + timeoutMs;
-      await this.#ensureWithinDeadline(deadline, timeoutMs);
+      await this.#ensureWithinDeadline(deadline, timeoutMs, options.signal);
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) {
-          return failureResult(new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", {
+          return failureResult(new AppError("REQUEST_TIMEOUT", `sidecar 请求超时（${Math.round(timeoutMs / 1000)} 秒未响应）`, {
             status: 408,
             details: { timeoutMs },
           }), requestId);
         }
-        await this.#ensureWithinDeadline(deadline, timeoutMs);
+        await this.#ensureWithinDeadline(deadline, timeoutMs, options.signal);
         const generation = this.generation;
         let responseStatus = 0;
         const controller = new AbortController();
@@ -545,7 +551,7 @@ class Sidecar {
             return failureResult(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }), requestId);
           }
           if (timedOut) {
-            return failureResult(new AppError("REQUEST_TIMEOUT", "sidecar 请求超时", {
+            return failureResult(new AppError("REQUEST_TIMEOUT", `sidecar 请求超时（${Math.round(timeoutMs / 1000)} 秒未响应，引擎可能仍在处理）`, {
               status: 408,
               details: { timeoutMs },
             }), requestId);

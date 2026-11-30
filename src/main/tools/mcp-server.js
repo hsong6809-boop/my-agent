@@ -7,7 +7,7 @@ const { AppError, errorEnvelope, normalizeError } = require("../lib/errors");
 const { ToolRegistry } = require("./registry");
 const { registerNativeTools } = require("./native-tools");
 
-const DEFAULT_PERMISSIONS = ["tasks:read", "tasks:control", "memory:read", "memory:write", "http:request", "diagnostics:read"];
+const DEFAULT_PERMISSIONS = ["tasks:read", "tasks:control", "memory:read", "memory:write", "http:request", "diagnostics:read", "browser:read", "browser:control"];
 const quietLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
 
 function tokenEqual(provided, expected) {

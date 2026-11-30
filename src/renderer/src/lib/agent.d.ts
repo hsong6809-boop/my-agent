@@ -11,7 +11,7 @@ import type {
   SubagentRun,
   TaskRecord,
 } from "./runtime-types";
-import type { SessionInfo } from "./types";
+import type { SessionInfo, RecentFile, OpenedFile } from "./types";
 
 export interface ProjectRecord {
   id: string;
@@ -40,6 +40,26 @@ export interface AgentMeta {
   enginePort?: number;
 }
 
+/** 手机配对：一次性配对码 + 二维码内容（v2 含 HTTPS scheme 与证书指纹） */
+export interface MobilePairing {
+  pairId: string;
+  code: string;
+  expiresAt: number;
+  qr: string;
+  host: string;
+  port: number;
+  name: string;
+  scheme?: string;
+  certificateSha256?: string | null;
+  warning?: string;
+}
+
+export interface MobileDevice {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export type ApiResult<T = unknown> = {
   ok: boolean;
   status: number;
@@ -55,16 +75,179 @@ export interface SwitchSnapshot {
   connected?: boolean;
 }
 
+/** Workflow MVP：静态 DAG 定义与运行（结构由主进程 workflows/models 校验） */
+export interface WorkflowNodeInput {
+  stepId: string;
+  path: string;
+  alias?: string;
+}
+
+export interface WorkflowNode {
+  id: string;
+  title: string;
+  agentName: string;
+  prompt: string;
+  dependsOn?: string[];
+  inputFrom?: WorkflowNodeInput[];
+  retry?: { maxAttempts: number; backoffMs?: number; maxBackoffMs?: number };
+  timeoutMs?: number;
+  budget?: { maxSteps?: number; maxTokens?: number; maxCostUsd?: number };
+  idempotencyKey?: string;
+  outputSchema?: Record<string, unknown>;
+}
+
+export interface WorkflowDefinition {
+  schemaVersion: number;
+  id: string;
+  projectId: string;
+  name: string;
+  description?: string;
+  version: number;
+  status: "draft" | "active" | "archived";
+  nodes: WorkflowNode[];
+  budget: {
+    maxSteps: number;
+    maxDurationMs: number;
+    maxTokens: number;
+    maxCostUsd: number;
+    maxParallel: number;
+  };
+  maxInputBytes: number;
+  failFast: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowRunNode {
+  nodeId: string;
+  status: string;
+  attempt: number;
+  launchKey: string | null;
+  childTaskId: string | null;
+  childSessionId: string | null;
+  error: { code: string; message: string } | null;
+  usage?: { steps?: number; totalTokens?: number; costUsd?: number };
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface WorkflowRun {
+  schemaVersion: number;
+  id: string;
+  definitionId: string;
+  definitionVersion: number;
+  projectId: string;
+  status:
+    | "queued"
+    | "running"
+    | "recovering"
+    | "needs_confirmation"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+  input: Record<string, unknown>;
+  deadlineAt: string;
+  nodes: WorkflowRunNode[];
+  eventSeq: number;
+  createdAt: string;
+  updatedAt: string;
+  error: { code: string; message: string } | null;
+}
+
+export interface WorkflowEvent {
+  seq: number;
+  runId: string;
+  type: string;
+  at: string;
+  node?: { nodeId: string } | null;
+}
+
+/** 启动进度：阶段快照（app.startup 事件 / app:startup-status） */
+export interface StartupPhaseSnapshot {
+  phase: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "degraded" | "skipped";
+  error: { code: string; message: string; retryable: boolean } | null;
+}
+
+export interface StartupSnapshot {
+  attemptId: string | null;
+  seq: number;
+  projectId: string | null;
+  phase: string | null;
+  status: "idle" | "pending" | "running" | "succeeded" | "failed" | "degraded" | "skipped";
+  error: { code: string; message: string; retryable: boolean } | null;
+  startedAt: number | null;
+  deadlineAt: number | null;
+  phases: StartupPhaseSnapshot[];
+}
+
+/** 技能市场（官方源试点）：脱敏摘要，不含源 URL */
+export interface SkillMarketSource {
+  id: string;
+  keyId: string | null;
+  lastSequence?: number;
+}
+
+export interface SkillMarketSkill {
+  id: string;
+  name: string;
+  description: string;
+  revoked: boolean;
+  versions: Array<{ version: string; sha256: string; sizeBytes: number; revoked: boolean }>;
+}
+
+export interface SkillMarketCatalog {
+  schemaVersion: number;
+  sourceId: string;
+  keyId: string;
+  keyFingerprint: string;
+  sequence: number;
+  issuedAt: string;
+  revocations: Array<{ type: string; skillId: string; version?: string }>;
+  skills: SkillMarketSkill[];
+}
+
+export interface SkillMarketOperation {
+  operationId: string;
+  kind: "install" | "update" | "rollback" | "uninstall";
+  sourceId: string | null;
+  skillId: string;
+  fromVersion?: string | null;
+  toVersion?: string | null;
+  phase: string;
+  committed: boolean;
+  error: { code: string; message: string; retryable?: boolean } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AgentBridge {
   meta(): Promise<AgentMeta>;
   /** 引擎（opencode serve）就绪时 resolve */
   ready(): Promise<EngineReady>;
+  startupStatus(): Promise<StartupSnapshot | null>;
+  /** 真正的启动重试：返回当前快照，进度走 app.startup 事件 */
+  retryStartup(): Promise<StartupSnapshot | null>;
   /** 跨项目全量会话（读 opencode.db，失败降级 sidecar 扇出） */
   listAllSessions(): Promise<{
     ok: boolean;
     sessions?: SessionInfo[];
     source?: string;
   }>;
+  /** 当前项目内可预览的最近文件 */
+  listRecentFiles(limit?: number): Promise<RecentFile[]>;
+  /** 打开一个文件供预览；失败时返回 { ok: false, data } 形态 */
+  openFile(path: string): Promise<{ ok: boolean; file?: OpenedFile; data?: unknown; status?: number }>;
+  /** 用系统默认程序打开（路径必须位于项目内） */
+  openFileExternal(path: string): Promise<{ ok: boolean }>;
+  /** 用系统浏览器打开 http/https 链接 */
+  openExternal(url: string): Promise<{ ok: boolean }>;
+  /** 主进程请求把链接交给内置浏览器；返回取消订阅函数 */
+  onBrowserOpen(callback: (url: string) => void): () => void;
+  /** 把 webview 的 guest webContents 交给主进程，模型工具据此操作页面 */
+  attachBrowser(webContentsId: number): Promise<{ ok: boolean }>;
+  /** 回复高风险工具审批 */
+  replyToolApproval(id: string, approved: boolean): Promise<{ ok: boolean }>;
   /** 同步窗口底色与标题栏按钮配色 */
   setTheme(dark: boolean): Promise<{ ok: boolean }>;
   /** 弹保存对话框写文件 */
@@ -128,15 +311,46 @@ export interface AgentBridge {
   deleteSkill(name: string): Promise<SkillRecord[]>;
   runSkill(name: string, args?: string): Promise<{ ok: boolean; sessionId?: string }>;
 
+  listSkillMarketSources(): Promise<{ enabled: boolean; sources: SkillMarketSource[] }>;
+  listSkillMarketCatalog(sourceId: string): Promise<SkillMarketCatalog>;
+  getSkillMarketContent(input: { sourceId: string; skillId: string; version: string }): Promise<{ content: string; sha256: string; sizeBytes: number; keyId: string }>;
+  installMarketSkill(input: { sourceId: string; skillId: string; version: string; operationId?: string }): Promise<SkillMarketOperation>;
+  updateMarketSkill(input: { sourceId: string; skillId: string; operationId?: string }): Promise<SkillMarketOperation>;
+  getSkillMarketOperation(operationId: string): Promise<SkillMarketOperation>;
+  rollbackSkill(input: { skillId: string; version: string; operationId?: string }): Promise<SkillMarketOperation>;
+  uninstallSkill(input: { skillId: string; operationId?: string }): Promise<SkillMarketOperation>;
+
   listSubagents(): Promise<SubagentInfo[]>;
   listSubagentRuns(): Promise<SubagentRun[]>;
   delegateTask(input: { parentTaskId?: string; parentSessionId: string; agentName: string; prompt: string }): Promise<SubagentRun>;
   cancelSubagent(id: string): Promise<SubagentRun>;
 
+  listWorkflows(): Promise<{ enabled: boolean; definitions: WorkflowDefinition[]; runs: WorkflowRun[] }>;
+  createWorkflow(input: Partial<WorkflowDefinition> & { projectId: string; name: string; nodes: WorkflowNode[] }): Promise<WorkflowDefinition>;
+  updateWorkflow(id: string, patch: Partial<WorkflowDefinition>, options?: { expectedVersion?: number; expectedStatus?: string }): Promise<WorkflowDefinition>;
+  archiveWorkflow(id: string, options?: { expectedVersion?: number; expectedStatus?: string }): Promise<WorkflowDefinition>;
+  startWorkflow(definitionId: string, input?: Record<string, unknown>): Promise<WorkflowRun>;
+  getWorkflowRun(runId: string, afterSeq?: number): Promise<{ run: WorkflowRun; events: WorkflowEvent[] }>;
+  cancelWorkflow(runId: string): Promise<WorkflowRun>;
+  retryWorkflow(runId: string): Promise<WorkflowRun>;
+  confirmWorkflow(runId: string): Promise<WorkflowRun>;
+  listWorkflowEvents(runId: string, afterSeq?: number): Promise<{ run: WorkflowRun; events: WorkflowEvent[] }>;
+
   getMetrics(): Promise<MetricsSnapshot>;
   getSettings(): Promise<Record<string, unknown>>;
   saveSettings(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
-  configureRemoteAccess(settings: RemoteAccessSettings): Promise<RemoteAccessSettings & { port: number; token?: string }>;
+  configureRemoteAccess(settings: RemoteAccessSettings): Promise<RemoteAccessSettings & {
+    port: number;
+    token?: string;
+    approvalToken?: string;
+    scheme?: string;
+    certificateSha256?: string | null;
+    warning?: string;
+  }>;
+  /** 发起手机配对（需先启用局域网远程访问） */
+  startMobilePairing(): Promise<MobilePairing>;
+  listMobileDevices(): Promise<{ devices: MobileDevice[] }>;
+  revokeMobileDevice(id: string): Promise<{ ok: boolean }>;
   checkForUpdates(): Promise<{ ok: boolean; status?: unknown; error?: string; reason?: string }>;
   exportData(): Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   deleteData(scope: "task" | "memory" | "session" | "logs", id?: string): Promise<{ ok: boolean; deleted?: number }>;

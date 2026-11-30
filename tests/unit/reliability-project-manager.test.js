@@ -100,6 +100,26 @@ describe("reliability project request governance", () => {
     expect(sidecar.request).not.toHaveBeenCalled();
   });
 
+  it("routes task permission replies through the registered unified handler", async () => {
+    const { manager, sidecar } = setup();
+    await manager.activate(project.id);
+    const handler = vi.fn(async () => ({ status: "running" }));
+    manager.setPermissionReplyHandler(handler);
+    const result = await manager.request("POST", "/session/ses_123/permissions/per_1", { response: "once" });
+    expect(result).toMatchObject({ ok: true, status: 200, data: { status: "running" } });
+    expect(handler).toHaveBeenCalledWith({
+      projectId: project.id,
+      sessionId: "ses_123",
+      permissionId: "per_1",
+      response: "once",
+      requestId: expect.any(String),
+    });
+    expect(sidecar.request).not.toHaveBeenCalled();
+    await manager.request("POST", "/session/ses_123/permissions/per_1", { response: "once" }, { taskPermission: true });
+    expect(handler).toHaveBeenCalledOnce();
+    expect(sidecar.request).toHaveBeenCalled();
+  });
+
   it("starts an independent event stream for background projects", () => {
     const { manager } = setup();
     manager.ensureEventStream = ProjectManager.prototype.ensureEventStream.bind(manager);

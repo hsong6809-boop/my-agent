@@ -91,6 +91,7 @@ class ProjectManager {
       this.eventStreams.delete(projectId);
     });
     this.sessionOwnership = new Map();
+    this.permissionReplyHandler = null;
     this.readyPromise = null;
     this.activationSeq = 0;
     /** @type {Promise<*>} */
@@ -106,6 +107,7 @@ class ProjectManager {
   }
 
   init(projectDir) {
+    this.initialDir = this.initialDir ?? projectDir;
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = (async () => {
       const project = this.store.upsertByPath(projectDir);
@@ -118,9 +120,17 @@ class ProjectManager {
         status: err?.status ?? 500,
         error: String(err?.message ?? err),
       });
+      // 失败不缓存：/app:startup-retry 需要重新初始化默认项目与 sidecar
+      this.readyPromise = null;
       return { ok: false, error: String(err?.message ?? err) };
     });
     return this.readyPromise;
+  }
+
+  /** 启动重试入口：清掉失败缓存后按最初目录重新初始化 */
+  reinit() {
+    this.readyPromise = null;
+    return this.init(this.initialDir);
   }
 
   ready() {
@@ -211,6 +221,7 @@ class ProjectManager {
         heartbeatTimeoutMs: this.config.events.heartbeatTimeoutMs,
         streamTimeoutMs: this.config.events.streamTimeoutMs,
         bufferSize: this.config.events.bufferSize,
+        maxEventBytes: this.config.events.maxEventBytes,
       });
       this.eventStreams.set(projectId, stream);
     }
@@ -219,6 +230,14 @@ class ProjectManager {
   }
 
   #handleEngineEvent(projectId, payload, meta) {
+    // 事件流自报降级（丢过超大事件）：让渲染层重拉快照，避免状态停在运行中
+    if (payload?.type === "engine.degraded") {
+      this.sendToRenderer({
+        type: "engine.degraded",
+        properties: { projectId, reason: payload.properties?.reason ?? "unknown" },
+      });
+      return true;
+    }
     if (payload?.type === "message.updated" && payload.properties?.info?.role === "assistant") {
       this.metrics.recordUsage({
         messageId: payload.properties.info.id,
@@ -254,6 +273,8 @@ class ProjectManager {
       ...context,
       projectId: project.id,
       sessionId,
+      // 探活请求不该占用默认的完整超时，否则预算租约会长期被压着
+      timeoutMs: 15_000,
     });
     if (!response.ok) {
       throw new AppError(response.status === 404 ? "SESSION_NOT_FOUND" : "SESSION_LOOKUP_FAILED", response.data, {
@@ -276,8 +297,9 @@ class ProjectManager {
   /** @param {Record<string, *>} [context] */
   async request(method = "GET", rawPath, body, context = {}) {
     const requestId = context.requestId ?? crypto.randomUUID();
+    let validated;
     try {
-      const validated = validateEngineRequest({ method, path: rawPath, body });
+      validated = validateEngineRequest({ method, path: rawPath, body });
       method = validated.method;
       rawPath = validated.path;
       body = validated.body;
@@ -289,6 +311,16 @@ class ProjectManager {
     let lease;
     let releaseLease = null;
     try {
+      if (validated.route.name === "permission-reply" && context.taskPermission !== true && this.permissionReplyHandler) {
+        const replied = await this.permissionReplyHandler({
+          projectId: project.id,
+          sessionId: validated.params.sessionId,
+          permissionId: validated.params.permissionId,
+          response: validated.body.response,
+          requestId,
+        });
+        if (replied) return { ok: true, status: 200, data: replied, requestId };
+      }
       lease = this.budget.acquire({
         projectId: project.id,
         sessionId: context.sessionId ?? sessionIdFromPath(rawPath),
@@ -384,6 +416,10 @@ class ProjectManager {
 
   onRemove(hook) {
     this.removeHooks.push(hook);
+  }
+
+  setPermissionReplyHandler(handler) {
+    this.permissionReplyHandler = typeof handler === "function" ? handler : null;
   }
 
   async remove(id) {

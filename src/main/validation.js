@@ -56,10 +56,11 @@ function byteLength(value) {
   return Buffer.byteLength(String(value), "utf8");
 }
 
-function hasControlCharacters(value) {
+function hasControlCharacters(value, { allowTextWhitespace = false } = {}) {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code <= 31 || code === 127) return true;
+    if (allowTextWhitespace && (code === 9 || code === 10 || code === 13)) continue;
+    if (code <= 31 || (code >= 127 && code <= 159)) return true;
   }
   return false;
 }
@@ -81,11 +82,11 @@ function assertKeys(value, allowed, label) {
   }
 }
 
-function assertString(value, label, { min = 0, max = 4096 } = {}) {
+function assertString(value, label, { min = 0, max = 4096, allowTextWhitespace = false } = {}) {
   if (typeof value !== "string" || value.length < min || value.length > max) {
     fail("INVALID_SCHEMA", `${label} 必须是 ${min}–${max} 字符字符串`);
   }
-  if (hasControlCharacters(value)) {
+  if (hasControlCharacters(value, { allowTextWhitespace })) {
     fail("INVALID_SCHEMA", `${label} 包含控制字符`);
   }
   return value;
@@ -142,7 +143,7 @@ function validateMessagePart(part, index, limits) {
   assertString(part.type, `parts[${index}].type`, { min: 1, max: 32 });
   if (part.type === "text") {
     assertKeys(part, ["type", "text"], `parts[${index}]`);
-    assertString(part.text, `parts[${index}].text`, { min: 0, max: 200000 });
+    assertString(part.text, `parts[${index}].text`, { min: 0, max: 200000, allowTextWhitespace: true });
     return 0;
   }
   if (part.type !== "file") fail("INVALID_SCHEMA", `parts[${index}].type 不支持`);
@@ -318,6 +319,7 @@ function isTrustedSender(event, win, dev = false) {
 
 module.exports = {
   DEFAULT_LIMITS,
+  hasControlCharacters,
   validateEngineRequest,
   validateProjectId,
   validateProjectOpen,

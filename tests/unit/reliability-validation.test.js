@@ -23,6 +23,24 @@ describe("reliability IPC validation", () => {
     expect(validateEngineRequest({ method: "POST", path: `/session/${sessionId}/permissions/per_1`, body: { response: "once" } }).params.permissionId).toBe("per_1");
   });
 
+  it("allows multiline message text without relaxing other strings", () => {
+    const text = "first line\r\nsecond\tcolumn\nthird";
+    const request = { method: "POST", path: `/session/${sessionId}/message`, body: {
+      model: { providerID: "p", modelID: "m" },
+      parts: [{ type: "text", text }],
+    } };
+    expect(validateEngineRequest(request).body.parts[0].text).toBe(text);
+    expect(validateEngineRequest({ ...request, body: { ...request.body, parts: [{ type: "text", text: "x".repeat(200000) }] } }).body.parts[0].text)
+      .toHaveLength(200000);
+    expect(() => validateEngineRequest({ ...request, body: { ...request.body, agent: "build\nother" } })).toThrow(/控制字符/);
+    for (const dangerous of ["\0", "\u0001", "\u000b", "\u001f", "\u007f", "\u0085"]) {
+      expect(() => validateEngineRequest({ ...request, body: { ...request.body, parts: [{ type: "text", text: `before${dangerous}after` }] } }))
+        .toThrow(/控制字符/);
+    }
+    expect(() => validateEngineRequest({ ...request, body: { ...request.body, parts: [{ type: "text", text: "x".repeat(200001) }] } }))
+      .toThrow(/200000/);
+  });
+
   it("rejects arbitrary endpoints, methods, encoded traversal and invalid IDs", () => {
     for (const input of [
       { method: "GET", path: "/anything" },

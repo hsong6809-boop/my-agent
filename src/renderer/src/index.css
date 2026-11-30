@@ -154,6 +154,17 @@
   }
 
   /* 细一点的滚动条，默认的太粗压视觉 */
+  [data-window-drag="true"] {
+    -webkit-app-region: drag;
+  }
+
+  [data-window-drag="true"] button,
+  [data-window-drag="true"] input,
+  [data-window-drag="true"] select,
+  [data-window-drag="true"] textarea {
+    -webkit-app-region: no-drag;
+  }
+
   * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent) transparent;
@@ -327,4 +338,16 @@
   border: 0;
   padding: 0;
   font-size: inherit;
+}
+
+/* 1.2 动效约束（plan §7.4/§8）：只动画 opacity/transform；reduced-motion 下取消循环动画与过渡 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,30 +1,31 @@
-import { useEffect, useRef, useState } from "react";
-import { useApp, type ThemeMode } from "@/store/app-store";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useApp, type PendingAttachment, type ThemeMode } from "@/store/app-store";
+import { useInspector } from "@/store/inspector";
 import { Sidebar } from "@/components/Sidebar";
-import { TabBar } from "@/components/TabBar";
 import { MessageList, type MessageListHandle } from "@/components/Messages";
 import { Composer } from "@/components/Composer";
 import { PermissionPrompts } from "@/components/PermissionPrompts";
+import { ToolApprovalPrompt } from "@/components/ToolApprovalPrompt";
 import { RightInspector } from "@/components/RightInspector";
 import { StatusBar } from "@/components/StatusBar";
+import { StartupPanel } from "@/components/StartupPanel";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { EngineStatus } from "@/components/EngineStatus";
 import { SkillsPage } from "@/components/SkillsPage";
 import { McpPage } from "@/components/McpPage";
 import { TasksPage } from "@/components/TasksPage";
+import { ChainPage } from "@/components/ChainPage";
+import { WorkflowsPage } from "@/components/WorkflowsPage";
 import { MemoryPage } from "@/components/MemoryPage";
 import { AgentsPage } from "@/components/AgentsPage";
-import { ObservabilityPage } from "@/components/ObservabilityPage";
 import { SettingsPage } from "@/components/SettingsPage";
 import { ViewRail, type MainView } from "@/components/ViewRail";
 import { cn } from "@/lib/utils";
 import { registerMessageScroller } from "@/lib/message-scroll";
-import { Monitor, Moon, Sun, MoreHorizontal, Activity, FolderOpen, Keyboard } from "lucide-react";
+import { Monitor, Moon, Sun, FolderOpen, AlertCircle, RotateCcw, Square, Bell, X, PanelRightClose, PanelRightOpen } from "lucide-react";
 import type { Message } from "@/lib/types";
 
-// selector 里绝不能现造数组：zustand 用 Object.is 比较，
-// 每次返回新引用会触发无限重渲染（React #185）
 const EMPTY_MESSAGES: Message[] = [];
 
 const THEME_NEXT: Record<ThemeMode, ThemeMode> = {
@@ -38,145 +39,245 @@ const THEME_ICON: Record<ThemeMode, typeof Sun> = {
   system: Monitor,
 };
 
+function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object") {
+    const value = error as { data?: { message?: string }; message?: string; name?: string };
+    return value.data?.message ?? value.message ?? value.name ?? "操作失败";
+  }
+  return "操作失败";
+}
+
+function lastUserRequest(messages: Message[]): { text: string; attachments?: PendingAttachment[] } | null {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.info.role !== "user") continue;
+    const text = message.parts
+      .filter((part) => part.type === "text")
+      .map((part) => (part as { text?: string }).text ?? "")
+      .join("")
+      .trim();
+    const attachments = message.parts
+      .filter((part) => part.type === "file")
+      .map((part) => {
+        const file = part as { filename?: string; mime?: string; url?: string };
+        return {
+          name: file.filename ?? "附件",
+          mime: file.mime ?? "application/octet-stream",
+          url: file.url ?? "",
+          size: 0,
+        };
+      })
+      .filter((file) => file.url);
+    if (text || attachments.length) return { text, attachments };
+  }
+  return null;
+}
+
 export default function App() {
   const boot = useApp((s) => s.boot);
   const booted = useApp((s) => s.booted);
   const bootError = useApp((s) => s.bootError);
   const notice = useApp((s) => s.notice);
   const projectDir = useApp((s) => s.projectDir);
+  const projectId = useApp((s) => s.projectId);
+  const allSessions = useApp((s) => s.allSessions);
   const connected = useApp((s) => s.engine.connected);
+  const sessionId = useApp((s) => s.sessionId);
   const messages = useApp((s) =>
     s.sessionId ? (s.engine.messages[s.sessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES,
   );
   const busy = useApp((s) => (s.sessionId ? s.engine.status[s.sessionId] === "busy" : false));
+  const sending = useApp((s) => s.sending);
   const sessionError = useApp((s) =>
     s.sessionId ? s.engine.errors[s.sessionId] : undefined,
   );
   const clearError = useApp((s) => s.clearError);
+  const abort = useApp((s) => s.abort);
+  const send = useApp((s) => s.send);
+  const model = useApp((s) => s.model);
+  const resync = useApp((s) => s.resync);
   const theme = useApp((s) => s.theme);
   const ThemeIcon = THEME_ICON[theme];
   const setTheme = useApp((s) => s.setTheme);
   const pickAndSwitchProject = useApp((s) => s.pickAndSwitchProject);
 
   const [statusOpen, setStatusOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [view, setView] = useState<MainView>("chat");
+  const [view, setView] = useState<MainView>(() => (
+    new URLSearchParams(window.location.search).get("view") === "chain" ? "chain" : "chat"
+  ));
+  const setInspectorOpen = useInspector((s) => s.setOpen);
+  const rightInspectorOpen = useInspector((s) => s.open);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionPending, setActionPending] = useState(false);
   const listRef = useRef<MessageListHandle>(null);
 
   useEffect(() => {
     void boot();
   }, [boot]);
 
-  // ⌘/Ctrl+P 切换项目，和常见 IDE 的手感一致
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") {
-        e.preventDefault();
+    const media = window.matchMedia("(min-width: 1180px)");
+    const sync = () => setInspectorOpen(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, [setInspectorOpen]);
+
+  useEffect(() => {
+    setActionError(null);
+  }, [sessionId]);
+
+  const handleAbort = useCallback(async () => {
+    if (actionPending) return;
+    setActionPending(true);
+    setActionError(null);
+    try {
+      await abort();
+      useApp.setState({ notice: "已发送终止请求，正在等待引擎停止…" });
+    } catch (error) {
+      setActionError(`终止失败：${errorText(error)}`);
+    } finally {
+      setActionPending(false);
+    }
+  }, [abort, actionPending]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+        event.preventDefault();
         void pickAndSwitchProject();
       }
-      if (e.key === "Escape") setMoreOpen(false);
+      if (event.key === "Escape" && sending) void handleAbort();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pickAndSwitchProject]);
+  }, [pickAndSwitchProject, sending, handleAbort]);
 
-  // 虚拟滚动下目标行可能还没渲染，命令面板通过中转站请求定位
   useEffect(() => {
     registerMessageScroller((id) => listRef.current?.scrollToMessage(id) ?? false);
     return () => registerMessageScroller(null);
   }, []);
 
-  // 主题：亮色是默认，暗色靠 html 上的 .dark 类切换
+  // 主进程拦下的外链（target=_blank、脚本跳转）也走内置浏览器
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const openBrowser = useInspector.getState().openBrowser;
+    // preload 与界面版本错配时不要让整页崩掉
+    return window.agent.onBrowserOpen?.((url) => {
+      if (/^https?:/i.test(url)) openBrowser(url);
+    });
+  }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && mq.matches);
+      const dark = theme === "dark" || (theme === "system" && media.matches);
       document.documentElement.classList.toggle("dark", dark);
       void window.agent.setTheme(dark).catch(() => {});
     };
     apply();
     if (theme !== "system") return;
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [theme]);
+
+  const handleRetry = async () => {
+    if (!model || actionPending || busy) return;
+    const state = useApp.getState();
+    // 只从当前会话取上一条：跨会话重发会把别的对话内容发到这里
+    const request = lastUserRequest(state.engine.messages[sessionId ?? ""] ?? [])
+      ?? (sessionId ? state.lastRequests[sessionId] : undefined);
+    setActionPending(true);
+    setActionError(null);
+    try {
+      if (connected) await resync();
+      clearError();
+      if (request) await send(request.text, request.attachments);
+      else setActionError("没有可重试的用户消息，请先在输入框重新发送。");
+    } catch (error) {
+      setActionError(`重试失败：${errorText(error)}`);
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  const actionableError = Boolean(sessionError || bootError || actionError);
+  const saveReminder = useCallback(() => {
+    const key = `myAgent.reminder.${projectId ?? "none"}.${sessionId ?? "none"}`;
+    let reminders: Array<{ message: string; createdAt: number }> = [];
+    try {
+      reminders = JSON.parse(localStorage.getItem(key) ?? "[]") as Array<{ message: string; createdAt: number }>;
+    } catch {}
+    reminders.push({ message: "请在本轮任务结束后检查结果。", createdAt: Date.now() });
+    localStorage.setItem(key, JSON.stringify(reminders.slice(-20)));
+    const latestSession = allSessions.find((session) => session.id === sessionId);
+    const title = latestSession?.title || sessionId || "当前会话";
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification("lian code 提醒", { body: `${title}：请在本轮任务结束后检查结果。` });
+    }
+  }, [projectId, sessionId, allSessions]);
+
+  const handleReminder = async () => {
+    setActionPending(true);
+    setActionError(null);
+    try {
+      if (!sessionId) throw new Error("请先选择会话");
+      if ("Notification" in window && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+      saveReminder();
+      useApp.setState({ notice: "提醒已记录：请在本轮任务结束后检查结果。" });
+    } catch (error) {
+      setActionError(`提醒失败：${errorText(error)}`);
+    } finally {
+      setActionPending(false);
+    }
+  };
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      {/* 右侧留出 titleBarOverlay 窗口按钮的位置，否则会被系统按钮压住 */}
       <header className="relative flex h-[44px] shrink-0 items-center gap-3 border-b border-border pr-[140px] pl-3">
-        <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">lian code</span>
-        <span className="truncate font-mono text-[11.5px] text-muted-foreground">
-          {projectDir}
+        <span data-window-drag="true" className="flex min-w-0 flex-1 cursor-move select-none items-center gap-3 self-stretch">
+          <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">lian code</span>
+          <span className="truncate font-mono text-[11.5px] text-muted-foreground">{projectDir}</span>
         </span>
-        <div className="flex-1" />
+        <button
+          onClick={() => void pickAndSwitchProject()}
+          title="切换项目（Ctrl+P）"
+          aria-label="切换项目"
+          className="shrink-0 rounded-md border border-border px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent"
+        >
+          <FolderOpen className="size-3.5" />
+        </button>
         <button
           onClick={() => setTheme(THEME_NEXT[theme])}
           title={`主题：${theme}（点击切换）`}
+          aria-label="切换主题"
           className="shrink-0 rounded-md border border-border px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent"
         >
           <ThemeIcon className="size-3.5" />
         </button>
         <span
           title={connected ? "事件流已连接" : "事件流未连接"}
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            connected ? "bg-emerald-500" : "bg-muted-foreground/40",
-          )}
+          className={cn("size-1.5 shrink-0 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground/40")}
         />
-        <div className="relative shrink-0">
-          <button
-            onClick={() => setMoreOpen((v) => !v)}
-            title="更多操作"
-            className="flex items-center gap-1 rounded-md border border-border px-1.5 py-1 text-[11.5px] text-muted-foreground transition-colors hover:bg-accent"
-          >
-            <MoreHorizontal className="size-3.5" />
-            更多
-          </button>
-          {moreOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setMoreOpen(false)}
-              />
-              <div className="absolute top-full right-0 z-40 mt-1 w-56 rounded-lg border border-border bg-popover p-1 shadow-xl">
-                <button
-                  onClick={() => {
-                    setMoreOpen(false);
-                    window.dispatchEvent(
-                      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
-                    );
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent"
-                >
-                  <Keyboard className="size-3.5 text-muted-foreground" />
-                  <span className="flex-1">命令面板</span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">Ctrl+K</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreOpen(false);
-                    setStatusOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent"
-                >
-                  <Activity className="size-3.5 text-muted-foreground" />
-                  引擎状态
-                </button>
-                <button
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void pickAndSwitchProject();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent"
-                >
-                  <FolderOpen className="size-3.5 text-muted-foreground" />
-                  <span className="flex-1">切换项目</span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">⌘P</span>
-                </button>
-              </div>
-            </>
+        {/* 右栏开关放在标题栏常驻：面板收起后仍能从同一位置打开 */}
+        <button
+          onClick={() => setInspectorOpen(!rightInspectorOpen)}
+          title={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
+          aria-label={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
+          aria-pressed={rightInspectorOpen}
+          className={cn(
+            "shrink-0 rounded-md border border-border px-1.5 py-1 transition-colors hover:bg-accent",
+            rightInspectorOpen ? "text-brand" : "text-muted-foreground",
           )}
-        </div>
+        >
+          {rightInspectorOpen ? (
+            <PanelRightClose className="size-3.5" />
+          ) : (
+            <PanelRightOpen className="size-3.5" />
+          )}
+        </button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -184,42 +285,62 @@ export default function App() {
         <Sidebar />
 
         <main className="flex min-w-0 flex-1 flex-col border-r border-border">
-          {!booted ? (
-            <div className="flex flex-1 items-center justify-center text-[13.5px] text-muted-foreground">
-              正在连接引擎…
-            </div>
+          {!booted && view !== "chain" ? (
+            <StartupPanel />
           ) : (
             <>
-              {bootError && (
-                <div className="border-b border-destructive/20 bg-destructive/5 px-6 py-1.5 text-[12.5px] text-destructive">
-                  {bootError}
+              {(bootError || notice) && (
+                <div className={cn(
+                  "flex shrink-0 items-center gap-2 border-b px-4 py-1.5 text-[12.5px]",
+                  bootError
+                    ? "border-destructive/20 bg-destructive/5 text-destructive"
+                    : "border-amber-300/60 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
+                )}>
+                  <AlertCircle className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 break-words">{bootError ?? notice}</span>
+                  {bootError && (
+                    <button onClick={() => void resync()} className="shrink-0 rounded border border-current/20 px-2 py-0.5 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/10">
+                      重新连接
+                    </button>
+                  )}
                 </div>
               )}
-              {notice && (
-                <div className="border-b border-amber-300/60 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-6 py-1.5 text-[12.5px] text-amber-900 dark:text-amber-200">
-                  {notice}
+
+              {actionableError && (
+                <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/20 bg-destructive/5 px-4 py-2 text-[12.5px] text-destructive">
+                  <AlertCircle className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 basis-40 break-words">{actionError ?? bootError ?? sessionError}</span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {(busy || sending) && (
+                      <button disabled={actionPending} onClick={() => void handleAbort()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                        <Square className="size-3" />终止
+                      </button>
+                    )}
+                    <button disabled={actionPending || busy || !model || !sessionId} onClick={() => void handleRetry()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                      <RotateCcw className={cn("size-3", actionPending && "animate-spin")} />重试
+                    </button>
+                    <button disabled={actionPending} onClick={() => void handleReminder()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                      <Bell className="size-3" />提醒
+                    </button>
+                    <button onClick={() => { clearError(); setActionError(null); }} aria-label="关闭错误提示" className="rounded p-1 opacity-70 hover:opacity-100">
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
-              {sessionError && (
-                <div className="flex items-start gap-2 border-b border-destructive/20 bg-destructive/5 px-6 py-1.5 text-[12.5px] text-destructive">
-                  <span className="min-w-0 flex-1 break-words">{sessionError}</span>
-                  <button
-                    onClick={clearError}
-                    className="shrink-0 rounded px-1 text-[11.5px] opacity-70 transition-opacity hover:opacity-100"
-                  >
-                    关闭
-                  </button>
-                </div>
-              )}
+
               {view === "chat" ? (
                 <>
-                  <TabBar />
-                  <MessageList ref={listRef} messages={messages} busy={busy} />
+                  <MessageList ref={listRef} messages={messages} busy={busy || sending} />
                   <PermissionPrompts />
                   <Composer />
                 </>
               ) : view === "tasks" ? (
                 <TasksPage />
+              ) : view === "chain" ? (
+                <ChainPage />
+              ) : view === "workflows" ? (
+                <WorkflowsPage />
               ) : view === "memory" ? (
                 <MemoryPage />
               ) : view === "agents" ? (
@@ -228,17 +349,17 @@ export default function App() {
                 <SkillsPage />
               ) : view === "mcp" ? (
                 <McpPage />
-              ) : view === "observability" ? (
-                <ObservabilityPage />
               ) : (
-                <SettingsPage />
+                <SettingsPage onOpenStatus={() => setStatusOpen(true)} onOpenCommands={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))} />
               )}
+              {/* 审批条挂在整个主区，切到任务/记忆等视图时也看得到 */}
+              <ToolApprovalPrompt />
               <StatusBar />
             </>
           )}
         </main>
 
-        <RightInspector />
+        {view !== "chain" && <RightInspector />}
       </div>
 
       <CommandPalette />

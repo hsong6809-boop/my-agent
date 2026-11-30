@@ -262,3 +262,36 @@ export interface CommandDefinition {
   template?: string;
   hints?: string[];
 }
+
+/* ---------- 右栏文件预览 ---------- */
+
+export type PreviewKind = "text" | "markdown" | "csv" | "sheet" | "docx" | "pdf" | "image";
+
+export interface RecentFile {
+  /** 相对项目根的 POSIX 路径 */
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+  mtime: number;
+}
+
+export interface SheetData {
+  name: string;
+  rows: string[][];
+}
+
+export interface OpenedFile {
+  path: string;
+  name: string;
+  dir: string;
+  kind: PreviewKind;
+  mime: string;
+  size: number;
+  /** 二进制预览用的 preview:// URL，文本类为 null */
+  previewUrl: string | null;
+  text?: string;
+  truncated?: boolean;
+  sheets?: SheetData[];
+  html?: string;
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "sourceId": "lian-code-official",
+  "keyId": "lian-code-official-1",
+  "sequence": 1,
+  "issuedAt": "2026-11-29T00:00:00.000Z",
+  "skills": [
+    {
+      "id": "official-change-review",
+      "name": "official-change-review",
+      "description": "审查当前工作区的代码变更、定位回归与安全风险，并在修改后运行针对性验证。当用户要求“审查这次改动”“代码审查”“full review”“检查回归”或“ review diff”时使用；不用于无变更的泛泛代码讲解。",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "sha256": "6e81774c55f885e69e90a26c70473e1968e43f419943aff726b8b040adcff378",
+          "sizeBytes": 1483,
+          "downloadUrl": "https://pending.invalid/skills/official-change-review/versions/1.0.0/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "revocations": []
+}

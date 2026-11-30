@@ -14,6 +14,7 @@ const {
   EVENT_HEARTBEAT_TIMEOUT_MS,
   EVENT_STREAM_TIMEOUT_MS,
   EVENT_BUFFER_SIZE,
+  EVENT_MAX_BYTES,
   IPC_MAX_BODY_BYTES,
   IPC_MAX_ATTACHMENT_BYTES,
   IPC_MAX_EXPORT_BYTES,
@@ -45,6 +46,7 @@ function createDefaultConfig() {
       heartbeatTimeoutMs: EVENT_HEARTBEAT_TIMEOUT_MS,
       streamTimeoutMs: EVENT_STREAM_TIMEOUT_MS,
       bufferSize: EVENT_BUFFER_SIZE,
+      maxEventBytes: EVENT_MAX_BYTES,
     },
     ipc: {
       maxBodyBytes: IPC_MAX_BODY_BYTES,
@@ -69,6 +71,14 @@ function createDefaultConfig() {
     tools: {
       nativeAutoApprove: false,
       httpAllowedDomains: [],
+    },
+    runtime: {
+      // 1.2 功能开关默认值：Workflow MVP 默认关闭（plan §10.3）
+      workflows: { enabled: false },
+    },
+    skills: {
+      // 技能市场默认关闭；官方源（URL + 公钥）经配置带外下发，不内置信任根
+      market: { enabled: false, sources: [] },
     },
     updates: {
       source: "stable",
@@ -153,6 +163,7 @@ function validateConfig(config) {
   assertNumber(config.events.heartbeatTimeoutMs, "events.heartbeatTimeoutMs", { min: 1000, integer: true });
   assertNumber(config.events.streamTimeoutMs, "events.streamTimeoutMs", { min: 1000, integer: true });
   assertNumber(config.events.bufferSize, "events.bufferSize", { min: 1, max: 10000, integer: true });
+  assertNumber(config.events.maxEventBytes, "events.maxEventBytes", { min: 1024 * 1024, max: 256 * 1024 * 1024, integer: true });
   for (const key of ["maxBodyBytes", "maxAttachmentBytes", "maxExportBytes"]) {
     assertNumber(config.ipc[key], `ipc.${key}`, { min: 1024, max: 100 * 1024 * 1024, integer: true });
   }

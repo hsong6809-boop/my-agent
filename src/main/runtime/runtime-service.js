@@ -1,13 +1,84 @@
 const path = require("path");
+const crypto = require("crypto");
 const { EventEmitter } = require("events");
 const { Logger } = require("../lib/logger");
+const { hasControlCharacters } = require("../validation");
 const { BudgetManager } = require("./budget-manager");
 const { RuntimeError } = require("./errors");
-const { clone, revisePlan } = require("./models");
+const { clone, createPlan, revisePlan } = require("./models");
 const { OpenCodeEngineAdapter } = require("./opencode-engine-adapter");
 const { Scheduler } = require("./scheduler");
 const { TaskRunner } = require("./task-runner");
 const { TaskStore } = require("./task-store");
+
+function assertOptionalName(value, field) {
+  if (value === undefined) return;
+  if (typeof value !== "string" || !value.trim() || value.length > 128 || hasControlCharacters(value)) {
+    throw new RuntimeError("INVALID_TASK", `${field} 不合法`, { status: 400 });
+  }
+}
+
+function assertModel(value, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new RuntimeError("INVALID_TASK", `${field} 必须是模型对象`, { status: 400 });
+  }
+  for (const key of ["providerID", "modelID"]) {
+    assertOptionalName(value[key], `${field}.${key}`);
+    if (value[key] === undefined) throw new RuntimeError("INVALID_TASK", `${field}.${key} 不能为空`, { status: 400 });
+  }
+}
+
+function normalizeRuntimeTaskInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new RuntimeError("INVALID_TASK", "任务必须是对象", { status: 400 });
+  }
+  const normalized = { ...input };
+  if (input.plan !== undefined || input.steps !== undefined) {
+    const plan = Array.isArray(input.plan) ? { steps: input.plan } : input.plan;
+    const steps = plan?.steps ?? input.steps;
+    if (!Array.isArray(steps) || steps.length === 0) {
+      throw new RuntimeError("INVALID_PLAN", "任务计划不能为空", { status: 400 });
+    }
+    normalized.plan = createPlan(steps.map((step) => {
+      if (!step || typeof step !== "object" || Array.isArray(step)) return step;
+      if (step.sideEffect !== true) return step;
+      return { ...step, retry: { ...(step.retry ?? {}), maxAttempts: step.retry?.maxAttempts ?? 1 } };
+    }), { version: plan?.version ?? 1, history: plan?.history ?? [] });
+  }
+  assertOptionalName(input.agent, "agent");
+  if (input.model !== undefined) assertModel(input.model, "model");
+  if (input.fallbackModels !== undefined) {
+    if (!Array.isArray(input.fallbackModels)) {
+      throw new RuntimeError("INVALID_TASK", "fallbackModels 必须是数组", { status: 400 });
+    }
+    input.fallbackModels.forEach((model, index) => assertModel(model, `fallbackModels[${index}]`));
+  }
+  if (input.stepTimeoutMs !== undefined && (!Number.isSafeInteger(input.stepTimeoutMs) || input.stepTimeoutMs < 1)) {
+    throw new RuntimeError("INVALID_TASK", "stepTimeoutMs 必须是正整数", { status: 400 });
+  }
+  for (const key of ["launchKey", "executionKey"]) {
+    if (input[key] !== undefined && (typeof input[key] !== "string" || !input[key] || input[key].length > 512 || hasControlCharacters(input[key]))) {
+      throw new RuntimeError("INVALID_TASK", `${key} 不合法`, { status: 400 });
+    }
+  }
+  normalized.launchKey = input.launchKey ?? `${input.id ?? crypto.randomUUID()}:launch`;
+  normalized.executionKey = input.executionKey ?? normalized.launchKey;
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({
+    projectId: input.projectId,
+    goal: input.goal,
+    title: input.title,
+    plan: normalized.plan,
+    agent: input.agent,
+    model: input.model,
+    stepTimeoutMs: input.stepTimeoutMs,
+    fallbackModels: input.fallbackModels,
+    budget: input.budget,
+    trigger: input.trigger,
+    executionKey: normalized.executionKey,
+  })).digest("hex");
+  normalized.launchKeyHash = fingerprint;
+  return normalized;
+}
 
 class RuntimeService extends EventEmitter {
   /**
@@ -74,6 +145,7 @@ class RuntimeService extends EventEmitter {
       "recovery.required",
       "context.compacted",
       "checkpoint.saved",
+      "compensation.updated",
       "compensation.recorded",
       "schedule.registered",
       "schedule.triggered",
@@ -90,7 +162,17 @@ class RuntimeService extends EventEmitter {
   }
 
   createTask(input, { autoStart = true } = {}) {
-    const task = this.store.create(input);
+    const normalized = normalizeRuntimeTaskInput(input);
+    if (normalized.launchKey) {
+      const existing = this.store.list().find((task) => task.launchKey === normalized.launchKey);
+      if (existing) {
+        if (existing.projectId !== normalized.projectId || (existing.launchKeyHash && existing.launchKeyHash !== normalized.launchKeyHash)) {
+          throw new RuntimeError("LAUNCH_KEY_CONFLICT", "launchKey 已用于不同任务配置", { status: 409 });
+        }
+        return clone(existing);
+      }
+    }
+    const task = this.store.create(normalized);
     if (autoStart && this.scheduler.accepting) this.scheduler.enqueue(task.id);
     return clone(task);
   }
@@ -109,6 +191,9 @@ class RuntimeService extends EventEmitter {
    * @param {{ reason?: string, at?: Date | number | string }} [options]
    */
   updatePlan(id, steps, { reason, at = new Date() } = {}) {
+    if (!Array.isArray(steps) || steps.length === 0) {
+      throw new RuntimeError("INVALID_PLAN", "任务计划不能为空", { status: 400 });
+    }
     return this.store.update(id, (task) => {
       if (!["queued", "paused"].includes(task.status)) {
         throw new RuntimeError("PLAN_LOCKED", "只有 queued/paused 任务可以修改计划", { status: 409 });
@@ -143,7 +228,18 @@ class RuntimeService extends EventEmitter {
     return this.runner.recordCompensation(id, stepId, result);
   }
 
+  executeCompensation(id, stepId) {
+    return this.runner.executeCompensation(id, stepId);
+  }
+
   registerSchedule(input) {
+    if (input?.task && (input.task.plan !== undefined || input.task.steps !== undefined)) {
+      const task = normalizeRuntimeTaskInput({ ...input.task, projectId: input.projectId });
+      delete task.launchKey;
+      delete task.executionKey;
+      delete task.launchKeyHash;
+      return this.scheduler.register({ ...input, task });
+    }
     return this.scheduler.register(input);
   }
 
@@ -181,4 +277,4 @@ class RuntimeService extends EventEmitter {
   }
 }
 
-module.exports = { RuntimeService };
+module.exports = { RuntimeService, normalizeRuntimeTaskInput };
