@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 真实启动进度
 
+> 设计/验收基线：协调器、IPC 和 StartupPanel 已接入，真实引擎下的 ST 验收仍未完成。当前状态见 [../../../roadmap-1.2/progress.md](../../../roadmap-1.2/progress.md)。
+
 ## Report
 
-[Not finalized yet]
+实现已集成；真实 sidecar/MCP 启动、重试和响应式验收证据仍待补齐。
 
 ## [S1] Problem
 

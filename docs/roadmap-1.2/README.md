@@ -1,29 +1,44 @@
 # 1.2 实施档案
 
-> 状态：Compose Next 已批准，实现中；恢复顺序 1-5 完成，生产装配（Workflow/市场/启动）+ 启动面板 + renderer E2E 已落地并通过最终全量回归；剩余为真实 Electron E2E、Android 设备 smoke 与发布链路
+> 状态：核心优化与 release check 已通过；packaged Electron、Android APK/设备和 NSIS 验收仍未完成
 >
-> 基线：1.1.0 + 当前工作树 / `fix/full-review`
+> 版本：工作树 `1.2.0`；HEAD `1.1.0`；最新标签 `v1.0.0`
 >
-> 更新时间：2026-11-30（工作区整理与最终回归）
+> 分支：`fix/full-review`，工作区包含未提交改动
+>
+> 更新时间：2026-12-01
 
-本文件夹用于保存 1.2 的细化方案、实施进度和验证记录。下次恢复先看 `progress.md` 第 0 节与 `verification.md` 第 0 节。
+本文件夹是 1.2 的唯一当前实施档案。设计目标看 `plan.md` 和 Compose 规格；是否完成只看 `progress.md`；是否有证据只看 `verification.md`。
 
 ## 文件索引
 
-- `plan.md`：可执行的 1.2 实施方案，包含范围、架构、工作流、技能市场、启动进度、里程碑、验收与回滚。
-- `progress.md`：当前检查点、已完成/部分完成/未开始、下次恢复顺序。
-- `verification.md`：实际执行过的命令、结果和未验证项。
-- `../compose/spec/roadmap-1-2.md`：已批准的 Compose 总规格；子规格位于 `../compose/spec/roadmap-1-2/`。
-- `../roadmap.md`：早期完整评审稿，保留作为设计背景；实施时以本文件夹和最新代码为准。
+- `plan.md`：1.2 可执行实施方案基线，保留设计与验收范围。
+- `progress.md`：当前已完成、未完成、阻塞与下一步。
+- `verification.md`：本轮实际验证结果、历史 1.1.0 安装演练、未验证项。
+- `../compose/spec/roadmap-1-2.md`：Compose 总规格与子规格入口。
+- `../versioning.md`：版本、分支、标签和发布门禁。
 
 ## 当前结论
 
-1. 已批准完整 1.2：Windows x64 + Android、HTTPS 指纹配对、自建官方技能源、真实启动进度和内部发布演练。
-2. 最终回归通过：typecheck / lint（0 warning）/ 41 文件 393 单元测试 / renderer E2E 4/4 / renderer build；Android JVM 测试 13/13。
-3. Workflow 已接入生产（AppServices 装配 + 10 个 IPC + WorkflowsPage + 启动恢复），端到端装配测试通过；runner 三个并行/取消缺陷已修复。
-4. 桌面 LAN 远程访问强制自签 HTTPS（SPKI 指纹），QR/mDNS v2 下发指纹；Android 客户端已完成 HTTPS+指纹绑定+加密存储+禁 cleartext。
-5. 技能市场服务层/IPC/SkillsPage 市场视图已接入（默认关闭，源经配置注入）；官方源 URL/公钥与真实下载验证未完成。
-6. 启动已按 11 阶段经 StartupCoordinator 驱动，`app:startup-status/retry` + StartupPanel（失败重试、reduced-motion）已落地；真实引擎下 ST 验收未做。
-7. E2E 以系统 Edge 作为执行器通过；Playwright 官方 CFT 包在镜像 404、官方 CDN 停滞，CI 需自行安装浏览器。
-8. Windows NSIS `1.1.0` 已生成并静默安装验证，核心文件哈希与当前提交一致；待办：真实 Electron E2E、Android APK/设备 smoke、升级/卸载/N-1 发布演练、SM/WF/ST 正式验收记录。
-9. 整理时已从 `stash@{0}` 恢复被重置的 55 个已修改文件，临时 `.zcode/` 与 `ui*.xml` 已加入忽略规则，原 stash 保留未删除；提交状态以 Git 历史为准。
+1. 1.2 核心能力仍接入生产组合根；Chain 执行入口已从核心导航移除，Workflow、技能市场保持默认关闭。
+2. 本轮新鲜 `npm run check:release` 通过：43 个 Vitest 文件/436 个测试、Edge E2E 6/6、fixture eval、仓库文本 secret scan、官方 npm audit 0 vulnerabilities、SBOM 和生产 build。
+3. 自主任务继续支持验收与有限重规划；补强了非幂等暂停恢复确认、Cron 多次触发、并发调度、父任务预算预留、SSE 完整帧大小限制。
+4. Workflow、技能市场和 Chain 执行入口保持关闭；官方技能市场生产源尚未配置。
+5. 移除了无修复的 High 风险 `xlsx` 依赖，Excel 预览关闭、CSV/TSV 保留；远程凭证使用 Electron safeStorage 加密，普通设置只返回凭证状态。
+6. 手机配对默认当前项目只读；可显式允许当前项目会话写入；撤销会立即断开设备 SSE。Android HTTP 重定向已关闭。
+7. Renderer E2E 仍是 mock bridge，不是真实 Electron/preload/sidecar 整链测试。Android 只有 JVM 测试证据，APK 与设备 smoke 未完成。
+7. 历史 1.1.0 NSIS 安装包做过静默安装和启动冒烟；当前工作树没有 1.2.0 安装包，升级、卸载和 N-1 回滚未验证。
+8. Chain 存在两套未收敛实现：当前分支是 renderer MVP，`feat/chain-mode` 是完整主进程后端。发布前必须明确取舍。
+9. 桌面工作树版本是 1.2.0，Android 仍为 1.0.0；版本映射和发布提交尚未完成。
+10. 真实 OpenCode smoke 已接入并实际执行，但外部模型遇到地区限制或超时，不能宣称真实评测成功路径已通过。
+
+## 发布前阻塞
+
+- 提交并审查当前 1.2 工作树改动，不能给脏工作树打标签。
+- 保留当前用户未提交更改，完成 diff review；最终候选提交前工作区必须干净。
+- 补 packaged Electron + preload + fake-sidecar E2E，覆盖生产 `app://`、真实 IPC、审批和关闭落盘。
+- 统一 Android versionName/versionCode，构建新 APK 并完成设备 HTTPS 配对、REST/SSE、撤销 smoke。
+- 从最终候选提交构建 1.2 NSIS，并验证安装、升级、卸载保留数据与 N-1 回滚。
+- Chain、技能市场生产源和自动更新继续关闭，直到各自通过真实集成验收；修正历史 feed 前不启用自动更新。
+
+详细下一步见 [progress.md](progress.md)，验证边界见 [verification.md](verification.md)。

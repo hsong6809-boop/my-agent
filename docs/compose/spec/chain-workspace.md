@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 链路模式完整方案
 
+> 设计基线：本文描述完整链路产品方案。当前分支只集成了 renderer MVP；`feat/chain-mode` 的完整主进程后端尚未合并。当前状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
+
 ## Report
 
-[Not finalized yet]
+renderer MVP 已接入主应用；完整后端与 renderer MVP 的架构取舍仍未关闭。
 
 ## [S1] Problem
 

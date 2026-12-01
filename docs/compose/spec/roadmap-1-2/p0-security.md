@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 P0：Runtime 与桌面/Android 安全
 
+> 设计/验收基线：P0 代码与专项测试已集成，真实生产整链证据仍未完成。当前状态见 [../../../roadmap-1.2/progress.md](../../../roadmap-1.2/progress.md)。
+
 ## Report
 
-[Not finalized yet]
+核心 Runtime、桌面远程/手机/浏览器和 Android 安全改造已集成；真实 Electron E2E 与设备 smoke 仍待补齐。
 
 ## [S1] Problem
 

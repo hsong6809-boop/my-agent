@@ -13,7 +13,7 @@ source: fix/full-review
 
 右侧检查器改成三标签结构（任务 / 文件 / 浏览器），栏宽自适应、窄窗口自动收起，原有任务面板内容整体迁出到 `inspector/TasksPanel.tsx`。
 
-文件面板列出项目内最近修改的 12 个可预览文件，支持过滤与刷新，点击后按类型渲染：markdown 复用消息正文排版，纯文本带行号并支持换行开关，csv/tsv 解析成表格（支持引号内的逗号），xlsx 解析出多 sheet 可切换，docx 经 mammoth 转 HTML 后放进 sandbox iframe，pdf 交给 Chromium 内置查看器，图片可点击切原始尺寸。读取一律走主进程：路径经 `safe-path` 校验限制在项目根内，二进制文件通过一次性 `preview://doc/<token>` 协议提供并支持 Range。
+文件面板列出项目内最近修改的 12 个可预览文件，支持过滤与刷新，点击后按类型渲染：markdown 复用消息正文排版，纯文本带行号并支持换行开关，csv/tsv 解析成表格（支持引号内的逗号），Excel 预览暂不提供（xlsx 依赖因未修复的 high advisory 移除），docx 经 mammoth 转 HTML 后放进 sandbox iframe，pdf 交给 Chromium 内置查看器，图片可点击切原始尺寸。读取一律走主进程：路径经 `safe-path` 校验限制在项目根内，二进制文件通过一次性 `preview://doc/<token>` 协议提供并支持 Range。
 
 浏览器面板用 `<webview>` 嵌在右栏，带地址栏、前进后退、刷新/停止、系统浏览器打开与加载失败提示。主进程在 `will-attach-webview` 清空 preload、关闭 Node、固定 `persist:browser` 分区，并把 src 收紧到 http/https/preview。会话正文里的链接由 `onClickCapture` 接管，`setWindowOpenHandler` 与 `will-navigate` 也改为通知渲染层，统一进内置浏览器。
 

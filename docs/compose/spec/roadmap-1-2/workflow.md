@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 Workflow MVP
 
+> 设计/验收基线：当前实现已接入 AppServices/IPC/UI，但正式 WF 验收与真实引擎验证仍未完成。当前状态见 [../../../roadmap-1.2/progress.md](../../../roadmap-1.2/progress.md)。
+
 ## Report
 
-[Not finalized yet]
+后端、生产入口和页面已集成；默认关闭，真实引擎与正式验收证据仍待补齐。
 
 ## [S1] Problem
 

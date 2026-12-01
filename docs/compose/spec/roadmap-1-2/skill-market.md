@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 官方技能市场
 
+> 设计/验收基线：服务、IPC 和页面已接入，但真实官方源和生产公钥尚未配置。当前状态见 [../../../roadmap-1.2/progress.md](../../../roadmap-1.2/progress.md)。
+
 ## Report
 
-[Not finalized yet]
+生产链路代码已集成且默认关闭；真实 HTTPS 下载、验签和安装仍未验证。
 
 ## [S1] Problem
 

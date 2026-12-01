@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 可靠闭环
 
+> 设计/验收基线：本文保留批准时的范围与任务定义，不单独代表当前完成状态。当前结论见 [../../roadmap-1.2/README.md](../../roadmap-1.2/README.md)。
+
 ## Report
 
-[Not finalized yet]
+实现已集成到当前工作树；发布标签、真实 Electron E2E、Android 设备 smoke、1.2 NSIS 演练和部分生产源验证仍未完成。详见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
 
 ## [S1] Problem
 

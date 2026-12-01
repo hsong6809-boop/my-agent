@@ -7,11 +7,13 @@ source: feature/general-agent-runtime
 
 # 测试、可观测性与发布生产化
 
+> 历史交付快照：本文记录早期生产化改造，不代表当前依赖审计或发布状态。当前验证见 [../../roadmap-1.2/verification.md](../../roadmap-1.2/verification.md)。
+
 ## Report
 
 **What was built** — Vitest/Playwright 测试、主进程 checkJs、ESLint、GitHub Actions、引擎版本/端点契约探针、多平台 electron-builder 配置、签名/更新钩子、SBOM、密钥扫描、SHA256 清单、数据保留/删除/脱敏、默认关闭的远程任务网关与设备配对。
 
-**Verification** — typecheck/lint PASS；25 files/161 tests PASS；Playwright 冒烟 PASS；build PASS；`npm audit --omit=dev` 0 vulnerabilities；SBOM/secret scan PASS；Electron smoke PASS。
+**Historical verification** — typecheck/lint PASS；25 files/161 tests PASS；Playwright 冒烟 PASS；build PASS；当时 `npm audit --omit=dev` 为 0 vulnerabilities；SBOM/secret scan PASS；Electron smoke PASS。后续记录出现 `xlsx` high advisory，发布前必须重新审计。
 
 ## [S1] Problem
 

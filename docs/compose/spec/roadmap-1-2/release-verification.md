@@ -7,9 +7,11 @@ source: fix/full-review
 
 # 1.2 发布与验证
 
+> 设计/验收基线：当前新鲜结果见 [../../../roadmap-1.2/verification.md](../../../roadmap-1.2/verification.md)。本文的任务定义不代表执行状态。
+
 ## Report
 
-[Not finalized yet]
+静态门禁、renderer E2E 和 Android JVM 测试已有新鲜结果；真实 Electron、Android 设备、1.2 NSIS 和最终 manifest 未完成。
 
 ## [S1] Problem
 
