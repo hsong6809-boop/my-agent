@@ -7,7 +7,7 @@ source: feat/chain-mode
 
 # 链路模式完整方案
 
-> 设计基线：本文描述完整链路产品方案。完整主进程后端与界面已于 2026-12-01 从 `feat/chain-mode` 合入，但导航入口按 1.2 发布门禁继续隐藏，内置执行器调用、超时与报告缺陷未修复前不作为交付能力。当前发布状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
+> 设计基线：本文描述完整链路产品方案。主进程后端与界面已于 2026-12-01 从 `feat/chain-mode` 合入，并作为一级模式在主导航开放（前端 `src/renderer/src/components/chain`，后端 `src/main/chains`）。执行器契约、超时与报告三类缺陷仍需逐项验收。当前发布状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
 
 ## Report
 
@@ -15,7 +15,7 @@ source: feat/chain-mode
 
 **Verification** — `npm run check` PASS（typecheck、全量 eslint、34 个测试文件 / 295 项单测、生产 Vite build）；`npx playwright test tests/e2e/chain-workspace.spec.ts` PASS（链路库→能力卡运行→运行时间线→设计/测试/固定→测试报告→风险确认→固定→返回链路库）；真实 Electron 启动冒烟 PASS（链路模式可见、`window.agent.listChains()` 正常、无 renderer console/page error）。真实模型生成冒烟已通过 IPC 进入模型请求，但本机外部模型请求返回 `fetch failed`，未完成端到端模型生成；其余架构师解析、预算和结构化生成由单元测试覆盖。冒烟产生的临时草稿已从应用数据中移出并备份到系统临时目录。
 
-**Current status** — 代码已合入 `feat/chain-merge`，上述验证是在 `7b622d4` 基线上取得的，合入后尚未重跑。导航入口保持隐藏（`?view=chain` 回落到聊天），执行器调用、超时与报告三处缺陷未修复，修复并单独验收前不得作为 1.2 交付能力。
+**Current status** — 已合入 `feat/chain-merge` 并开放一级入口。上述验证在 `7b622d4` 基线上取得；合入后 renderer E2E（链路库→运行→设计→测试→固定）重跑通过，真实 Electron E2E 亦覆盖启动与 agent 执行链。执行器契约、超时与报告三类缺陷仍需逐项确认。
 
 ## [S1] Problem
 
