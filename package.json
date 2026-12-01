@@ -19,7 +19,7 @@
     "typecheck:main": "tsc --noEmit -p tsconfig.main.json",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
-    "check:release": "npm run typecheck && npm run lint && npm test && npm run test:e2e && npm run eval:agent && npm run scan:secrets && npm run audit:deps && npm run sbom && npm run build",
+    "check:release": "npm run typecheck && npm run lint && npm test && npm run test:e2e && npm run eval:agent && npm run scan:secrets && npm run audit:deps && npm run sbom && npm run build && playwright test -c playwright.electron.config.ts",
     "audit:deps": "npm audit --omit=dev --registry=https://registry.npmjs.org --audit-level=high",
     "scan:secrets": "node scripts/scan-secrets.js",
     "sbom": "cyclonedx-npm --package-lock-only --output-file sbom.json",
