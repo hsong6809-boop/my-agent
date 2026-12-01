@@ -122,7 +122,7 @@ export function StartupPanel() {
       <div className="w-full max-w-[440px]">
         <div className="mb-5 flex items-baseline justify-between gap-3">
           <div>
-            <p className="text-[15px] font-semibold tracking-tight">lian code 正在启动</p>
+            <p className="text-[15px] font-semibold tracking-tight">Lian code 正在启动</p>
             <p className="mt-1 text-[12px] text-muted-foreground">
               {failed
                 ? "启动未完成，可查看错误后重试"

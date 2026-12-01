@@ -218,7 +218,7 @@ export default function App() {
     const latestSession = allSessions.find((session) => session.id === sessionId);
     const title = latestSession?.title || sessionId || "当前会话";
     if ("Notification" in window && Notification.permission === "granted") {
-      new Notification("lian code 提醒", { body: `${title}：请在本轮任务结束后检查结果。` });
+      new Notification("Lian code 提醒", { body: `${title}：请在本轮任务结束后检查结果。` });
     }
   }, [projectId, sessionId, allSessions]);
 
@@ -243,7 +243,7 @@ export default function App() {
     <div className="flex h-full flex-col bg-background text-foreground">
       <header className="relative flex h-[44px] shrink-0 items-center gap-3 border-b border-border pr-[140px] pl-3">
         <span data-window-drag="true" className="flex min-w-0 flex-1 cursor-move select-none items-center gap-3 self-stretch">
-          <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">lian code</span>
+          <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">Lian code</span>
           <span className="truncate font-mono text-[11.5px] text-muted-foreground">{projectDir}</span>
         </span>
         <button

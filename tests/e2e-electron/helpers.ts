@@ -50,7 +50,7 @@ export async function launchApp(sandbox: Sandbox): Promise<LaunchedApp> {
 
   const app = await electron.launch({
     ...(packaged
-      ? { executablePath: path.join(ROOT, "release", "win-unpacked", "lian code.exe") }
+      ? { executablePath: path.join(ROOT, "release", "win-unpacked", "Lian code.exe") }
       : { args: [ROOT] }),
     env: {
       ...process.env,

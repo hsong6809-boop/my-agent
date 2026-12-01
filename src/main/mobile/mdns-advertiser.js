@@ -27,7 +27,7 @@ function defaultBonjourFactory() {
 }
 
 /**
- * mDNS 广播：让手机在同一局域网内自动发现 lian code 桌面端。
+ * mDNS 广播：让手机在同一局域网内自动发现 Lian code 桌面端。
  * 服务类型 _liancode._tcp，TXT 带主机标识、协议版本与证书指纹。
  */
 class MdnsAdvertiser {
@@ -56,7 +56,7 @@ class MdnsAdvertiser {
     this.bonjour = this.bonjourFactory();
     // v2 TXT 携带传输协议与证书 SPKI SHA-256 指纹，手机端发现服务时即可做指纹绑定校验。
     this.service = this.bonjour.publish({
-      name: `lian code @ ${hostname}`,
+      name: `Lian code @ ${hostname}`,
       type: SERVICE_TYPE,
       port,
       txt: {
@@ -76,7 +76,7 @@ class MdnsAdvertiser {
     this.logger.info("mdns advertise started", {
       event: "mobile.mdns_started",
       port,
-      name: `lian code @ ${hostname}`,
+      name: `Lian code @ ${hostname}`,
       addresses: lanAddresses(),
     });
   }

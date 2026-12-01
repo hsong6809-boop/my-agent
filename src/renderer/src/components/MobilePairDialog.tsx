@@ -136,7 +136,7 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
               </div>
               <div className="flex-1 space-y-3">
                 <div>
-                  <p className="text-[12.5px] font-medium">1. 在手机上打开 lian code，扫描二维码</p>
+                  <p className="text-[12.5px] font-medium">1. 在手机上打开 Lian code，扫描二维码</p>
                   <p className="mt-1 text-[11.5px] text-muted-foreground">或手动添加电脑：{pairing.host}:{pairing.port}</p>
                 </div>
                 <div>

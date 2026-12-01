@@ -333,7 +333,7 @@ class EmbeddingWorkerClient {
           env,
           execArgv: [],
           stdio: ["ignore", "pipe", "pipe"],
-          serviceName: "lian code Memory Embedding",
+          serviceName: "Lian code Memory Embedding",
         });
         send = (message) => child.postMessage(message);
         backend = "utilityProcess";

@@ -145,7 +145,7 @@ test("autonomous task permission can be approved from the task page", async ({ p
 
 test("runtime views render and autonomous task creation works", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("lian code", { exact: true })).toBeVisible();
+  await expect(page.getByText("Lian code", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "任务", exact: true }).click();
   await expect(page.getByRole("heading", { name: "自主任务" })).toBeVisible();
   await page.getByPlaceholder("任务标题").fill("Smoke task");

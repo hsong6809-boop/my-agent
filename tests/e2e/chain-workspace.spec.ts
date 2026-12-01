@@ -269,7 +269,7 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
   }, { library: { assets: [fixedAsset, draftAsset], drafts: [draft], versions: [version], runs: [run], report, run } });
 
   await page.goto("/");
-  await expect(page.getByText("lian code")).toBeVisible();
+  await expect(page.getByText("Lian code")).toBeVisible();
   await page.getByRole("button", { name: "链路", exact: true }).click();
   await expect(page.getByRole("heading", { name: "链路库" })).toBeVisible();
   await expect(page.getByText("漫剧剧本流水线").first()).toBeVisible();

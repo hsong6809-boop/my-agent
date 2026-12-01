@@ -2,7 +2,7 @@
   "name": "lian-code",
   "version": "1.2.0",
   "private": true,
-  "description": "lian code（链）：自用桌面 agent，Electron 外壳 + opencode 引擎",
+  "description": "Lian code（链）：自用桌面 agent，Electron 外壳 + opencode 引擎",
   "main": "src/main/index.js",
   "scripts": {
     "dev": "concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env NODE_ENV=development electron . --dev\"",
@@ -78,7 +78,7 @@
   },
   "build": {
     "appId": "com.hsong.liancode",
-    "productName": "lian code",
+    "productName": "Lian code",
     "asar": true,
     "asarUnpack": [
       "node_modules/better-sqlite3/**/*",
@@ -130,7 +130,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false,
-      "shortcutName": "lian code"
+      "shortcutName": "Lian code"
     }
   }
 }

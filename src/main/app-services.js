@@ -199,7 +199,7 @@ class AppServices {
     this.readyPromise = null;
     this.closed = false;
     this.remoteGateway = null;
-    // 手机端（lian code mobile）桥接：事件扇出 / 配对码 / mDNS 广播
+    // 手机端（Lian code mobile）桥接：事件扇出 / 配对码 / mDNS 广播
     this.mobileHub = null;
     this.mobileMdns = new MdnsAdvertiser({ logger: this.logger });
     this.mobileEventUnsubscribe = null;
