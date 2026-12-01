@@ -213,6 +213,19 @@ class AppServices {
       eventSource: this.engineEvents,
       logger: this.logger,
     });
+    // adapter 只把授权请求记在内部 session.permission 上，不往外发，
+    // 渲染层就永远拿不到普通聊天里的权限条。这里补上转发。
+    this.engine.on("permission.asked", (event) => {
+      const properties = event?.properties;
+      if (properties?.id) this.emit("permission.asked", properties);
+    });
+    this.engine.on("permission.replied", (event) => {
+      const properties = event?.properties ?? {};
+      this.emit("permission.replied", {
+        ...properties,
+        requestID: properties.requestID ?? properties.permissionID ?? properties.id,
+      });
+    });
     this.runner = new TaskRunner({
       store: this.taskStore,
       engine: this.engine,

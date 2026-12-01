@@ -7,9 +7,10 @@ const { AtomicJsonStore } = require("./lib/atomic-json");
 /**
  * 中立自由会话目录：不属于任何项目的默认会话落点。
  * 目录名保持 MyAgent 不改：opencode 按路径归属会话，改路径等于让已有会话全部失联。
+ * 自动化环境下可用 MY_AGENT_FREE_SESSION_DIR 指向临时目录，避免读到真实数据。
  */
 function workbenchDir() {
-  return path.join(os.homedir(), "MyAgent", "工作台");
+  return process.env.MY_AGENT_FREE_SESSION_DIR || path.join(os.homedir(), "MyAgent", "工作台");
 }
 
 /** 路径是 opencode 会话归属的依据，统一成小写斜杠形式做稳定 ID */

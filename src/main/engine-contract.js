@@ -6,7 +6,16 @@ const execFileAsync = promisify(execFile);
 const SUPPORTED_MAJOR = 1;
 
 async function readEngineVersion(exe) {
-  const { stdout } = await execFileAsync(exe, ["--version"], { windowsHide: true, timeout: 10000 });
+  const scriptEngine = /\.[cm]?js$/.test(exe);
+  const { stdout } = await execFileAsync(
+    scriptEngine ? process.execPath : exe,
+    scriptEngine ? [exe, "--version"] : ["--version"],
+    {
+      windowsHide: true,
+      timeout: 10000,
+      ...(scriptEngine ? { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } } : {}),
+    },
+  );
   const match = String(stdout).trim().match(/(\d+)\.(\d+)\.(\d+)/);
   if (!match) throw new AppError("ENGINE_VERSION_UNKNOWN", "无法解析 opencode 版本", { status: 502 });
   return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), raw: String(stdout).trim() };

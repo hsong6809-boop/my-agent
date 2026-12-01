@@ -169,14 +169,24 @@ class Sidecar {
       throw new AppError("SIDECAR_STOPPING", "sidecar 启动已取消", { status: 503 });
     }
 
+    // 引擎可以是一个由 Node 执行的脚本（.js/.mjs/.cjs），此时用 Electron 自带的
+    // node 模式拉起；原生可执行文件则直接 spawn。Windows 新版 Node 出于安全考虑
+    // 拒绝直接 spawn .cmd，所以脚本引擎必须走这条路径。
+    const scriptEngine = /\.[cm]?js$/.test(this.exe);
+    const serveArgs = ["serve", "--port", String(this.port), "--hostname", "127.0.0.1"];
     const child = this.spawnImpl(
-      this.exe,
-      ["serve", "--port", String(this.port), "--hostname", "127.0.0.1"],
+      scriptEngine ? process.execPath : this.exe,
+      scriptEngine ? [this.exe, ...serveArgs] : serveArgs,
       {
         cwd: this.cwd,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        env: { ...process.env, ...this.environment, OPENCODE_SERVER_PASSWORD: this.password },
+        env: {
+          ...process.env,
+          ...this.environment,
+          OPENCODE_SERVER_PASSWORD: this.password,
+          ...(scriptEngine ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+        },
       },
     );
     this.child = child;

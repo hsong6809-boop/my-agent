@@ -287,6 +287,9 @@ describe("AppServices production runtime assembly", () => {
 
   it("workflows 未启用时服务方法明确拒绝而不是静默失败", () => {
     const { instance } = setup();
+    // 默认值已改为开启，这里显式关闭以验证拒绝路径，避免依赖默认配置
+    instance.config.runtime = { ...instance.config.runtime, workflows: { enabled: false } };
+    instance.workflowsEnabled = false;
     let thrown;
     try {
       instance.listWorkflows();

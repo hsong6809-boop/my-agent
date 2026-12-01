@@ -17,6 +17,7 @@ const SkillsPage = lazy(() => import("@/components/SkillsPage").then((module) =>
 const McpPage = lazy(() => import("@/components/McpPage").then((module) => ({ default: module.McpPage })));
 const TasksPage = lazy(() => import("@/components/TasksPage").then((module) => ({ default: module.TasksPage })));
 const WorkflowsPage = lazy(() => import("@/components/WorkflowsPage").then((module) => ({ default: module.WorkflowsPage })));
+const ChainPage = lazy(() => import("@/components/ChainPage").then((module) => ({ default: module.ChainPage })));
 const ObservabilityPage = lazy(() => import("@/components/ObservabilityPage").then((module) => ({ default: module.ObservabilityPage })));
 const MemoryPage = lazy(() => import("@/components/MemoryPage").then((module) => ({ default: module.MemoryPage })));
 const AgentsPage = lazy(() => import("@/components/AgentsPage").then((module) => ({ default: module.AgentsPage })));
@@ -106,7 +107,7 @@ export default function App() {
   const [statusOpen, setStatusOpen] = useState(false);
   const [view, setView] = useState<MainView>(() => {
     const requested = new URLSearchParams(window.location.search).get("view");
-    return requested && ["chat", "tasks", "workflows", "memory", "agents", "skills", "mcp", "observability", "settings"].includes(requested)
+    return requested && ["chat", "tasks", "chain", "workflows", "memory", "agents", "skills", "mcp", "observability", "settings"].includes(requested)
       ? requested as MainView
       : "chat";
   });
@@ -342,6 +343,8 @@ export default function App() {
                   </>
                 ) : view === "tasks" ? (
                   <TasksPage />
+                ) : view === "chain" ? (
+                  <ChainPage />
                 ) : view === "workflows" ? (
                   <WorkflowsPage />
                 ) : view === "memory" ? (

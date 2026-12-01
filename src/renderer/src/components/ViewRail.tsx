@@ -8,14 +8,16 @@ import {
   Settings,
   Sparkles,
   ListTodo,
+  Workflow,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type MainView = "chat" | "tasks" | "workflows" | "memory" | "agents" | "skills" | "mcp" | "observability" | "settings";
+export type MainView = "chat" | "tasks" | "chain" | "workflows" | "memory" | "agents" | "skills" | "mcp" | "observability" | "settings";
 
 const ITEMS: Array<{ id: MainView; label: string; icon: typeof MessageSquare }> = [
   { id: "chat", label: "会话", icon: MessageSquare },
   { id: "tasks", label: "任务", icon: ListTodo },
+  { id: "chain", label: "链路", icon: Workflow },
   { id: "workflows", label: "工作流", icon: GitBranch },
   { id: "memory", label: "记忆", icon: Database },
   { id: "agents", label: "子 Agent", icon: Bot },

@@ -73,12 +73,12 @@ function createDefaultConfig() {
       httpAllowedDomains: [],
     },
     runtime: {
-      // 1.2 功能开关默认值：Workflow MVP 默认关闭（plan §10.3）
-      workflows: { enabled: false },
+      // 全功能模式：Workflow 与链路同为一等能力，默认开启
+      workflows: { enabled: true },
     },
     skills: {
-      // 技能市场默认关闭；官方源（URL + 公钥）经配置带外下发，不内置信任根
-      market: { enabled: false, sources: [] },
+      // 技能市场默认开启；官方源（URL + 公钥）仍需配置后才可用
+      market: { enabled: true, sources: [] },
     },
     updates: {
       source: "stable",

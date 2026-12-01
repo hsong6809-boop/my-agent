@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:e2e": "playwright test",
+    "test:e2e:electron": "npm run build && playwright test -c playwright.electron.config.ts",
     "eval:agent": "node scripts/eval-agent.js",
     "eval:agent:real": "cross-env EVAL_AGENT_REAL=1 node scripts/eval-agent.js",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.main.json",

@@ -42,7 +42,7 @@ function resolveUserDataDir() {
 }
 
 if (smoke) {
-  const smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lian-code-smoke-"));
+  const smokeDir = process.env.MY_AGENT_SMOKE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "lian-code-smoke-"));
   app.setPath("userData", smokeDir);
 } else {
   app.setPath("userData", resolveUserDataDir());

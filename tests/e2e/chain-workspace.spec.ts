@@ -225,9 +225,7 @@ const run = {
   finishedAt: now,
 };
 
-// 入口按 1.2 发布门禁隐藏，?view=chain 回落到聊天（守卫见 runtime-pages.spec.ts）。
-// 执行器调用、超时与 CSP 缺陷修复并单独验收后，去掉 .skip 恢复本用例。
-test.skip("链路库、能力卡、运行时间线和三阶段设计工作台可实际点击", async ({ page }) => {
+test("链路库、能力卡、运行时间线和三阶段设计工作台可实际点击", async ({ page }) => {
   await page.addInitScript(({ library }) => {
     const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
     const api = {
@@ -284,7 +282,9 @@ test.skip("链路库、能力卡、运行时间线和三阶段设计工作台可
   await expect(page.getByText("运行摘要").first()).toBeVisible();
   await expect(page.getByText("剧本终稿").first()).toBeVisible();
 
-  await page.getByRole("button", { name: "链路库" }).click();
+  // 运行视图 → 运行记录 → 链路库 是两跳导航
+  await page.getByRole("button", { name: /返回运行记录/ }).click();
+  await page.getByRole("button", { name: /返回链路库/ }).click();
   await expect(page.getByText("知识卡生成草稿").first()).toBeVisible();
   await page.getByRole("button", { name: /继续设计/ }).first().click();
   await expect(page.getByLabel("链路设计工作台")).toBeVisible();

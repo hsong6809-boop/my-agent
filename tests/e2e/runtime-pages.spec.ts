@@ -175,12 +175,15 @@ test("runtime views render and autonomous task creation works", async ({ page })
   await expect(page.getByRole("button", { name: "可观测性", exact: true })).toHaveCount(1);
 });
 
-test("unverified Chain execution is not exposed in the core release", async ({ page }) => {
+test("chain mode is reachable from navigation and by deep link", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 920 });
   await page.goto("/?view=chain");
-  await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "链路", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "链路库", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "链路", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "链路库", exact: true })).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "链路库", exact: true })).toBeVisible();
 });
 
 test("chat layout follows window size and inspector collapses", async ({ page }) => {

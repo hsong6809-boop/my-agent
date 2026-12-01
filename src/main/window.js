@@ -66,6 +66,8 @@ function isExternalUrl(url) {
 
 function createWindow({ dev = false } = {}) {
   const saved = loadBounds();
+  // 自动化（Electron E2E）时不弹窗，避免抢占用户桌面；页面照常渲染，仍可被驱动。
+  const headless = process.env.MY_AGENT_SMOKE_HEADLESS === "1";
   const webviewUrlGuard = new BrowserUrlGuard();
   const bounds = {
     width: Math.max(saved?.width ?? DEFAULT_BOUNDS.width, 1000),
@@ -75,6 +77,7 @@ function createWindow({ dev = false } = {}) {
 
   const win = new BrowserWindow({
     ...bounds,
+    show: !headless,
     minWidth: 1000,
     minHeight: 640,
     icon: path.join(__dirname, "assets", "icon.png"),
@@ -92,7 +95,7 @@ function createWindow({ dev = false } = {}) {
     },
   });
 
-  if (saved?.maximized) win.maximize();
+  if (saved?.maximized && !headless) win.maximize();
 
   // 外链统一交给渲染层的内置浏览器；渲染层不可用时才退回系统浏览器
   const requestOpenInApp = (url) => {
