@@ -1,5 +1,5 @@
 const { AppError } = require("../lib/errors");
-const { createDefinition } = require("./models");
+const { createDefinition, PERMISSION_WHITELIST } = require("./models");
 const { clone, deepMerge, normalizeUsage } = require("./executors/helpers");
 
 const quietLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
@@ -82,10 +82,29 @@ function normalizeSchema(value, fallback) {
   return clone(schema);
 }
 
+/**
+ * 权限在链路内部统一用 token 数组表示，但前端会把它们归一化成布尔对象。
+ * 两条路径都必须接受，否则"修改已有链路"时回传的对象会直接令架构师失败。
+ */
 function normalizePermissions(value, fallback) {
   const permissions = clone(value === undefined ? fallback : value) ?? [];
-  if (!Array.isArray(permissions)) throw new AppError("ARCHITECT_PERMISSIONS_INVALID", "permissions 必须是数组", { status: 400 });
-  return permissions;
+  if (Array.isArray(permissions)) return permissions;
+  if (permissions && typeof permissions === "object") {
+    const tokens = [];
+    for (const [key, granted] of Object.entries(permissions)) {
+      if (key === "tools") {
+        // tools 是工具名列表，不是权限 token；有工具授权即折算为 mcp.use，
+        // 直接展开会把 "bash" 之类当成权限名而误报白名单错误。
+        if (Array.isArray(granted) && granted.filter((item) => typeof item === "string" && item.trim()).length > 0) {
+          tokens.push("mcp.use");
+        }
+        continue;
+      }
+      if (granted === true) tokens.push(key);
+    }
+    return tokens;
+  }
+  throw new AppError("ARCHITECT_PERMISSIONS_INVALID", "permissions 必须是数组或权限对象", { status: 400 });
 }
 
 function normalizeNode(raw, current) {
@@ -106,7 +125,9 @@ function normalizeNode(raw, current) {
     config,
     ...(normalizeSchema(raw.inputSchema, current?.inputSchema) !== undefined ? { inputSchema: normalizeSchema(raw.inputSchema, current?.inputSchema) } : {}),
     ...(normalizeSchema(raw.outputSchema, current?.outputSchema) !== undefined ? { outputSchema: normalizeSchema(raw.outputSchema, current?.outputSchema) } : {}),
-    ...(raw.dependsOn !== undefined || current?.dependsOn !== undefined ? { dependsOn: clone(raw.dependsOn ?? current.dependsOn ?? []) } : {}),
+    // 根节点通常不带 dependsOn，这里必须兜底成空数组：下面的 Array.isArray 校验
+    // 会把"字段缺失"直接判为非法，导致架构师输出的合法链路整条失败。
+    dependsOn: clone(raw.dependsOn ?? current?.dependsOn ?? []),
     permissions: normalizePermissions(raw.permissions, current?.permissions),
   };
   if (!Array.isArray(normalized.dependsOn)) throw new AppError("ARCHITECT_NODE_INVALID", `节点 ${raw.id} 的 dependsOn 必须是数组`, { status: 400 });
@@ -331,6 +352,7 @@ class ArchitectService {
       "edges 每项包含 id,from,to,kind,condition,maxIterations。类型仅限 agent/script/processor/tool/retrieval/map/input/human/subchain/validator。",
       "修改现有链路时，未提及的节点、测试和权限必须保留；不得删除未提及节点，不得运行时生成拓扑。",
       `节点总数不得超过 ${maxNodes}，默认 maxParallel 为 4。权限提升必须显式列出。`,
+      `permissions 只能使用以下标准值，不要写中文或其它别名: ${PERMISSION_WHITELIST.join(", ")}。节点权限必须包含在链路级 permissions 中。`,
       `需求:\n${requirement}`,
       currentDefinition ? `现有定义:\n${JSON.stringify(currentDefinition)}` : "",
       sourceText(source) ? `来源材料:\n${sourceText(source)}` : "",

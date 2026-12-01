@@ -67,20 +67,93 @@ function validateCondition(condition, errors, { nodeId = null, edgeId, field }) 
   }
 }
 
+// 架构师由模型生成，权限常写成自然语言或等价别名（"读取文件"、"network"、"spawn"），
+// 这里统一归一化到标准 token。无法识别的原样保留并交给白名单校验报错，
+// 不静默丢弃，避免出现"看起来授权了但其实没生效"的假象。
+const PERMISSION_ALIASES = Object.freeze({
+  fsread: "fs.read",
+  readfile: "fs.read",
+  fileread: "fs.read",
+  读取文件: "fs.read",
+  读文件: "fs.read",
+  fswrite: "fs.write",
+  writefile: "fs.write",
+  filewrite: "fs.write",
+  projectwrite: "fs.write",
+  写入文件: "fs.write",
+  写文件: "fs.write",
+  写入项目: "fs.write",
+  项目目录写入: "fs.write",
+  networkfetch: "network.fetch",
+  network: "network.fetch",
+  net: "network.fetch",
+  http: "network.fetch",
+  fetch: "network.fetch",
+  网络: "network.fetch",
+  网络访问: "network.fetch",
+  联网: "network.fetch",
+  envread: "env.read",
+  environment: "env.read",
+  env: "env.read",
+  环境变量: "env.read",
+  读取环境变量: "env.read",
+  processspawn: "process.spawn",
+  spawn: "process.spawn",
+  执行进程: "process.spawn",
+  启动进程: "process.spawn",
+  mcpuse: "mcp.use",
+  mcp: "mcp.use",
+  tool: "mcp.use",
+  tools: "mcp.use",
+  外部工具: "mcp.use",
+  调用mcp: "mcp.use",
+  skillexecute: "skill.execute",
+  skill: "skill.execute",
+  skills: "skill.execute",
+  技能: "skill.execute",
+  执行技能: "skill.execute",
+  desktopautomate: "desktop.automate",
+  desktop: "desktop.automate",
+  桌面: "desktop.automate",
+  桌面自动化: "desktop.automate",
+});
+
+const BOOLEAN_PERMISSION_FIELDS = Object.freeze({
+  network: "network.fetch",
+  environment: "env.read",
+  fileRead: "fs.read",
+  fileWrite: "fs.write",
+  projectWrite: "fs.write",
+  mcp: "mcp.use",
+  skills: "skill.execute",
+  spawn: "process.spawn",
+  desktop: "desktop.automate",
+  fs: "fs.read",
+});
+
+function normalizePermissionToken(raw) {
+  if (typeof raw !== "string") return null;
+  const key = raw.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, "");
+  if (!key) return null;
+  return PERMISSION_ALIASES[key] ?? null;
+}
+
 function permissionTokens(value) {
-  if (Array.isArray(value)) return value.filter((item) => typeof item === "string");
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => typeof item === "string" && item.trim())
+      .map((item) => normalizePermissionToken(item) ?? item.trim());
+  }
   if (!isRecord(value)) return [];
   const tokens = [];
-  if (value.network === true) tokens.push("network.fetch");
-  if (value.environment === true) tokens.push("env.read");
-  if (value.fileRead === true) tokens.push("fs.read");
-  if (value.fileWrite === true || value.projectWrite === true) tokens.push("fs.write");
-  if (Array.isArray(value.tools) && value.tools.length) tokens.push("mcp.use");
-  if (value.mcp === true) tokens.push("mcp.use");
-  if (value.skills === true) tokens.push("skill.execute");
-  if (value.spawn === true) tokens.push("process.spawn");
-  if (value.desktop === true) tokens.push("desktop.automate");
-  if (value.fs === true) tokens.push("fs.read");
+  for (const [key, granted] of Object.entries(value)) {
+    if (key === "tools") {
+      if (Array.isArray(granted) && granted.length) tokens.push("mcp.use");
+      continue;
+    }
+    if (granted !== true) continue;
+    tokens.push(BOOLEAN_PERMISSION_FIELDS[key] ?? normalizePermissionToken(key) ?? String(key));
+  }
   return [...new Set(tokens)];
 }
 
@@ -94,7 +167,7 @@ function validatePermissions(value, errors, { nodeId = null, field, granted = nu
   for (let index = 0; index < tokens.length; index += 1) {
     const permission = tokens[index];
     if (!PERMISSION_WHITELIST.includes(permission)) {
-      errors.push(issue("UNKNOWN_PERMISSION", `权限不在白名单: ${String(permission)}`, { nodeId, field: `${field}[${index}]` }));
+      errors.push(issue("UNKNOWN_PERMISSION", `权限不在白名单: ${String(permission)}（可用: ${PERMISSION_WHITELIST.join(" / ")}）`, { nodeId, field: `${field}[${index}]` }));
       continue;
     }
     if (seen.has(permission)) {

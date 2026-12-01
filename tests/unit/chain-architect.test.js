@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ArchitectService, parseJsonObject } from "../../src/main/chains/architect";
+import { validateDefinition } from "../../src/main/chains/validation";
 
 function rawDefinition(name = "起草链路", overrides = {}) {
   return {
@@ -219,5 +220,62 @@ describe("ArchitectService definition normalization", () => {
     expect(work.config).toMatchObject({ operation: "format", format: "text" });
     expect(result.definition.nodes.map((node) => node.id).sort()).toEqual(["start", "work"]);
     expect(result.changedNodeIds).toContain("work");
+  });
+});
+
+describe("permission and node compatibility with real model output", () => {
+  async function generateWith(overrides) {
+    const service = new ArchitectService({
+      generate: generatorFor(() => ({ raw: JSON.stringify(rawDefinition("回归链路", overrides)), usage: {} })),
+    });
+    return service.generate({ requirement: "构建回归链路" });
+  }
+
+  it("accepts permission tokens written in natural language", async () => {
+    const result = await generateWith({ permissions: ["读取文件", "网络访问"] });
+    const validation = validateDefinition(result.definition);
+    expect(validation.errors.filter((e) => e.code === "UNKNOWN_PERMISSION")).toEqual([]);
+  });
+
+  it("accepts the boolean permission object the renderer sends back", async () => {
+    // 前端把权限归一化成布尔对象；不接受会让"修改已有链路"直接失败。
+    const result = await generateWith({ permissions: { fileRead: true, network: true } });
+    expect(result.definition.permissions).toEqual(expect.arrayContaining(["fileRead", "network"]));
+    const validation = validateDefinition(result.definition);
+    expect(validation.errors.filter((e) => e.code.includes("PERMISSION"))).toEqual([]);
+  });
+
+  it("folds tool grants into mcp.use instead of treating tool names as permissions", async () => {
+    const result = await generateWith({ permissions: { fileRead: true, tools: ["bash"] } });
+    expect(result.definition.permissions).toContain("mcp.use");
+    expect(result.definition.permissions).not.toContain("bash");
+  });
+
+  it("tolerates nodes without dependsOn", async () => {
+    // 根节点通常不带 dependsOn，字段缺失不应被判为非法。
+    const service = new ArchitectService({
+      generate: generatorFor(() => ({
+        raw: JSON.stringify({
+          name: "无依赖链路",
+          description: "单节点",
+          nodes: [{ id: "only", type: "agent", name: "唯一节点", config: { prompt: "p" } }],
+          edges: [],
+          permissions: [],
+          tests: [],
+          acceptance: {},
+        }),
+        usage: {},
+      })),
+    });
+    const result = await service.generate({ requirement: "单节点链路" });
+    expect(result.definition.nodes[0].dependsOn).toEqual([]);
+  });
+
+  it("rejects unknown permissions but lists the accepted values", async () => {
+    const result = await generateWith({ permissions: ["something_else"] });
+    const validation = validateDefinition(result.definition);
+    const unknown = validation.errors.find((e) => e.code === "UNKNOWN_PERMISSION");
+    expect(unknown).toBeTruthy();
+    expect(unknown.message).toContain("fs.read");
   });
 });
