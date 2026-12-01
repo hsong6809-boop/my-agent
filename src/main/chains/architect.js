@@ -1,8 +1,53 @@
 const { AppError } = require("../lib/errors");
-const { createDefinition, PERMISSION_WHITELIST } = require("./models");
+const { createDefinition, PERMISSION_WHITELIST, NODE_TYPES } = require("./models");
 const { clone, deepMerge, normalizeUsage } = require("./executors/helpers");
 
 const quietLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
+
+/**
+ * 执行器实际读取的 config 字段。模型看不到执行器实现，没有这份说明只能猜，
+ * 猜出来的 config 能通过保存校验、却会在运行期报字段缺失，所以必须显式给出。
+ */
+const NODE_CONFIG_SPEC = [
+  "## 节点类型与 config（缺必填字段会保存成功但运行失败）",
+  "- agent：config.prompt 必填；可选 config.agent、config.model、config.skills[]、config.instructions。",
+  "- script：config.script 或 config.code 或 config.expression 必填其一；可选 config.runtime、config.args、config.timeoutMs。",
+  "- processor：config.operation 必填，只能取 map、filter、merge、template、format。",
+  "    map：config.itemsFrom + 映射规则（config.template 或 config.mapping）；",
+  "    filter：config.conditions 或 config.rules 数组，每项 {path,operator,value}；",
+  "    merge：config.sources[] + config.mergeRule=concat|deep；",
+  "    template：config.template；",
+  "    format：config.format=json|text|upper|lower + config.source。",
+  "    filter 的 operator 取值：eq,neq,gt,gte,lt,lte,in,not-in,contains,not-contains,exists,truthy,falsy,matches。",
+  "- tool：config.toolName（或 config.tool / config.name）必填；可选 config.toolArgs、config.mcpServerId、config.risk、config.approve。",
+  "- retrieval：config.source 必填；可选 config.query 或 config.queryFrom、config.topK、config.minScore、config.filters。",
+  "- map：config.itemsFrom 必填，config.subflow（或 config.steps）必填，内容是子节点数组；",
+  "    另需 config.maxItems（1–100，默认 20）、config.concurrency（1–16）、config.failureStrategy（fail|skip|collect）、config.itemTimeoutMs。",
+  "- input 与 human：config.fields[]（或 config.form.fields[]），每项 {name,label,type,required,default}，",
+  "    type 常用 text、number、select、boolean；human 可加 config.actions[]（如 approve/reject）。",
+  "- subchain：config.chainId 必填；可选 config.versionId、config.inputMapping、config.outputMapping、config.maxDepth。",
+  "- validator：config.schema（或 config.inputSchema）必填，是 JSON Schema 对象；可选 config.rules、config.minScore。",
+].join("\n");
+
+const EDGE_SPEC = [
+  "## 边语义",
+  "- kind 只能取 depends、condition、loop。",
+  "- condition 边用 {path,operator,value} 描述分支，operator 取值：eq,neq,gt,gte,lt,lte,in,not_in,exists,truthy。",
+  "- loop 边必须给 maxIterations；普通依赖不得成环，回边必须显式标成 loop。",
+  "- 节点的 dependsOn 与 depends 边表达同一件事，请保持两者一致。",
+].join("\n");
+
+/** 一份可运行的最小示例，比纯字段描述更能定住 config 的写法。 */
+const FEWSHOT_SPEC = [
+  "## 示例（input → agent → validator，注意 config 写法）",
+  '{"name":"示例链路","description":"生成并验收一段文案","permissions":["fs.read"],"maxParallel":2,',
+  '"nodes":[',
+  '{"id":"start","type":"input","name":"收集需求","config":{"fields":[{"name":"topic","label":"主题","type":"text","required":true}]},"dependsOn":[]},',
+  '{"id":"write","type":"agent","name":"撰写","config":{"prompt":"围绕 {{topic}} 写一段介绍"},"dependsOn":["start"]},',
+  '{"id":"check","type":"validator","name":"验收","config":{"schema":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}},"dependsOn":["write"]}],',
+  '"edges":[{"id":"e1","from":"start","to":"write","kind":"depends"},{"id":"e2","from":"write","to":"check","kind":"depends"}],',
+  '"tests":[],"acceptance":{}}',
+].join("\n");
 
 const FENCED_BLOCK = /```(?:json)?\s*([\s\S]*?)```/gi;
 
@@ -346,17 +391,33 @@ class ArchitectService {
     if (typeof requirement !== "string" || !requirement.trim()) throw new AppError("ARCHITECT_REQUIREMENT_REQUIRED", "架构师需要需求描述", { status: 400 });
     if (!Number.isSafeInteger(maxNodes) || maxNodes < 1 || maxNodes > 200) throw new AppError("ARCHITECT_NODE_LIMIT", "maxNodes 必须是 1–200 的整数", { status: 400 });
     const prompt = [
-      "你是链路架构师。只返回一个 JSON 对象，不要 Markdown 或解释。",
-      "JSON 字段: name,description,inputSchema,outputSchema,nodes,edges,tests,acceptance,permissions,maxParallel,summary,changedNodeIds。",
-      "nodes 每项包含 id,type,name,config,inputSchema,outputSchema,dependsOn,permissions,timeout,retries。",
-      "edges 每项包含 id,from,to,kind,condition,maxIterations。类型仅限 agent/script/processor/tool/retrieval/map/input/human/subchain/validator。",
-      "修改现有链路时，未提及的节点、测试和权限必须保留；不得删除未提及节点，不得运行时生成拓扑。",
-      `节点总数不得超过 ${maxNodes}，默认 maxParallel 为 4。权限提升必须显式列出。`,
-      `permissions 只能使用以下标准值，不要写中文或其它别名: ${PERMISSION_WHITELIST.join(", ")}。节点权限必须包含在链路级 permissions 中。`,
-      `需求:\n${requirement}`,
-      currentDefinition ? `现有定义:\n${JSON.stringify(currentDefinition)}` : "",
-      sourceText(source) ? `来源材料:\n${sourceText(source)}` : "",
-    ].filter(Boolean).join("\n\n");
+      "你是链路架构师。只返回一个 JSON 对象，不要 Markdown、不要解释、不要代码围栏。",
+      "",
+      "## 输出结构",
+      "顶层字段：name,description,inputSchema,outputSchema,nodes,edges,tests,acceptance,permissions,maxParallel,summary,changedNodeIds。",
+      "node 字段：id,type,name,config,inputSchema,outputSchema,dependsOn,permissions,timeout,retries。",
+      "edge 字段：id,from,to,kind,condition,maxIterations。",
+      `node.type 只能取：${NODE_TYPES.join("、")}。`,
+      "",
+      NODE_CONFIG_SPEC,
+      "",
+      EDGE_SPEC,
+      "",
+      "## 权限",
+      `链路级与节点级都只能使用标准 token：${PERMISSION_WHITELIST.join("、")}。`,
+      "不要写中文、缩写或自定义权限名；节点权限必须是链路级权限的子集。",
+      "",
+      "## 硬性约束",
+      `节点总数不得超过 ${maxNodes}；maxParallel 默认 4。`,
+      "修改现有链路时，未提及的节点、测试与权限必须保留，不得删除未提及的节点。",
+      "不得在运行时生成新拓扑；需要按列表展开请使用 map 节点。",
+      "",
+      FEWSHOT_SPEC,
+      "",
+      `## 需求\n${requirement}`,
+      currentDefinition ? `## 现有定义\n${JSON.stringify(currentDefinition)}` : "",
+      sourceText(source) ? `## 来源材料\n${sourceText(source)}` : "",
+    ].filter(Boolean).join("\n");
     let generated;
     if (typeof this.generator === "function") {
       generated = await this.generator(prompt, { requirement, currentDefinition, source, maxNodes, model, signal, projectId });

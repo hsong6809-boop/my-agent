@@ -278,4 +278,23 @@ describe("permission and node compatibility with real model output", () => {
     expect(unknown).toBeTruthy();
     expect(unknown.message).toContain("fs.read");
   });
+
+  it("documents node configs and edges so the model does not have to guess", async () => {
+    // 模型看不到执行器实现；提示词里缺少字段说明就只能猜，猜出的 config
+    // 能保存但在运行期失败，所以这份说明书是功能的一部分。
+    let captured = "";
+    const service = new ArchitectService({
+      generate: generatorFor((prompt) => {
+        captured = prompt;
+        return { raw: JSON.stringify(rawDefinition()), usage: {} };
+      }),
+    });
+    await service.generate({ requirement: "任意需求" });
+    expect(captured).toContain("config.prompt 必填");
+    expect(captured).toContain("map、filter、merge、template、format");
+    expect(captured).toContain("depends、condition、loop");
+    expect(captured).toContain("maxItems");
+    expect(captured).toContain("fs.read");
+    expect(captured).toContain("示例链路");
+  });
 });
