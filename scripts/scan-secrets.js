@@ -1,14 +1,22 @@
 const fs = require("fs");
 const path = require("path");
 
-const ROOTS = ["src", "scripts", "docs", ".github"];
-const SKIP = new Set(["node_modules", "dist", "release", "release-tmp", ".git"]);
+const ROOTS = ["."];
+const SKIP = new Set([
+  ".git", ".worktrees", ".playwright-mcp", ".mimocode", ".zcode", ".agents",
+  "node_modules", "dist", "coverage", "test-results", "playwright-report",
+  "release", "release-build", "release-current", "release-staging", "release-tmp", "release-1.1.0",
+  ".gradle", "build", "target",
+]);
+const BINARY = /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|eot|pdf|exe|dll|node|apk|jar|zip|7z|mp4|mov)$/i;
 const PATTERNS = [
-  ["private-key", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
+  ["private-key", /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/],
   ["aws-access-key", /\bAKIA[0-9A-Z]{16}\b/],
   ["openai-key", /\bsk-[A-Za-z0-9_-]{20,}\b/],
   ["github-token", /\bgh[pousr]_[A-Za-z0-9]{20,}\b/],
-  ["bearer-token", /\bBearer\s+[A-Za-z0-9._~+/-]{24,}/i],
+  ["gitlab-token", /\bglpat-[A-Za-z0-9_-]{20,}\b/],
+  ["slack-token", /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/],
+  ["bearer-token", /\bBearer\s+[A-Za-z0-9._~+/-]{32,}/i],
 ];
 
 function files(dir) {
@@ -17,7 +25,7 @@ function files(dir) {
     if (SKIP.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...files(full));
-    else if (entry.isFile() && !/\.(png|jpe?g|webp|gif|ico|woff2?|ttf|eot|pdf|exe|dll|node)$/i.test(entry.name)) out.push(full);
+    else if (entry.isFile() && !BINARY.test(entry.name)) out.push(full);
   }
   return out;
 }

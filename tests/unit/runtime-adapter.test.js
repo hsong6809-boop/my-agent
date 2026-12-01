@@ -1,5 +1,6 @@
 const { EventEmitter } = require("events");
 const { OpenCodeEngineAdapter } = require("../../src/main/runtime");
+const { READ_ONLY_AGENT_NAME, READ_ONLY_TOOLS } = require("../../src/main/runtime/read-only-policy");
 
 const silentLogger = { child() { return this; }, info() {}, warn() {}, error() {}, debug() {} };
 
@@ -62,6 +63,46 @@ describe("OpenCodeEngineAdapter", () => {
       expect.objectContaining({ inputTokens: 15, contextTokens: 15, costUsd: 0.02 }),
     ]);
     expect(adapter.snapshot("session-1")).toMatchObject({ status: "idle", eventCursor: 3 });
+    adapter.close();
+  });
+
+  it("uses the injected read-only agent and per-message tool overrides", async () => {
+    const calls = [];
+    const { adapter, eventSource } = setup(async (method, path, body) => {
+      calls.push({ method, path, body });
+      if (path.endsWith("/message")) {
+        eventSource.emit("event", {
+          type: "message.updated",
+          properties: { sessionID: "session-ro", info: { id: "assistant-ro", sessionID: "session-ro", role: "assistant" } },
+        });
+        eventSource.emit("event", {
+          type: "message.part.updated",
+          properties: { sessionID: "session-ro", part: { id: "part-ro", messageID: "assistant-ro", type: "text", text: "verified" } },
+        });
+        eventSource.emit("event", { type: "session.idle", properties: { sessionID: "session-ro" } });
+        return response({ parts: [{ type: "text", text: "verified" }] });
+      }
+      throw new Error(`Unexpected path ${path}`);
+    });
+    const result = await adapter.sendMessage("session-ro", {
+      text: "inspect only",
+      agent: "build",
+      readOnly: true,
+      system: "Independent verifier",
+    });
+    expect(result.text).toBe("verified");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.agent).toBe(READ_ONLY_AGENT_NAME);
+    expect(calls[0].body.tools).toEqual(READ_ONLY_TOOLS);
+    expect(calls[0].body.system).toBe("Independent verifier");
+    adapter.close();
+  });
+
+  it("reads session messages for verification evidence", async () => {
+    const { adapter } = setup(async (_method, path) => path === "/session/session-ro/message"
+      ? response([{ info: { role: "assistant" }, parts: [] }])
+      : response({}));
+    await expect(adapter.getSessionMessages("session-ro", { projectId: "prj_a" })).resolves.toEqual([{ info: { role: "assistant" }, parts: [] }]);
     adapter.close();
   });
 

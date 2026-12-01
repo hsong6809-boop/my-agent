@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, GitBranch, Moon, Sun } from "lucide-react";
+import { AlertCircle, Check, GitBranch } from "lucide-react";
 import { ChainLibrary } from "./ChainLibrary";
 import { DesignWorkspace } from "./DesignWorkspace";
 import { UseWorkspace } from "./UseWorkspace";
@@ -128,7 +128,6 @@ export default function ChainApp() {
   const [input, setInput] = useState("");
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState(null);
-  const [theme, setTheme] = useState("light");
   const architectController = useRef(null);
   const engineRef = useRef(null);
 
@@ -461,7 +460,7 @@ export default function ChainApp() {
   }
 
   return (
-    <div className={`chain-app ${theme === "dark" ? "dark" : ""}`}>
+    <div className="chain-app">
       {section === "library" && (
         <ChainLibrary
           assets={uiAssets}
@@ -539,7 +538,6 @@ export default function ChainApp() {
         </div>
       )}
       {toast && <div className="toast" role="status"><Check size={14} />{toast}</div>}
-      <button className="theme-float" onClick={() => setTheme((value) => value === "dark" ? "light" : "dark")} aria-label="切换主题">{theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}</button>
     </div>
   );
 }

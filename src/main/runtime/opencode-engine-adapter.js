@@ -1,6 +1,7 @@
 const { EventEmitter } = require("events");
 const { Logger } = require("../lib/logger");
 const { EngineError, RuntimeError, errorRecord } = require("./errors");
+const { READ_ONLY_AGENT_NAME, READ_ONLY_TOOLS } = require("./read-only-policy");
 
 /** @returns {Error & { code?: string }} */
 function abortError() {
@@ -194,10 +195,10 @@ class OpenCodeEngineAdapter extends EventEmitter {
 
   /**
    * @param {string} sessionId
-   * @param {{ text: string, model?: *, agent?: string, idempotencyKey?: string }} message
+   * @param {{ text: string, model?: *, agent?: string, idempotencyKey?: string, readOnly?: boolean, system?: string }} message
    * @param {{ signal?: AbortSignal, timeoutMs?: number, projectId?: string }} [options]
    */
-  async sendMessage(sessionId, { text, model, agent, idempotencyKey }, { signal, timeoutMs, projectId } = {}) {
+  async sendMessage(sessionId, { text, model, agent, idempotencyKey, readOnly = false, system }, { signal, timeoutMs, projectId } = {}) {
     if (!sessionId || typeof text !== "string") {
       throw new RuntimeError("INVALID_ENGINE_REQUEST", "sendMessage 需要 sessionId 和 text", { status: 400 });
     }
@@ -253,7 +254,9 @@ class OpenCodeEngineAdapter extends EventEmitter {
 
     const body = {
       ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}),
-      ...(agent ? { agent } : {}),
+      ...(readOnly ? { agent: READ_ONLY_AGENT_NAME } : (agent ? { agent } : {})),
+      ...(system ? { system } : {}),
+      ...(readOnly ? { tools: READ_ONLY_TOOLS } : {}),
       parts: [{ type: "text", text }],
     };
     const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body, {
@@ -324,6 +327,15 @@ class OpenCodeEngineAdapter extends EventEmitter {
       providerID: model?.providerID,
       modelID: model?.modelID,
     }, { context: { projectId, signal, timeoutMs } });
+    return data;
+  }
+
+  /** @param {string} sessionId @param {{ projectId?: string, signal?: AbortSignal, timeoutMs?: number }} [options] */
+  async getSessionMessages(sessionId, { projectId, signal, timeoutMs } = {}) {
+    const data = await this._request("GET", `/session/${encodeURIComponent(sessionId)}/message`, undefined, {
+      context: { projectId, signal, timeoutMs },
+    });
+    if (!Array.isArray(data)) throw new EngineError("会话消息格式无效");
     return data;
   }
 

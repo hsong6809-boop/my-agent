@@ -192,22 +192,100 @@ function validateConfig(config) {
 }
 
 class ConfigStore {
-  constructor(filePath) {
+  constructor(filePath, { safeStorage = null } = {}) {
     if (!filePath) throw new AppError("INVALID_CONFIG", "配置文件路径不能为空");
     this.filePath = filePath;
+    this.safeStorage = safeStorage ?? (() => {
+      try { return require("electron").safeStorage; } catch { return null; }
+    })();
     this.atomic = new AtomicJsonStore(filePath, { version: CONFIG_VERSION, ...createDefaultConfig() });
     this.issues = [];
     const existed = fs.existsSync(filePath);
     const raw = this.atomic.read();
-    const { value, migrated } = migrateLegacy(raw);
     try {
+      const { config: decoded, migrated: secretsMigrated } = this.decodeSecrets(raw);
+      const { value, migrated } = migrateLegacy(decoded);
       validateConfig(value);
       this.config = value;
-      if (!existed || migrated) this.atomic.write(value);
+      if (!existed || migrated || secretsMigrated) {
+        if (existed && secretsMigrated) {
+          this.replaceFile(filePath, this.encodeSecrets(value));
+          this.migrateBackups();
+        } else {
+          this.write(value);
+        }
+      }
     } catch (err) {
       this.issues.push(err);
       this.config = createDefaultConfig();
     }
+  }
+
+  decodeSecrets(value) {
+    const config = structuredClone(value);
+    const remote = config?.remoteAccess;
+    let migrated = false;
+    if (!remote || typeof remote !== "object") return { config, migrated };
+    for (const key of ["token", "approvalToken"]) {
+      const secret = remote[key];
+      if (typeof secret !== "string" || !secret) continue;
+      if (!secret.startsWith("safeStorage:v1:")) {
+        migrated = true;
+        continue;
+      }
+      if (!this.safeStorage?.isEncryptionAvailable?.()) throw new AppError("CONFIG_SECRET_UNAVAILABLE", "系统凭证加密不可用，拒绝读取明文回退", { status: 503 });
+      try {
+        remote[key] = this.safeStorage.decryptString(Buffer.from(secret.slice("safeStorage:v1:".length), "base64"));
+      } catch {
+        throw new AppError("CONFIG_SECRET_INVALID", "远程访问凭证无法解密", { status: 500 });
+      }
+      migrated = true;
+    }
+    return { config, migrated };
+  }
+
+  encodeSecrets(config) {
+    const persisted = structuredClone(config);
+    const remote = persisted.remoteAccess;
+    if (remote && typeof remote === "object") {
+      for (const key of ["token", "approvalToken"]) {
+        const secret = remote[key];
+        if (typeof secret !== "string" || !secret || secret.startsWith("safeStorage:v1:")) continue;
+        if (!this.safeStorage?.isEncryptionAvailable?.()) throw new AppError("CONFIG_SECRET_UNAVAILABLE", "系统凭证加密不可用，不能保存远程访问凭证", { status: 503 });
+        remote[key] = `safeStorage:v1:${this.safeStorage.encryptString(secret).toString("base64")}`;
+      }
+    }
+    return persisted;
+  }
+
+  replaceFile(filePath, value) {
+    const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+      fs.renameSync(temp, filePath);
+    } finally {
+      if (fs.existsSync(temp)) fs.unlinkSync(temp);
+    }
+  }
+
+  migrateBackups() {
+    for (let index = 1; index <= 3; index += 1) {
+      const backup = `${this.filePath}.bak.${index}`;
+      if (!fs.existsSync(backup)) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(backup, "utf8"));
+        const { config } = this.decodeSecrets(raw);
+        const { value } = migrateLegacy(config);
+        validateConfig(value);
+        this.replaceFile(backup, this.encodeSecrets(value));
+      } catch (error) {
+        this.issues.push(new AppError("CONFIG_SECRET_BACKUP_NOT_MIGRATED", `无法安全迁移配置备份 ${index}`, { status: 500, details: { cause: error.code ?? "INVALID_BACKUP" } }));
+      }
+    }
+  }
+
+  write(config) {
+    this.atomic.write(this.encodeSecrets(config));
   }
 
   /** @returns {Record<string, *>} */
@@ -219,7 +297,7 @@ class ConfigStore {
   update(patch) {
     const next = merge(this.read(), patch);
     validateConfig(next);
-    this.atomic.write(next);
+    this.write(next);
     this.config = next;
     return structuredClone(next);
   }

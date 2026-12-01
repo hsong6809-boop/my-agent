@@ -27,7 +27,7 @@ class MobileHub {
     this.logger = logger;
     this.bufferSize = bufferSize;
     this.heartbeatIntervalMs = heartbeatIntervalMs;
-    /** @type {Map<string, { res: import("http").ServerResponse, afterSeq: number, shouldPublish?: (payload: *) => boolean }>} */
+    /** @type {Map<string, { res: import("http").ServerResponse, afterSeq: number, shouldPublish?: (payload: *) => boolean, deviceId?: string | null }>} */
     this.clients = new Map();
     /** @type {Array<{ seq: number, payload: * }>} */
     this.buffer = [];
@@ -67,6 +67,16 @@ class MobileHub {
     return this.clients.size;
   }
 
+  disconnectDevice(deviceId) {
+    for (const [id, client] of this.clients) {
+      if (client.deviceId !== deviceId) continue;
+      this.clients.delete(id);
+      try {
+        client.res.end();
+      } catch {}
+    }
+  }
+
   /**
    * 主进程事件出口统一接到这里（sendToRenderer 同形 payload）。
    * @param {{ type: string, properties?: * }} payload
@@ -87,9 +97,9 @@ class MobileHub {
    * initialEvent 为接入时的状态快照（如引擎连接状态），不占事件序号、不进缓冲。
    * @param {import("http").IncomingMessage} req
    * @param {import("http").ServerResponse} res
-   * @param {{ shouldPublish?: (payload: *) => boolean, initialEvent?: * }} [options]
+   * @param {{ shouldPublish?: (payload: *) => boolean, initialEvent?: *, deviceId?: string | null }} [options]
    */
-  attachStream(req, res, { shouldPublish, initialEvent } = {}) {
+  attachStream(req, res, { shouldPublish, initialEvent, deviceId = null } = {}) {
     const url = new URL(req.url ?? "/mobile/stream", "http://localhost");
     const sinceRaw = url.searchParams.get("since") ?? req.headers["last-event-id"];
     const since = Number.parseInt(Array.isArray(sinceRaw) ? sinceRaw[0] : sinceRaw ?? "", 10);
@@ -105,7 +115,7 @@ class MobileHub {
     req.on("error", () => {});
 
     const id = randomId(8);
-    const client = { res, afterSeq, shouldPublish };
+    const client = { res, afterSeq, shouldPublish, deviceId };
     // 补发断线期间缓冲的事件；缓冲太旧（已被裁剪）就从当前开始
     const replayable = this.buffer.filter((entry) => entry.seq > afterSeq && (!shouldPublish || shouldPublish(entry.payload)));
     const fromSeq = replayable.length ? replayable[0].seq : this.seq + 1;

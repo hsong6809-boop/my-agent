@@ -60,10 +60,10 @@ describe("files.openFile", () => {
     });
   });
 
-  it("拒绝不支持的扩展名", async () => {
-    await expect(files.openFile(root, "secret.exe")).rejects.toMatchObject({
-      code: "FILE_NOT_PREVIEWABLE",
-    });
+  it("拒绝不支持的扩展名，包括未启用安全预览的 Excel 文件", async () => {
+    fs.writeFileSync(path.join(root, "report.xlsx"), "not parsed");
+    await expect(files.openFile(root, "secret.exe")).rejects.toMatchObject({ code: "FILE_NOT_PREVIEWABLE" });
+    await expect(files.openFile(root, "report.xlsx")).rejects.toMatchObject({ code: "FILE_NOT_PREVIEWABLE" });
   });
 
   it("二进制类型返回 previewUrl 而不是内容", async () => {
@@ -92,6 +92,20 @@ describe("files.openReadStream", () => {
     expect(result.status).toBe(200);
     expect(result.headers["Content-Length"]).toBe(String(statSize(file)));
     result.stream.destroy();
+  });
+
+  it("签发预览令牌后路径被替换为符号链接时拒绝读取", async () => {
+    fs.writeFileSync(path.join(root, "replace.txt"), "inside");
+    const { token } = files.registerPreviewToken(root, "replace.txt");
+    fs.unlinkSync(path.join(root, "replace.txt"));
+    try {
+      fs.symlinkSync(path.join(outside, "escape.md"), path.join(root, "replace.txt"));
+    } catch (error) {
+      if (error.code === "EPERM" || error.code === "EACCES") return;
+      throw error;
+    }
+    const entry = files.resolvePreviewToken(token);
+    await expect(files.openReadStream(entry.file, null, entry.root)).rejects.toMatchObject({ code: "PATH_SYMLINK_REJECTED" });
   });
 
   it("Range 请求返回 206", async () => {

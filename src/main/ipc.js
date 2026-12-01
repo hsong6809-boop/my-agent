@@ -266,6 +266,12 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     if (!["pause", "resume", "cancel", "start"].includes(value.action)) throw new AppError("INVALID_SCHEMA", "action 不合法");
     return services.controlTask(value.id, value.action, { confirmRecovery: value.confirmRecovery === true });
   });
+  serviceHandle(IPC.TASK_DECIDE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    requireString(value.action, "action");
+    return services.decideTask(value.id, value.action, requireObject(value.body ?? {}, "body"));
+  });
   serviceHandle(IPC.TASK_DELETE, (_event, id) => services.deleteTask(requireString(id, "id")));
 
   serviceHandle(IPC.MEMORY_STATUS, () => services.memoryStatus());
@@ -426,7 +432,13 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
   serviceHandle(IPC.SETTINGS_GET, () => services.getSettings());
   serviceHandle(IPC.SETTINGS_SAVE, (_event, patch) => services.saveSettings(requireObject(patch, "settings")));
   serviceHandle(IPC.REMOTE_CONFIG, (_event, settings) => services.configureRemoteAccess(requireObject(settings, "remoteAccess")));
-  serviceHandle(IPC.MOBILE_PAIR_START, () => services.startMobilePairing());
+  serviceHandle(IPC.MOBILE_PAIR_START, (_event, payload) => {
+    const value = payload === undefined ? {} : requireObject(payload);
+    if (Object.keys(value).some((key) => key !== "allowWrites") || (value.allowWrites !== undefined && typeof value.allowWrites !== "boolean")) {
+      throw new AppError("INVALID_SCHEMA", "手机配对权限配置无效");
+    }
+    return services.startMobilePairing({ allowWrites: value.allowWrites === true });
+  });
   serviceHandle(IPC.MOBILE_DEVICES, () => services.listMobileDevices());
   serviceHandle(IPC.MOBILE_REVOKE, (_event, payload) => {
     const value = requireObject(payload);

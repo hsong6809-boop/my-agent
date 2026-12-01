@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { Activity, Keyboard, RefreshCw, Save, Smartphone, Trash2, Upload } from "lucide-react";
+import { Activity, Eye, EyeOff, Keyboard, RefreshCw, Save, Smartphone, Trash2, Upload } from "lucide-react";
 import { MobilePairDialog } from "@/components/MobilePairDialog";
-import type { RemoteAccessSettings } from "@/lib/runtime-types";
 
 interface Settings {
   updateUrl?: string;
   tools?: { nativeAutoApprove?: boolean; httpAllowedDomains?: string[] };
-  remoteAccess?: RemoteAccessSettings;
+  remoteAccess?: { enabled: boolean; host: "127.0.0.1" | "0.0.0.0"; port: number; allowApprovals: boolean; tokenConfigured?: boolean; approvalTokenConfigured?: boolean };
   logRetentionDays?: number;
   taskRetentionDays?: number;
   memoryRetentionDays?: number;
@@ -17,6 +16,9 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mobilePairingOpen, setMobilePairingOpen] = useState(false);
+  const [showRemoteToken, setShowRemoteToken] = useState(false);
+  const [remoteToken, setRemoteToken] = useState<string | null>(null);
+  const remote = settings.remoteAccess ?? { enabled: false, host: "127.0.0.1" as const, port: 0, allowApprovals: false };
 
   useEffect(() => {
     window.agent.getSettings().then((value) => setSettings(value as Settings)).catch((err) => setMessage(String(err)));
@@ -28,19 +30,42 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
       const patch = {
         updateUrl: settings.updateUrl,
         tools: settings.tools,
-        remoteAccess: settings.remoteAccess,
         logRetentionDays: settings.logRetentionDays,
         taskRetentionDays: settings.taskRetentionDays,
         memoryRetentionDays: settings.memoryRetentionDays,
       };
-      setSettings(await window.agent.saveSettings(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))) as Settings);
-      if (settings.remoteAccess?.enabled) {
-        const remote = await window.agent.configureRemoteAccess(settings.remoteAccess);
-        const scheme = remote.scheme ?? "https";
-        setMessage(`远程访问已启用：${scheme}://${remote.host === "0.0.0.0" ? "本机局域网 IP" : "127.0.0.1"}:${remote.port}，访问令牌：${remote.token ?? "未返回"}${remote.allowApprovals ? `，审批令牌：${remote.approvalToken ?? "未返回"}` : "，远程审批默认关闭"}${remote.warning ? `。${remote.warning}` : ""}`);
-      } else {
-        setMessage("设置已保存");
-      }
+      const saved = await window.agent.saveSettings(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))) as Settings;
+      setSettings(saved);
+      setMessage("设置已保存。远程访问配置请使用下方单独操作。");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const configureRemote = async () => {
+    setBusy(true);
+    try {
+      const result = await window.agent.configureRemoteAccess({
+        enabled: remote.enabled,
+        host: remote.host,
+        port: remote.port,
+        allowApprovals: remote.allowApprovals,
+      });
+      setSettings((previous) => ({
+        ...previous,
+        remoteAccess: {
+          ...result,
+          token: undefined,
+          approvalToken: undefined,
+          tokenConfigured: Boolean(result.token),
+          approvalTokenConfigured: Boolean(result.approvalToken),
+        },
+      }));
+      setRemoteToken(result.token ? `${result.token}${result.approvalToken ? `\n审批令牌：${result.approvalToken}` : ""}` : null);
+      setShowRemoteToken(Boolean(result.token));
+      setMessage(`远程访问已${result.enabled ? "启用" : "关闭"}。${result.token ? "新访问令牌仅本次显示，请立即保存。" : ""}${result.warning ? ` ${result.warning}` : ""}`);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -55,7 +80,14 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
     finally { setBusy(false); }
   };
 
-  const remote = settings.remoteAccess ?? { enabled: false, host: "127.0.0.1", port: 0, allowApprovals: false };
+  useEffect(() => {
+    if (!showRemoteToken) return;
+    const timer = window.setTimeout(() => {
+      setShowRemoteToken(false);
+      setRemoteToken(null);
+    }, 60_000);
+    return () => window.clearTimeout(timer);
+  }, [showRemoteToken, remoteToken]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -90,9 +122,12 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
             <label className="text-[11.5px] text-muted-foreground">监听地址<select value={remote.host} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, host: e.target.value as "127.0.0.1" | "0.0.0.0" } }))} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"><option value="127.0.0.1">仅本机</option><option value="0.0.0.0">局域网</option></select></label>
             <label className="text-[11.5px] text-muted-foreground">端口<input type="number" value={remote.port} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, port: Number(e.target.value) } }))} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" /></label>
           </div>
-          <p className="mt-2 text-[11px] text-muted-foreground">公网访问请自行配置 TLS 或 VPN；应用不会自动建立隧道。</p>
+          <p className="mt-2 text-[11px] text-muted-foreground">公网访问请自行配置 TLS 或 VPN；应用不会自动建立隧道。新手机默认只读并限制到当前项目。</p>
+          {remote.tokenConfigured && <div className="mt-3 flex items-center gap-2 text-[11.5px] text-muted-foreground"><span>访问令牌已加密保存</span><button type="button" disabled={!remoteToken} onClick={() => setShowRemoteToken((value) => !value)} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><Eye className="size-3" />显示本次新生成令牌</button>{showRemoteToken && <button type="button" onClick={() => { setShowRemoteToken(false); setRemoteToken(null); }} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><EyeOff className="size-3" />隐藏</button>}</div>}
+          {showRemoteToken && remoteToken && <pre className="mt-2 select-all overflow-auto rounded border border-border bg-muted/40 p-2 text-[11px]">{remoteToken}</pre>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button onClick={() => setMobilePairingOpen(true)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] hover:bg-accent"><Smartphone className="size-3.5" />连接手机</button>
+            <button disabled={busy} onClick={() => void configureRemote()} className="rounded-lg border border-border px-3 py-1.5 text-[12px]">单独应用远程访问设置</button>
+            <button disabled={!remote.enabled || remote.host !== "0.0.0.0"} onClick={() => setMobilePairingOpen(true)} className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-[12px] hover:bg-accent disabled:opacity-40"><Smartphone className="size-3.5" />连接手机</button>
             <span className="text-[11px] text-muted-foreground">在手机上遥控本机执行 Agent 任务（监听地址需为“局域网”）。</span>
           </div>
         </section>

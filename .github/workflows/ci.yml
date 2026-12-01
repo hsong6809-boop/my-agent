@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main, master, feature/**]
+    branches: [main, master, feature/**, feat/**, fix/**, release/**]
+    tags: ["v*.*.*"]
   pull_request:
 
 jobs:
@@ -17,21 +18,29 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      - run: npm test -- --reporter=dot
       - run: npm run eval:agent
       - run: npx playwright install chromium
       - run: npm run test:e2e
-      - run: npm run build
       - run: npm run scan:secrets
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run audit:deps
       - run: npm run sbom
+      - run: npm run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - shell: pwsh
+        run: .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        working-directory: android
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: verification-results
+          name: verification-results-${{ github.sha }}
           path: |
-            coverage/
             test-results/
             playwright-report/
             sbom.json
-          if-no-files-found: ignore
+            android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

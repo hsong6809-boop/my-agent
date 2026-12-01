@@ -10,7 +10,7 @@ import type { RuntimeEvent, TaskRecord } from "@/lib/runtime-types";
 interface RuntimeStore extends RuntimeState {
   hydrate(): Promise<void>;
   handleEvent(event: RuntimeEvent): void;
-  createTask(input: { projectId: string; title: string; goal: string; budget?: TaskRecord["budget"]; trigger?: TaskRecord["trigger"] }): Promise<TaskRecord>;
+  createTask(input: { projectId: string; title: string; goal: string; acceptanceCriteria?: string[]; maxReplans?: number; budget?: TaskRecord["budget"]; trigger?: TaskRecord["trigger"] }): Promise<TaskRecord>;
   pauseTask(id: string): Promise<void>;
   resumeTask(id: string): Promise<void>;
   cancelTask(id: string): Promise<void>;

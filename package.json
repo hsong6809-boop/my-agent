@@ -1,6 +1,6 @@
 {
   "name": "lian-code",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "lian code（链）：自用桌面 agent，Electron 外壳 + opencode 引擎",
   "main": "src/main/index.js",
@@ -13,15 +13,17 @@
     "test:unit": "vitest run tests/unit",
     "test:e2e": "playwright test",
     "eval:agent": "node scripts/eval-agent.js",
+    "eval:agent:real": "cross-env EVAL_AGENT_REAL=1 node scripts/eval-agent.js",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.main.json",
     "typecheck:main": "tsc --noEmit -p tsconfig.main.json",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
-    "audit:deps": "npm audit --omit=dev",
+    "check:release": "npm run typecheck && npm run lint && npm test && npm run test:e2e && npm run eval:agent && npm run scan:secrets && npm run audit:deps && npm run sbom && npm run build",
+    "audit:deps": "npm audit --omit=dev --registry=https://registry.npmjs.org --audit-level=high",
     "scan:secrets": "node scripts/scan-secrets.js",
-    "sbom": "cyclonedx-npm --output-file sbom.json",
-    "dist": "npm run check && electron-builder && node scripts/postbuild.js",
-    "dist:dir": "npm run build && electron-builder --dir"
+    "sbom": "cyclonedx-npm --package-lock-only --output-file sbom.json",
+    "dist": "npm run check:release && electron-builder --publish never && node scripts/postbuild.js",
+    "dist:dir": "npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
@@ -44,7 +46,6 @@
     "streamdown": "^1.5.1",
     "tailwind-merge": "^3.3.1",
     "three": "^0.187.0",
-    "xlsx": "^0.18.5",
     "zod": "^4.6.7",
     "zustand": "^5.0.8"
   },

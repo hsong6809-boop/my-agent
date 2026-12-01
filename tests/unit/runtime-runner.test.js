@@ -43,6 +43,9 @@ class FakeEngine extends EventEmitter {
     this.aborted = [];
     this.summarized = [];
     this.replies = [];
+    this.sessionMessages = new Map();
+    this.messageScripts = new Map();
+    this.fixedSessionMessages = new Set();
     this.nextSession = 1;
   }
 
@@ -87,6 +90,25 @@ class FakeEngine extends EventEmitter {
   async summarize(sessionId, model) {
     this.summarized.push({ sessionId, model });
     return { summary: "compacted context" };
+  }
+
+  async getSessionMessages(sessionId) {
+    const script = this.messageScripts.get(sessionId);
+    if (script?.length) return script.shift();
+    if (this.fixedSessionMessages.has(sessionId)) return this.sessionMessages.get(sessionId) ?? [];
+    const messages = this.sessionMessages.get(sessionId) ?? [];
+    const sequence = messages.length + 1;
+    messages.push({
+      info: { id: `assistant-${sessionId}-${sequence}`, role: "assistant" },
+      parts: [{
+        type: "tool",
+        callID: `read-${sessionId}-${sequence}`,
+        tool: "read",
+        state: { status: "completed", input: { filePath: "artifact.txt" }, output: "artifact evidence" },
+      }],
+    });
+    this.sessionMessages.set(sessionId, messages);
+    return messages;
   }
 
   async replyPermission(sessionId, permissionId, response) {
@@ -166,6 +188,252 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
+  it("verifies acceptance criteria before marking a task succeeded", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["artifact inspected"], checks: [{ criterion: "artifact is created", passed: true, evidence: "artifact inspected", toolCallIds: ["read-session-2-2"] }], summary: "acceptance evidence is present" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("succeeded");
+    expect(result.checkpoint.verification).toMatchObject({ status: "passed", passed: true, attempt: 1 });
+    expect(result.checkpoint.verification.toolEvidence).toHaveLength(1);
+    expect(result.checkpoint.verification.checks).toEqual([{ criterion: "artifact is created", passed: true, evidence: "artifact inspected", toolCallIds: ["read-session-2-2"] }]);
+    expect(engine.calls).toHaveLength(2);
+    expect(engine.calls[1].text).toContain("acceptance criteria");
+    expect(engine.calls[1].readOnly).toBe(true);
+    expect(engine.calls[1].sessionId).not.toBe(result.sessionId);
+    runner.close();
+  });
+
+  it("adds corrective steps once when acceptance fails and then re-verifies", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "first draft" }),
+        () => ({ text: JSON.stringify({ passed: false, issues: ["missing tests"], evidence: [], checks: [{ criterion: "tests exist", passed: false, evidence: "tests missing", toolCallIds: [] }], summary: "tests are missing" }) }),
+        () => ({ text: JSON.stringify({ steps: [{ id: "add-tests", title: "Add tests", instructions: "write tests", dependsOn: ["one"], retry: { maxAttempts: 1, backoffMs: 0 } }] }) }),
+        () => ({ text: "tests added" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["tests inspected"], checks: [{ criterion: "tests exist", passed: true, evidence: "tests inspected", toolCallIds: ["read-session-2-4"] }], summary: "tests now exist" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["tests exist"],
+        maxReplans: 1,
+        steps: [{ id: "one", instructions: "create draft" }],
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.error).toBeNull();
+    expect(result.status).toBe("succeeded");
+    expect(result.plan.version).toBe(2);
+    expect(result.plan.steps.map((step) => step.id)).toEqual(["one", "add-tests"]);
+    expect(result.checkpoint.replanCount).toBe(1);
+    expect(result.checkpoint.verification).toMatchObject({ status: "passed", attempt: 2 });
+    expect(engine.calls).toHaveLength(5);
+    runner.close();
+  });
+
+  it("resumes an interrupted verification in the same read-only session", async () => {
+    const gate = deferred();
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => gate.promise,
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["artifact inspected"], checks: [{ criterion: "artifact is created", passed: true, evidence: "artifact inspected", toolCallIds: ["read-session-2-3"] }], summary: "verified after resume" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => engine.calls.length === 2, "verification call");
+    await runner.pause("task-1");
+    expect((await running).status).toBe("paused");
+    expect(engine.aborted).toEqual(expect.arrayContaining(["session-1", "session-2"]));
+    const result = await runner.resume("task-1");
+    expect(result.status).toBe("succeeded");
+    expect(result.checkpoint.verification).toMatchObject({ status: "passed", attempt: 2 });
+    expect(engine.created).toHaveLength(2);
+    expect(engine.calls[1].sessionId).toBe(engine.calls[2].sessionId);
+    runner.close();
+  });
+
+  it("routes verification permission replies to the verification session", async () => {
+    const gate = deferred();
+    const { engine, runner, store } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        ({ engine: emitter, sessionId }) => {
+          emitter.emit("event", { type: "permission.asked", properties: { id: "permission-verify", sessionID: sessionId, permission: "read" } });
+          return gate.promise;
+        },
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["artifact inspected"], checks: [{ criterion: "artifact is created", passed: true, evidence: "artifact inspected", toolCallIds: ["read-session-2-2"] }], summary: "verified" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const running = runner.run("task-1");
+    await waitFor(() => store.get("task-1").status === "waiting_permission", "verification permission");
+    expect(store.get("task-1").checkpoint.permissionSessionId).toBe("session-2");
+    await runner.replyPermission("task-1", "permission-verify", "once");
+    expect(engine.replies[0].sessionId).toBe("session-2");
+    gate.resolve({ text: JSON.stringify({ passed: true, issues: [], evidence: ["artifact inspected"], checks: [{ criterion: "artifact is created", passed: true, evidence: "artifact inspected", toolCallIds: ["read-session-2-2"] }], summary: "verified" }) });
+    expect((await running).status).toBe("succeeded");
+    runner.close();
+  });
+
+  it("rejects a passing verification claim when no read-only tool evidence exists", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["claimed artifact"], checks: [{ criterion: "artifact is created", passed: true, evidence: "claimed artifact", toolCallIds: ["read-session-2-2"] }], summary: "claimed" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    engine.sessionMessages.set("session-2", []);
+    engine.fixedSessionMessages.add("session-2");
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.code).toBe("ACCEPTANCE_FAILED");
+    expect(result.error.details.issues.join(" ")).toContain("只读工具调用");
+    runner.close();
+  });
+
+  it("rejects verification evidence from a non-read tool call", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["shell output"], checks: [{ criterion: "artifact is created", passed: true, evidence: "shell output", toolCallIds: ["bash-1"] }], summary: "claimed" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    engine.messageScripts.set("session-2", [
+      [],
+      [{ info: { id: "assistant-bash" }, parts: [{ type: "tool", callID: "bash-1", tool: "bash", state: { status: "completed", input: { command: "cat artifact.txt" }, output: "artifact evidence" } }] }],
+    ]);
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.details.issues.join(" ")).toContain("本次验收");
+    runner.close();
+  });
+
+  it("does not reuse read evidence from an earlier verification attempt", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["old read"], checks: [{ criterion: "artifact is created", passed: true, evidence: "old read", toolCallIds: ["old-read"] }], summary: "claimed" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const oldRead = [{ info: { id: "assistant-old" }, parts: [{ type: "tool", callID: "old-read", tool: "read", state: { status: "completed", input: { filePath: "artifact.txt" }, output: "artifact evidence" } }] }];
+    engine.messageScripts.set("session-2", [oldRead, oldRead]);
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.checkpoint.verification.toolEvidence).toEqual([]);
+    runner.close();
+  });
+
+  it("rejects a completed read call with empty output as evidence", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["claimed"], checks: [{ criterion: "artifact is created", passed: true, evidence: "claimed", toolCallIds: ["empty-read"] }], summary: "claimed" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    engine.messageScripts.set("session-2", [
+      [],
+      [{ info: { id: "assistant-empty" }, parts: [{ type: "tool", callID: "empty-read", tool: "read", state: { status: "completed", input: { filePath: "artifact.txt" }, output: "" } }] }],
+    ]);
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.checkpoint.verification.toolEvidence).toEqual([]);
+    runner.close();
+  });
+
+  it("does not mix historical and new tool calls from the same message", async () => {
+    const { engine, runner } = setup({
+      script: [
+        () => ({ text: "artifact created" }),
+        () => ({ text: JSON.stringify({ passed: true, issues: [], evidence: ["old read"], checks: [{ criterion: "artifact is created", passed: true, evidence: "old read", toolCallIds: ["old-read"] }], summary: "claimed" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const oldPart = { type: "tool", callID: "old-read", tool: "read", state: { status: "completed", input: { filePath: "old.txt" }, output: "old evidence" } };
+    const newPart = { type: "tool", callID: "new-read", tool: "read", state: { status: "completed", input: { filePath: "artifact.txt" }, output: "new evidence" } };
+    engine.messageScripts.set("session-2", [
+      [{ info: { id: "assistant-mixed" }, parts: [oldPart] }],
+      [{ info: { id: "assistant-mixed" }, parts: [oldPart, newPart] }],
+    ]);
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.checkpoint.verification.toolEvidence.map((item) => item.id)).toEqual(["new-read"]);
+    runner.close();
+  });
+
+  it("charges verification against maxSteps and fails before an unbudgeted model call", async () => {
+    const { engine, runner } = setup({
+      script: [() => ({ text: "artifact created" })],
+      task: {
+        acceptanceCriteria: ["artifact is created"],
+        budget: { maxSteps: 1 },
+        steps: [{ id: "one", instructions: "create artifact" }],
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.code).toBe("BUDGET_EXCEEDED");
+    expect(result.error.details.reasons).toContain("maxSteps");
+    expect(engine.calls).toHaveLength(1);
+    runner.close();
+  });
+
+  it("fails with acceptance details when no replan remains", async () => {
+    const { runner } = setup({
+      script: [
+        () => ({ text: "incomplete result" }),
+        () => ({ text: JSON.stringify({ passed: false, issues: ["required output missing"], evidence: [], checks: [{ criterion: "required output exists", passed: false, evidence: "output missing", toolCallIds: [] }], summary: "not complete" }) }),
+      ],
+      task: {
+        acceptanceCriteria: ["required output exists"],
+        maxReplans: 0,
+        steps: [{ id: "one", instructions: "do work" }],
+      },
+    });
+    const result = await runner.run("task-1");
+    expect(result.status).toBe("failed");
+    expect(result.error.code).toBe("ACCEPTANCE_FAILED");
+    expect(result.error.details.issues).toEqual(["required output missing"]);
+    runner.close();
+  });
+
   it("retries failed steps with persisted attempts and route history", async () => {
     let attempt = 0;
     const { engine, runner } = setup({
@@ -234,7 +502,7 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
-  it("pauses an in-flight step and resumes it without losing the plan", async () => {
+  it("pauses and safely resumes an in-flight read-only step", async () => {
     const gate = deferred();
     const { store, engine, runner } = setup({
       script: [() => gate.promise, () => ({ text: "finished" })],
@@ -244,6 +512,7 @@ describe("TaskRunner", () => {
     await waitFor(() => engine.calls.length === 1, "first engine call");
     const paused = await runner.pause("task-1");
     expect(paused.status).toBe("paused");
+    expect(paused.checkpoint.recoveryConfirmation).toBeUndefined();
     expect(paused.plan.steps[0].status).toBe("pending");
     expect(paused.plan.steps[0].attempts).toBe(0);
     expect((await running).status).toBe("paused");
@@ -256,7 +525,7 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
-  it("uses a new execution key for a manual retry of a non-idempotent paused step", async () => {
+  it("requires explicit confirmation before retrying a non-idempotent paused step", async () => {
     const gate = deferred();
     const { runner } = setup({
       script: [() => gate.promise, () => ({ text: "manually retried" })],
@@ -266,8 +535,10 @@ describe("TaskRunner", () => {
     await waitFor(() => runner.engine.calls.length === 1, "first attempt");
     const paused = await runner.pause("task-1");
     expect(paused.plan.steps[0].attempts).toBe(1);
+    expect(paused.checkpoint.recoveryConfirmation.stepId).toBe("one");
     expect((await running).status).toBe("paused");
-    const result = await runner.resume("task-1");
+    await expect(runner.resume("task-1")).rejects.toThrow(/确认/);
+    const result = await runner.resume("task-1", { confirmRecovery: true });
     expect(result.status).toBe("succeeded");
     expect(result.plan.steps[0].attempts).toBe(2);
     expect(result.checkpoint.sideEffects.map((item) => item.executionKey)).toEqual([
@@ -405,13 +676,13 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
-  it("recreates a missing session from the checkpoint and replays idempotent work", async () => {
+  it("recreates a missing session from the checkpoint and replays read-only work", async () => {
     const { engine, runner } = setup({
       script: [() => ({ text: "context restored" }), () => ({ text: "step restored" })],
       task: {
         status: "running",
         sessionId: "missing-session",
-        steps: [{ id: "one", status: "running", attempts: 1, idempotencyKey: "effect-1" }],
+        steps: [{ id: "one", status: "running", attempts: 1, readOnly: true }],
         checkpoint: { pendingStepId: "one", summary: "completed artifact" },
       },
     });
@@ -420,7 +691,7 @@ describe("TaskRunner", () => {
     expect(result.sessionId).toBe("session-1");
     expect(engine.created).toHaveLength(1);
     expect(engine.calls[0].text).toContain("completed artifact");
-    expect(engine.calls[1].idempotencyKey).toBe("effect-1");
+    expect(engine.calls[1].readOnly).toBe(true);
     expect(result.routes.some((route) => route.purpose === "recovery")).toBe(true);
     runner.close();
   });
@@ -477,8 +748,8 @@ describe("TaskRunner", () => {
     runner.close();
   });
 
-  it("reuses a persisted execution key only for declared idempotent recovery", async () => {
-    const { store, runner } = setup({
+  it("requires confirmation before recovering a side effect despite an idempotency label", async () => {
+    const { store, runner, engine } = setup({
       sessions: ["existing-session"],
       script: [() => ({ text: "context restored" }), () => ({ text: "step restored" })],
       task: {
@@ -502,24 +773,28 @@ describe("TaskRunner", () => {
         },
       },
     });
-    const result = await runner.run("task-1");
+    const waiting = await runner.run("task-1");
+    expect(waiting.status).toBe("waiting_permission");
+    expect(waiting.checkpoint.recoveryConfirmation.stepId).toBe("one");
+    expect(engine.calls).toHaveLength(0);
+    const result = await runner.resume("task-1", { confirmRecovery: true });
     expect(result.status).toBe("succeeded");
-    expect(result.checkpoint.sideEffects).toHaveLength(1);
-    expect(result.checkpoint.sideEffects[0]).toMatchObject({
-      executionKey: "execution-1:one:1",
+    expect(result.checkpoint.sideEffects).toHaveLength(2);
+    expect(result.checkpoint.sideEffects[0]).toMatchObject({ status: "started", idempotencyEnforced: false });
+    expect(result.checkpoint.sideEffects[1]).toMatchObject({
+      executionKey: "execution-1:one:2",
       status: "completed",
-      recoveryCount: 1,
       idempotencyEnforced: false,
     });
     expect(store.get("task-1").launchKey).toBe("launch-1");
     runner.close();
   });
 
-  it("recovers an interrupted idempotent execution from disk without a duplicate record", async () => {
+  it("recovers an interrupted read-only execution from disk without a duplicate record", async () => {
     const gate = deferred();
     const initial = setup({
       script: [() => gate.promise],
-      task: { steps: [{ id: "one", idempotencyKey: "effect-1" }] },
+      task: { steps: [{ id: "one", readOnly: true }] },
     });
     const running = initial.runner.run("task-1");
     await waitFor(() => initial.engine.calls.length === 1, "persisted execution");

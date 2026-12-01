@@ -21,12 +21,13 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+  const [allowWrites, setAllowWrites] = useState(false);
 
-  const startPairing = useCallback(async () => {
+  const startPairing = useCallback(async (writeAccess = allowWrites) => {
     setBusy(true);
     setError(null);
     try {
-      const value = await window.agent.startMobilePairing();
+      const value = await window.agent.startMobilePairing({ allowWrites: writeAccess });
       setPairing(value);
       setQrDataUrl(await QRCode.toDataURL(value.qr, { margin: 1, width: 224 }));
     } catch (err) {
@@ -35,7 +36,7 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [allowWrites]);
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -59,10 +60,9 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
   }, [open]);
 
   useEffect(() => {
-    if (!open || !pairing) return;
-    if (pairing.expiresAt > now) return;
+    if (!open || !pairing || pairing.expiresAt > now) return;
     void startPairing();
-  }, [open, pairing, now, startPairing]);
+  }, [open, pairing?.pairId, pairing?.expiresAt, now, startPairing]);
 
   if (!open) return null;
 
@@ -110,6 +110,18 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
             </div>
           )}
 
+          <label className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-[12px]">
+            <input type="checkbox" checked={allowWrites} disabled={busy} onChange={(event) => {
+              const enabled = event.target.checked;
+              setAllowWrites(enabled);
+              setPairing(null);
+              setQrDataUrl(null);
+              setError(null);
+            }} />
+            <span>允许该设备向当前项目会话写入消息（默认关闭）</span>
+          </label>
+          {!pairing && <button disabled={busy} onClick={() => void startPairing()} className="rounded-lg border border-border px-3 py-1.5 text-[11.5px]">生成配对码</button>}
+
           {pairing ? (
             <div className="flex gap-5">
               <div className="flex flex-col items-center gap-2">
@@ -136,7 +148,7 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
                     </button>
                   </div>
                 </div>
-                <p className="text-[11px] text-muted-foreground">配对码 2 分钟内有效且只能使用一次。{pairing.warning}</p>
+                <p className="text-[11px] text-muted-foreground">配对码 2 分钟内有效且只能使用一次。该设备仅授权当前项目，{allowWrites ? "可写入会话消息" : "默认只读"}。{pairing.warning}</p>
               </div>
             </div>
           ) : (

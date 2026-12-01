@@ -61,13 +61,37 @@ test.beforeEach(async ({ page }) => {
       setTheme: async () => ({ ok: true }),
       listTasks: async () => tasks,
       createTask: async (input: any) => {
-        const task = { ...input, id: `task-${tasks.length + 1}`, status: "queued", plan: [], planVersion: 1, usage: { steps: 0, tokens: 0, cost: 0, durationMs: 0 }, checkpoint: { planVersion: 1, completedStepIds: [], updatedAt: Date.now() }, createdAt: Date.now(), updatedAt: Date.now() };
+        const waiting = input.goal.includes("approval");
+        const task = {
+          ...input,
+          id: `task-${tasks.length + 1}`,
+          status: waiting ? "waiting_permission" : "queued",
+          plan: [],
+          planVersion: 1,
+          maxReplans: input.maxReplans ?? 1,
+          acceptanceCriteria: input.acceptanceCriteria ?? [],
+          usage: { steps: 0, tokens: 0, cost: 0, durationMs: 0 },
+          checkpoint: {
+            planVersion: 1,
+            completedStepIds: [],
+            updatedAt: Date.now(),
+            pendingPermission: waiting ? { id: "permission-1", permission: "bash", patterns: ["npm test"] } : undefined,
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
         tasks.unshift(task);
         return task;
       },
       pauseTask: async (id: string) => ({ ...tasks.find((task) => task.id === id), status: "paused" }),
       resumeTask: async (id: string) => ({ ...tasks.find((task) => task.id === id), status: "running" }),
       cancelTask: async (id: string) => ({ ...tasks.find((task) => task.id === id), status: "cancelled" }),
+      decideTask: async (id: string, action: string, _body: any) => {
+        const task = tasks.find((item) => item.id === id);
+        const updated = { ...task, status: action === "reject" ? "cancelled" : "running", checkpoint: { ...task.checkpoint, pendingPermission: undefined } };
+        tasks.splice(tasks.indexOf(task), 1, updated);
+        return updated;
+      },
       deleteTask: async () => ({ ok: true }),
       memoryStatus: async () => ({ available: true, mode: "lexical", memories: 0, sources: 0 }),
       listMemories: async () => memories,
@@ -108,6 +132,17 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("autonomous task permission can be approved from the task page", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "任务", exact: true }).click();
+  await page.getByPlaceholder("任务标题").fill("Approval task");
+  await page.getByPlaceholder("目标与完成条件").fill("approval required");
+  await page.getByRole("button", { name: "创建并运行" }).click();
+  await expect(page.getByText("等待授权：bash")).toBeVisible();
+  await page.getByRole("button", { name: "允许一次", exact: true }).click();
+  await expect(page.getByText("等待授权：bash")).toHaveCount(0);
+});
+
 test("runtime views render and autonomous task creation works", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("lian code", { exact: true })).toBeVisible();
@@ -127,6 +162,7 @@ test("runtime views render and autonomous task creation works", async ({ page })
     ["MCP", "MCP"],
     ["技能", "技能"],
     ["子 Agent", "子 Agent"],
+    ["可观测性", "运行可观测性"],
     ["设置与数据", "设置与数据"],
   ] as const) {
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -136,7 +172,15 @@ test("runtime views render and autonomous task creation works", async ({ page })
   // 按钮内含 Ctrl+K 提示，可访问名不是精确文本
   await expect(page.getByRole("button", { name: /打开命令面板/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "查看引擎状态", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "可观测性", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "可观测性", exact: true })).toHaveCount(1);
+});
+
+test("unverified Chain execution is not exposed in the core release", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.goto("/?view=chain");
+  await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "链路", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "链路库", exact: true })).toHaveCount(0);
 });
 
 test("chat layout follows window size and inspector collapses", async ({ page }) => {

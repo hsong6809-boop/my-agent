@@ -5,7 +5,7 @@ const { Logger } = require("../lib/logger");
 const { hasControlCharacters } = require("../validation");
 const { BudgetManager } = require("./budget-manager");
 const { RuntimeError } = require("./errors");
-const { clone, createPlan, revisePlan } = require("./models");
+const { clone, createPlan, revisePlan, normalizeAcceptanceCriteria, normalizeMaxReplans } = require("./models");
 const { OpenCodeEngineAdapter } = require("./opencode-engine-adapter");
 const { Scheduler } = require("./scheduler");
 const { TaskRunner } = require("./task-runner");
@@ -33,6 +33,10 @@ function normalizeRuntimeTaskInput(input) {
     throw new RuntimeError("INVALID_TASK", "任务必须是对象", { status: 400 });
   }
   const normalized = { ...input };
+  const suppliedPlan = Array.isArray(input.plan) ? input.plan : input.plan?.steps ?? input.steps;
+  if (Array.isArray(suppliedPlan) && suppliedPlan.some((step) => step && typeof step === "object" && ["status", "attempts", "result", "error"].some((field) => Object.hasOwn(step, field)))) {
+    throw new RuntimeError("INVALID_PLAN", "新任务步骤不得指定运行状态字段", { status: 400 });
+  }
   if (input.plan !== undefined || input.steps !== undefined) {
     const plan = Array.isArray(input.plan) ? { steps: input.plan } : input.plan;
     const steps = plan?.steps ?? input.steps;
@@ -45,6 +49,8 @@ function normalizeRuntimeTaskInput(input) {
       return { ...step, retry: { ...(step.retry ?? {}), maxAttempts: step.retry?.maxAttempts ?? 1 } };
     }), { version: plan?.version ?? 1, history: plan?.history ?? [] });
   }
+  normalized.acceptanceCriteria = normalizeAcceptanceCriteria(input.acceptanceCriteria);
+  normalized.maxReplans = normalizeMaxReplans(input.maxReplans);
   assertOptionalName(input.agent, "agent");
   if (input.model !== undefined) assertModel(input.model, "model");
   if (input.fallbackModels !== undefined) {
@@ -67,6 +73,8 @@ function normalizeRuntimeTaskInput(input) {
     projectId: input.projectId,
     goal: input.goal,
     title: input.title,
+    acceptanceCriteria: normalized.acceptanceCriteria,
+    maxReplans: normalized.maxReplans,
     plan: normalized.plan,
     agent: input.agent,
     model: input.model,
@@ -123,6 +131,7 @@ class RuntimeService extends EventEmitter {
       logger,
       ...options,
     });
+    if (this.runner && !this.runner.schedule) this.runner.schedule = (taskId, runOptions) => this.scheduler.resume(taskId, runOptions);
     this.forwardedTypes = [
       "task.updated",
       "task.planning",
@@ -138,6 +147,10 @@ class RuntimeService extends EventEmitter {
       "step.failed",
       "step.retrying",
       "plan.updated",
+      "plan.revised",
+      "task.verification.started",
+      "task.verification.succeeded",
+      "task.verification.failed",
       "model.routed",
       "budget.updated",
       "permission.requested",

@@ -42,7 +42,6 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, "src/renderer/index.html"),
         pelican: path.resolve(__dirname, "src/renderer/pelican.html"),
-        chain: path.resolve(__dirname, "src/renderer/chain-workspace.html"),
       },
     },
   },

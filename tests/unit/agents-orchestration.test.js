@@ -210,6 +210,21 @@ describe("Orchestrator", () => {
     });
   });
 
+  it("reserves parent budget before concurrent child launches", async () => {
+    createParent({ budget: { maxTokens: 500, maxCostUsd: 2, usage: { steps: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, elapsedMs: 0 } } });
+    holdMessage = true;
+    const first = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "researcher", prompt: "first" }, actor);
+    const second = await orchestrator.delegate({ parentTaskId: "parent-task", agentName: "reviewer", prompt: "second" }, actor);
+    await waitFor(() => subagentStore.list({ parentTaskId: "parent-task" }).filter((item) => item.childTaskId).length === 2, "child tasks created");
+    const childrenBefore = store.list({ projectId: "project-1" }).filter((task) => task.trigger?.type === "subagent");
+    expect(childrenBefore).toHaveLength(2);
+    expect(childrenBefore.reduce((sum, task) => sum + task.budget.maxTokens, 0)).toBeLessThanOrEqual(500);
+    expect(childrenBefore.reduce((sum, task) => sum + task.budget.maxCostUsd, 0)).toBeLessThanOrEqual(2);
+    holdMessage = false;
+    releaseMessage?.();
+    await Promise.all([orchestrator.waitFor(first.id), orchestrator.waitFor(second.id)]);
+  });
+
   it("pulls real children and filters other projects and ACL-denied sessions", async () => {
     createParent();
     children = [

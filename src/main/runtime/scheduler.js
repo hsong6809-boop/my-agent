@@ -1,4 +1,4 @@
-const { randomUUID } = require("crypto");
+const { createHash, randomUUID } = require("crypto");
 const { EventEmitter } = require("events");
 const { AtomicJsonStore } = require("../lib/atomic-json");
 const { Logger } = require("../lib/logger");
@@ -43,7 +43,10 @@ class Scheduler extends EventEmitter {
     this.queues = new Map();
     this.active = new Map();
     this.completions = new Map();
+    this.runOptions = new Map();
+    this.pendingRunOptions = new Map();
     this.started = false;
+    this.stopped = false;
     this.accepting = false;
     this.timer = null;
   }
@@ -149,6 +152,7 @@ class Scheduler extends EventEmitter {
       if (this.store.get(taskId)?.projectId !== projectId) continue;
       completion.reject(error);
       this.completions.delete(taskId);
+      this.runOptions.delete(taskId);
     }
     this._arm();
     return removed;
@@ -158,11 +162,11 @@ class Scheduler extends EventEmitter {
     return this._read().schedules.filter((item) => !projectId || item.projectId === projectId).map(clone);
   }
 
-  enqueue(taskId) {
+  enqueue(taskId, options = {}) {
     const task = this.store.get(taskId);
     if (!task) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${taskId}`, { status: 404 });
     if (this.active.has(taskId) || this.queues.get(task.projectId)?.includes(taskId)) return false;
-    if (!this.accepting) throw new RuntimeError("SCHEDULER_STOPPED", "调度器已停止接收任务", { status: 409 });
+    if (this.stopped) throw new RuntimeError("SCHEDULER_STOPPED", "调度器已停止接收任务", { status: 409 });
     let resolve;
     let reject;
     const promise = new Promise((res, rej) => {
@@ -171,16 +175,26 @@ class Scheduler extends EventEmitter {
     });
     promise.catch(() => {});
     this.completions.set(taskId, { promise, resolve, reject });
+    this.runOptions.set(taskId, clone(options));
     const queue = this.queues.get(task.projectId) ?? [];
     queue.push(taskId);
     this.queues.set(task.projectId, queue);
-    this.emit("task.queued", { taskId, projectId: task.projectId });
-    this._pump();
+    this.emit("task.queued", { taskId, projectId: task.projectId, options: clone(options) });
+    if (this.accepting) this._pump();
     return true;
   }
 
   waitFor(taskId) {
     return this.completions.get(taskId)?.promise ?? Promise.resolve(this.store.get(taskId));
+  }
+
+  resume(taskId, options = {}) {
+    if (!this.accepting && !this.stopped) {
+      this.pendingRunOptions.set(taskId, clone(options));
+      return Promise.resolve(this.store.get(taskId));
+    }
+    this.enqueue(taskId, options);
+    return this.waitFor(taskId);
   }
 
   _projectActive(projectId) {
@@ -202,7 +216,7 @@ class Scheduler extends EventEmitter {
       }
       if (!selected) break;
       const promise = Promise.resolve()
-        .then(() => this.runner.run(selected.taskId))
+        .then(() => this.runner.run(selected.taskId, this.runOptions.get(selected.taskId) ?? {}))
         .then((result) => {
           this.completions.get(selected.taskId)?.resolve(result);
           return result;
@@ -215,6 +229,7 @@ class Scheduler extends EventEmitter {
         .finally(() => {
           this.active.delete(selected.taskId);
           this.completions.delete(selected.taskId);
+          this.runOptions.delete(selected.taskId);
           this._pump();
         });
       this.active.set(selected.taskId, promise);
@@ -244,7 +259,8 @@ class Scheduler extends EventEmitter {
   _createTriggered(schedule, triggerKey, at) {
     const document = this._read();
     if (document.fired.some((item) => item.key === triggerKey)) return null;
-    const id = `scheduled-${schedule.id}-${Buffer.from(triggerKey).toString("hex").slice(0, 40)}`;
+    const triggerHash = createHash("sha256").update(triggerKey).digest("hex");
+    const id = `scheduled-${schedule.id}-${triggerHash}`;
     const existing = this.store.get(id);
     if (existing) {
       this._recordTrigger(schedule, triggerKey, id, at);
@@ -332,14 +348,21 @@ class Scheduler extends EventEmitter {
   start() {
     if (this.started && this.accepting) return;
     this.started = true;
+    this.stopped = false;
     this.accepting = true;
-    for (const task of this.store.list({ statuses: ["queued", "planning", "running"] })) this.enqueue(task.id);
+    for (const task of this.store.list({ statuses: ["queued", "planning", "running"] })) {
+      const options = this.pendingRunOptions.get(task.id) ?? {};
+      this.pendingRunOptions.delete(task.id);
+      this.enqueue(task.id, options);
+    }
+    this._pump();
     this._tick();
     this.emit("scheduler.started");
   }
 
   async stop({ drain = false } = {}) {
     this.started = false;
+    this.stopped = true;
     this.accepting = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -347,6 +370,8 @@ class Scheduler extends EventEmitter {
     const error = new RuntimeError("SCHEDULER_STOPPED", "调度器已停止", { status: 503 });
     for (const completion of this.completions.values()) completion.reject(error);
     this.completions.clear();
+    this.runOptions.clear();
+    this.pendingRunOptions.clear();
     this.queues.clear();
   }
 

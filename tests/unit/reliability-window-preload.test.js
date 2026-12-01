@@ -187,7 +187,7 @@ describe("reliability sandboxed preload bridge", () => {
       "setTheme", "exportFile", "listProjects", "openProject",
       "activateProject", "updateProject", "removeProject", "markProjectSession", "pickProjectDir",
       "request", "get", "post", "del",
-      "listTasks", "createTask", "pauseTask", "resumeTask", "cancelTask", "deleteTask",
+      "listTasks", "createTask", "pauseTask", "resumeTask", "cancelTask", "decideTask", "deleteTask",
       "memoryStatus", "listMemories", "searchMemories", "createMemory", "updateMemory", "deleteMemory", "reindexMemories", "listMemorySources", "indexMemorySource",
       "listMcpServers", "saveMcpServer", "deleteMcpServer", "toggleMcpServer", "reconnectMcpServer",
       "listSkills", "saveSkill", "deleteSkill", "runSkill",
@@ -200,6 +200,8 @@ describe("reliability sandboxed preload bridge", () => {
     ].sort());
     agent.resumeTask("task-1", true);
     expect(ipcRenderer.invoke).toHaveBeenCalledWith("runtime:task-control", { id: "task-1", action: "resume", confirmRecovery: true });
+    agent.decideTask("task-1", "approve", { permissionId: "per-1", response: "once" });
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith("runtime:task-decide", { id: "task-1", action: "approve", body: { permissionId: "per-1", response: "once" } });
     const callback = vi.fn();
     const unsubscribe = agent.onEvent(callback);
     const payload = { type: "engine.event", properties: { projectId: "prj_test", eventId: "evt-1", event: {} } };

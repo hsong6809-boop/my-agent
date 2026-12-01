@@ -12,7 +12,7 @@ const permissionSessions = new WeakSet();
 function normalizeUrl(input) {
   const value = String(input ?? "").trim();
   if (!value) throw new AppError("BROWSER_URL_INVALID", "网址不能为空", { status: 400 });
-  if (/^https?:\/\//i.test(value)) return value;
+  if (/^(?:https?|wss?):\/\//i.test(value)) return value;
   if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
     throw new AppError("BROWSER_URL_INVALID", "只允许 http/https 网址", { status: 400 });
   }
@@ -47,12 +47,14 @@ class BrowserUrlGuard {
       if (err instanceof AppError) throw err;
       throw new AppError("BROWSER_URL_INVALID", "网址不合法", { status: 400 });
     }
-    if (!["http:", "https:"].includes(url.protocol)) {
+    if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) {
       throw new AppError("HTTP_PROTOCOL_BLOCKED", "只允许 HTTP 与 HTTPS", { status: 403 });
     }
     if (url.username || url.password) {
       throw new AppError("HTTP_SSRF_BLOCKED", "URL 不允许内嵌凭证", { status: 403 });
     }
+    if (url.protocol === "ws:") url.protocol = "http:";
+    else if (url.protocol === "wss:") url.protocol = "https:";
     const hostname = hostnameOf(url);
     assertHostnameAllowed(hostname);
     const cached = this.cache.get(hostname);
@@ -104,7 +106,7 @@ class BrowserUrlGuard {
 function installRequestGuard(session, { urlGuard, logger }) {
   if (!session?.webRequest?.onBeforeRequest || guardedSessions.has(session)) return;
   guardedSessions.add(session);
-  session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (details, callback) => {
+  session.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] }, (details, callback) => {
     void urlGuard.resolve(details.url, { fresh: ["mainFrame", "subFrame"].includes(details.resourceType) }).then(
       () => callback({ cancel: false }),
       () => {

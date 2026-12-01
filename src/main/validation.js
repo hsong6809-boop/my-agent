@@ -194,12 +194,20 @@ function validateBody(route, body, limits) {
       assertString(value.title, "title", { min: 1, max: 200 });
       return value;
     case "message": {
-      assertKeys(value, ["model", "agent", "parts"], "请求体");
+      assertKeys(value, ["model", "agent", "parts", "tools", "system"], "请求体");
       const model = assertObject(value.model, "model");
       assertKeys(model, ["providerID", "modelID"], "model");
       assertString(model.providerID, "model.providerID", { min: 1, max: 128 });
       assertString(model.modelID, "model.modelID", { min: 1, max: 128 });
       if (value.agent !== undefined) assertString(value.agent, "agent", { min: 1, max: 128 });
+      if (value.system !== undefined) assertString(value.system, "system", { min: 1, max: 10000, allowTextWhitespace: true });
+      if (value.tools !== undefined) {
+        const tools = assertObject(value.tools, "tools");
+        const entries = Object.entries(tools);
+        if (entries.length > 200 || entries.some(([name, enabled]) => !/^[A-Za-z][A-Za-z0-9_.:-]{0,191}$/.test(name) || typeof enabled !== "boolean")) {
+          fail("INVALID_SCHEMA", "tools 必须是最多 200 项的布尔映射");
+        }
+      }
       if (!Array.isArray(value.parts) || value.parts.length < 1 || value.parts.length > 32) {
         fail("INVALID_SCHEMA", "parts 必须是 1–32 项数组");
       }

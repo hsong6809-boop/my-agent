@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const { AppError } = require("./lib/errors");
 const { hasControlCharacters } = require("./validation");
+const { assertNoSymlinks } = require("./tools/safe-path");
 const { TaskStore } = require("./runtime/task-store");
 const { TaskRunner } = require("./runtime/task-runner");
 const { OpenCodeEngineAdapter } = require("./runtime/opencode-engine-adapter");
@@ -40,6 +41,7 @@ const { ConfigStore } = require("./config-store");
 const { SubagentStore } = require("./agents/subagent-store");
 const { Orchestrator } = require("./agents/orchestrator");
 const { BrowserController } = require("./browser/browser-controller");
+const { READ_ONLY_AGENT_NAME, READ_ONLY_AGENT_CONFIG } = require("./runtime/read-only-policy");
 const { registerBrowserTools } = require("./browser/browser-tools");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
@@ -68,6 +70,8 @@ function toUiTask(task) {
     fallbackModels: task.fallbackModels,
     title: task.title,
     goal: task.goal,
+    acceptanceCriteria: task.acceptanceCriteria ?? [],
+    maxReplans: task.maxReplans ?? 1,
     status: task.status,
     sessionId: task.sessionId ?? undefined,
     plan: (task.plan?.steps ?? []).map((step) => ({
@@ -109,6 +113,15 @@ function toUiTask(task) {
       completedStepIds: Object.keys(task.checkpoint?.completedResults ?? {}),
       summary: task.checkpoint?.summary || undefined,
       lastEventId: task.checkpoint?.eventCursor ? String(task.checkpoint.eventCursor) : undefined,
+      verification: task.checkpoint?.verification ?? undefined,
+      replanCount: task.checkpoint?.replanCount ?? 0,
+      pendingPermission: task.checkpoint?.pendingPermission ? {
+        id: task.checkpoint.pendingPermission.id,
+        permission: task.checkpoint.pendingPermission.permission,
+        patterns: task.checkpoint.pendingPermission.patterns,
+        always: task.checkpoint.pendingPermission.always,
+        tool: task.checkpoint.pendingPermission.tool,
+      } : undefined,
       updatedAt: Date.parse(task.checkpoint?.updatedAt ?? task.updatedAt),
     },
     trigger: task.trigger,
@@ -211,6 +224,7 @@ class AppServices {
         : new Map(Object.entries(compensationExecutors));
     }
     this.taskLeases = new Map();
+    this.runner.schedule = (taskId, options) => this.scheduleTask(taskId, options);
     this.scheduler = new Scheduler({
       store: this.taskStore,
       runner: this.runner,
@@ -293,7 +307,6 @@ class AppServices {
           const contract = await probeEngine(this.manager.activeSidecar);
           this.config.engine.version = contract.version.raw;
           for (const task of this.taskStore.list({ statuses: ["queued", "planning", "running", "waiting_permission"] })) this.ensureTaskLease(task);
-          this.scheduler.start();
           this.startRetentionSweep();
           void this.embedding.start().then((status) => {
             if (status.ready) {
@@ -348,7 +361,7 @@ class AppServices {
         },
         "workspace.session": () => null,
         "ready": () => {
-          // 工作流恢复必须在默认模型目录与 sidecar 重绑完成之后，否则子任务缺模型/撞重启
+          this.scheduler.start();
           this.recoverWorkflowRuns();
           return null;
         },
@@ -484,6 +497,10 @@ class AppServices {
     return event;
   }
 
+  scheduleTask(taskId, options = {}) {
+    return this.scheduler.resume(taskId, options);
+  }
+
   ensureTaskLease(task) {
     if (!task?.id) return;
     if (["succeeded", "failed", "cancelled", "paused"].includes(task.status)) {
@@ -507,7 +524,7 @@ class AppServices {
     const forward = (source, names) => {
       for (const name of names) source.on(name, (payload) => this.emit(name, payload));
     };
-    for (const name of ["task.updated", "task.removed", "task.planning", "task.running", "task.failed", "task.cancelled", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "step.retrying", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "context.compacted", "model.routed", "recovery.required", "compensation.updated", "compensation.recorded"]) {
+    for (const name of ["task.updated", "task.removed", "task.planning", "task.running", "task.failed", "task.cancelled", "task.paused", "task.resumed", "task.succeeded", "step.started", "step.succeeded", "step.failed", "step.retrying", "budget.updated", "permission.requested", "permission.replied", "plan.updated", "plan.revised", "task.verification.started", "task.verification.succeeded", "task.verification.failed", "context.compacted", "model.routed", "recovery.required", "compensation.updated", "compensation.recorded"]) {
       this.runner.on(name, (payload) => {
         const task = payload.task ?? this.taskStore.get(payload.taskId);
         if (task) this.ensureTaskLease(task);
@@ -547,7 +564,16 @@ class AppServices {
   async restartActiveSidecar() {
     const project = this.manager.activeProject;
     if (!project) return;
-    const tasks = this.taskStore.list({ projectId: project.id }).filter((task) => ["queued", "planning", "running", "waiting_permission"].includes(task.status));
+    const tasks = this.taskStore.list({ projectId: project.id })
+      .filter((task) => ["queued", "planning", "running"].includes(task.status));
+    const resumable = [];
+    for (const task of tasks) {
+      const run = this.runner.runs.get(task.id)?.promise;
+      await this.runner.pause(task.id);
+      if (run) await run.catch(() => {});
+      const paused = this.taskStore.get(task.id);
+      if (paused?.status === "paused" && !paused.checkpoint.recoveryConfirmation) resumable.push(paused.id);
+    }
     for (const task of tasks) this.releaseTaskLease(task.id);
     await this.manager.pool.stop(project.id);
     this.manager.eventStream?.stop();
@@ -555,6 +581,9 @@ class AppServices {
     this.manager.active = null;
     await this.manager.activate(project.id);
     for (const task of tasks) this.ensureTaskLease(this.taskStore.get(task.id) ?? task);
+    if (this.scheduler.accepting) {
+      await Promise.allSettled(resumable.map((taskId) => this.runner.resume(taskId)));
+    }
   }
 
   projectEnvironment(_projectId) {
@@ -565,6 +594,7 @@ class AppServices {
       mcpServers: this.mcpConfig.list(),
       nativeMcp: native,
       plugins: this.plugins.enabledSpecs(),
+      agents: { [READ_ONLY_AGENT_NAME]: READ_ONLY_AGENT_CONFIG },
       permission: this.config.engine?.permission,
       compaction: this.config.engine?.compaction ?? { auto: true, prune: true },
       skillsDir: path.join(this.userData, "tools", "skills"),
@@ -613,6 +643,8 @@ class AppServices {
         task: {
           title: task.title,
           goal: task.goal,
+          acceptanceCriteria: task.acceptanceCriteria,
+          maxReplans: task.maxReplans,
           plan: task.plan,
           agent: task.agent,
           model: task.model,
@@ -748,9 +780,12 @@ class AppServices {
       return { ok: true, indexed: 1, skipped: 0 };
     }
 
-    const root = path.resolve(input.path || project.path);
-    const relative = path.relative(path.resolve(project.path), root);
+    const projectRoot = path.resolve(project.path);
+    const root = path.resolve(input.path || projectRoot);
+    const relative = path.relative(projectRoot, root);
     if (relative.startsWith("..") || path.isAbsolute(relative)) throw new AppError("MEMORY_PATH_BLOCKED", "只能索引当前项目目录", { status: 403 });
+    assertNoSymlinks(projectRoot, root);
+    if (!fs.statSync(root).isDirectory()) throw new AppError("MEMORY_PATH_BLOCKED", "索引目标必须是项目内目录", { status: 400 });
     const extensions = new Set([".md", ".markdown", ".txt", ".json", ".jsonc", ".csv", ".log", ".js", ".jsx", ".ts", ".tsx", ".py", ".java", ".go", ".rs", ".css", ".html"]);
     const skipDirs = new Set(["node_modules", ".git", "dist", "release", "release-tmp", "coverage"]);
     let indexed = 0;
@@ -786,6 +821,14 @@ class AppServices {
 
   async startMcp() {
     if (this.mcpServer) return;
+    if (this.mcpStartPromise) return this.mcpStartPromise;
+    this.mcpStartPromise = this._startMcp().finally(() => {
+      this.mcpStartPromise = null;
+    });
+    return this.mcpStartPromise;
+  }
+
+  async _startMcp() {
     const registry = new ToolRegistry({ logger: this.logger });
     const { registerNativeTools } = require("./tools/native-tools");
     registerNativeTools(registry, {
@@ -795,7 +838,7 @@ class AppServices {
       diagnostics: () => this.metricsSnapshot(),
     });
     registerBrowserTools(registry, this.browser);
-    this.mcpServer = new McpHttpServer({
+    const server = new McpHttpServer({
       registry,
       logger: this.logger,
       approve: async (request) => {
@@ -803,7 +846,13 @@ class AppServices {
         return this.requestToolApproval(request);
       },
     });
-    await this.mcpServer.start();
+    try {
+      await server.start();
+      this.mcpServer = server;
+    } catch (error) {
+      await server.stop().catch(() => {});
+      throw error;
+    }
   }
 
   attachBrowser(webContentsId) {
@@ -1381,18 +1430,49 @@ class AppServices {
 
   /** @returns {Record<string, *>} */
   getSettings() {
+    const config = this.configStore.read();
+    const remote = config.remoteAccess ?? {};
     return {
-      ...this.configStore.read(),
-      updateUrl: this.configStore.read().updates?.url,
-      logRetentionDays: this.configStore.read().dataRetention?.logsDays ?? 30,
-      taskRetentionDays: this.configStore.read().dataRetention?.tasksDays ?? 90,
-      memoryRetentionDays: this.configStore.read().dataRetention?.memoriesDays ?? 365,
+      updateUrl: config.updates?.url,
+      tools: {
+        nativeAutoApprove: config.tools?.nativeAutoApprove === true,
+        httpAllowedDomains: [...(config.tools?.httpAllowedDomains ?? [])],
+      },
+      remoteAccess: {
+        enabled: remote.enabled === true,
+        host: remote.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
+        port: remote.port ?? 0,
+        allowApprovals: remote.allowApprovals === true,
+        tokenConfigured: typeof remote.token === "string" && remote.token.length >= 32,
+        approvalTokenConfigured: typeof remote.approvalToken === "string" && remote.approvalToken.length >= 32,
+      },
+      logRetentionDays: config.dataRetention?.logsDays ?? 30,
+      taskRetentionDays: config.dataRetention?.tasksDays ?? 90,
+      memoryRetentionDays: config.dataRetention?.memoriesDays ?? 365,
     };
   }
 
   /** @param {Record<string, *>} [patch] */
-  async saveSettings(patch = {}, { applyRemote = true } = {}) {
+  async saveSettings(patch = {}, { applyRemote = true, allowCredentials = false } = {}) {
+    const allowed = ["updateUrl", "updates", "dataRetention", "logRetentionDays", "taskRetentionDays", "memoryRetentionDays", "tools", "remoteAccess", "skills"];
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new AppError("INVALID_CONFIG", "设置必须是对象", { status: 400 });
+    const unknown = Object.keys(patch).filter((key) => !allowed.includes(key));
+    if (unknown.length) throw new AppError("INVALID_CONFIG", `设置包含未允许字段: ${unknown.join(", ")}`, { status: 400 });
+    if (patch.updates && Object.keys(patch.updates).some((key) => key !== "url")) throw new AppError("INVALID_CONFIG", "updates 只允许修改 url", { status: 400 });
+    if (patch.tools && Object.keys(patch.tools).some((key) => key !== "nativeAutoApprove" && key !== "httpAllowedDomains")) throw new AppError("INVALID_CONFIG", "tools 包含未允许字段", { status: 400 });
+    if (patch.remoteAccess && Object.keys(patch.remoteAccess).some((key) => !["enabled", "host", "port", "allowApprovals", ...(allowCredentials ? ["token", "approvalToken"] : [])].includes(key))) throw new AppError("INVALID_CONFIG", "remoteAccess 凭证只能通过远程访问配置流程管理", { status: 400 });
+    if (patch.skills && (Object.keys(patch.skills).length !== 1 || !patch.skills.market || Object.keys(patch.skills.market).some((key) => key !== "enabled"))) throw new AppError("INVALID_CONFIG", "技能市场信任根只能通过带外配置管理", { status: 400 });
+    const currentRemote = this.config.remoteAccess ?? {};
     const next = { ...patch };
+    if (patch.remoteAccess) {
+      const credentials = allowCredentials ? patch.remoteAccess : {};
+      next.remoteAccess = {
+        ...currentRemote,
+        ...patch.remoteAccess,
+        token: credentials.token ?? currentRemote.token,
+        approvalToken: credentials.approvalToken ?? currentRemote.approvalToken,
+      };
+    }
     if (patch.updateUrl !== undefined) {
       next.updates = { ...(next.updates ?? {}), url: patch.updateUrl };
       delete next.updateUrl;
@@ -1423,19 +1503,20 @@ class AppServices {
     const enabled = settings.enabled === true;
     const host = settings.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
     const port = Number.isInteger(settings.port) && settings.port >= 0 && settings.port <= 65535 ? settings.port : 0;
-    let token = settings.token || current.token || crypto.randomBytes(32).toString("base64url");
-    if (typeof token !== "string" || token.length < 32) token = crypto.randomBytes(32).toString("base64url");
+    const tokenCreated = typeof current.token !== "string" || current.token.length < 32;
+    const token = tokenCreated ? crypto.randomBytes(32).toString("base64url") : current.token;
     const allowApprovals = settings.allowApprovals === true;
-    const approvalToken = allowApprovals ? settings.approvalToken || current.approvalToken || crypto.randomBytes(32).toString("base64url") : undefined;
-    const saved = await this.saveSettings({ remoteAccess: { ...current, enabled, host, port, token, allowApprovals, approvalToken } }, { applyRemote: false });
+    const approvalTokenCreated = allowApprovals && (typeof current.approvalToken !== "string" || current.approvalToken.length < 32);
+    const approvalToken = allowApprovals ? (approvalTokenCreated ? crypto.randomBytes(32).toString("base64url") : current.approvalToken) : undefined;
+    const saved = await this.saveSettings({ remoteAccess: { enabled, host, port, token, allowApprovals, approvalToken } }, { applyRemote: false, allowCredentials: true });
     await this.applyRemoteAccess();
     return {
       ...saved.remoteAccess,
       port: this.remoteGateway?.port ?? port,
       scheme: this.remoteGateway?.scheme ?? "http",
       certificateSha256: this.remoteGateway?.certificateSha256 ?? null,
-      token,
-      approvalToken,
+      token: tokenCreated ? token : undefined,
+      approvalToken: approvalTokenCreated ? approvalToken : undefined,
       ...(host === "0.0.0.0" ? { warning: "监听 0.0.0.0 时局域网内为自签 HTTPS，手机端必须按二维码/发现信息校验证书指纹；任何拿到令牌的人仍能读取任务，请仅在可信网络使用。" } : {}),
     };
   }
@@ -1496,7 +1577,7 @@ class AppServices {
   }
 
   /** 发起手机配对：生成一次性配对码 + 二维码内容（v2 携带 HTTPS scheme 与证书指纹） */
-  async startMobilePairing() {
+  async startMobilePairing({ allowWrites = false } = {}) {
     const settings = this.config.remoteAccess ?? {};
     // 也要确认网关真的在监听：applyRemoteAccess 启动失败会置空网关，避免生成 port=0 的二维码
     if (!settings.enabled || !this.remoteGateway || !this.remoteGateway.server?.listening) {
@@ -1512,7 +1593,22 @@ class AppServices {
       fingerprint: this.remoteGateway.certificateSha256,
     });
     const endpoint = this.mobileEndpoint();
-    const pairing = this.mobileHub.startPairing(endpoint);
+    const projectId = this.manager.activeProject?.id;
+    if (!projectId) throw new AppError("PROJECT_NOT_FOUND", "当前没有可授权的项目", { status: 404 });
+    const pairing = this.mobileHub.startPairing(endpoint, {
+      projectIds: [projectId],
+      actions: allowWrites ? ["read", "write"] : ["read"],
+      capabilities: [
+        "mobile.info",
+        "projects.read",
+        "sessions.read",
+        ...(allowWrites ? ["sessions.write"] : []),
+        "models.read",
+        "agents.read",
+        "tasks.read",
+        "events.read",
+      ],
+    });
     return {
       ...pairing,
       host: endpoint.host,
@@ -1520,7 +1616,8 @@ class AppServices {
       name: endpoint.name,
       scheme: endpoint.scheme,
       certificateSha256: endpoint.certificateSha256,
-      warning: "局域网内已启用自签 HTTPS；手机端必须校验证书指纹（SPKI SHA-256），指纹不匹配的连接一律拒绝。",
+      accessMode: allowWrites ? "read-write" : "read-only",
+      warning: `新设备默认只读，授权项目：${this.manager.activeProject.name}。${allowWrites ? "已授予该项目会话写入权限。" : "需要写入时请单独开启该项目写入权限并重新配对。"} 局域网内已启用自签 HTTPS；手机端必须校验证书指纹（SPKI SHA-256）。`,
     };
   }
 
@@ -1567,6 +1664,7 @@ class AppServices {
       deviceStorePath: path.join(this.userData, "runtime", "remote-devices.json"),
       logger: this.logger,
       tls,
+      onRevokeDevice: (deviceId) => this.mobileHub?.disconnectDevice(deviceId),
       taskService: {
         list: () => this.listTasks(),
         get: (id) => this.taskService.get({ id }),
@@ -1629,6 +1727,7 @@ class AppServices {
   }
 
   startRetentionSweep() {
+    if (this.retentionTimer) return;
     const run = async () => {
       try {
         const result = await this.governance.sweep({
@@ -1653,7 +1752,7 @@ class AppServices {
     this.taskLeases.clear();
     await this.scheduler.stop({ drain: false });
     this.orchestrator.close();
-    this.runner.close();
+    await this.runner.close();
     this.engine.close();
     await this.workflowRunner?.stop();
     this.mobileMdns.stop();

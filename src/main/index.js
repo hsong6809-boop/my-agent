@@ -80,6 +80,7 @@ registerAppProtocol();
 let win = null;
 let manager = null;
 let services = null;
+let quitting = false;
 
 // 主进程事件出口的旁路监听（手机端 mobile-hub 借此拿到同一份事件流）
 const eventListeners = new Set();
@@ -140,7 +141,7 @@ function startApp() {
     const store = new ProjectStore(path.join(userData, "projects.json"));
     ensureWorkbench(store);
     const pool = new SidecarPool({
-      exe: DEFAULT_OPENCODE_CLI,
+      exe: process.env.OPENCODE_CLI || DEFAULT_OPENCODE_CLI,
       environmentProvider: (project) => services?.projectEnvironment(project.id) ?? {},
     });
     manager = new ProjectManager({ store, pool, sendToRenderer });
@@ -192,16 +193,26 @@ function startApp() {
 
   app.on("second-instance", () => focusWindow());
 
-  app.on("window-all-closed", () => {
-    void services?.close();
-    manager?.stopAll();
-    app.quit();
-  });
+  app.on("window-all-closed", () => app.quit());
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     globalShortcut.unregisterAll();
-    void services?.close();
-    manager?.stopAll();
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    void (async () => {
+      try {
+        await services?.close();
+      } catch (error) {
+        console.error("[shutdown] service cleanup failed", error);
+      }
+      try {
+        await manager?.stopAll();
+      } catch (error) {
+        console.error("[shutdown] sidecar cleanup failed", error);
+      }
+      app.quit();
+    })();
   });
 }
 

@@ -38,12 +38,35 @@ export interface PlanStep {
   error?: string;
 }
 
+export interface TaskVerification {
+  status: "running" | "passed" | "failed" | "replanning";
+  attempt: number;
+  passed?: boolean;
+  issues?: string[];
+  evidence?: string[];
+  checks?: Array<{ criterion: string; passed: boolean; evidence: string; toolCallIds?: string[] }>;
+  toolEvidence?: Array<{ id: string | null; tool: string; input: unknown; output: string }>;
+  summary?: string;
+  at: number | string;
+}
+
+export interface PendingTaskPermission {
+  id: string;
+  permission?: string;
+  patterns?: string[];
+  always?: string[];
+  tool?: unknown;
+}
+
 export interface TaskCheckpoint {
   sessionId?: string;
   planVersion: number;
   completedStepIds: string[];
   summary?: string;
   lastEventId?: string;
+  verification?: TaskVerification;
+  replanCount?: number;
+  pendingPermission?: PendingTaskPermission;
   updatedAt: number;
 }
 
@@ -52,6 +75,8 @@ export interface TaskRecord {
   projectId: string;
   title: string;
   goal: string;
+  acceptanceCriteria: string[];
+  maxReplans: number;
   status: TaskStatus;
   sessionId?: string;
   plan: PlanStep[];
@@ -184,4 +209,6 @@ export interface RemoteAccessSettings {
   allowApprovals: boolean;
   token?: string;
   approvalToken?: string;
+  tokenConfigured?: boolean;
+  approvalTokenConfigured?: boolean;
 }

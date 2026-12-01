@@ -36,6 +36,7 @@ class SidecarPool extends EventEmitter {
     this.environmentProvider = environmentProvider;
     this.entries = new Map();
     this.starting = new Map();
+    this.capacityQueue = Promise.resolve();
     this.leases = new Map();
     this.activeId = null;
     this.reaper = null;
@@ -95,13 +96,22 @@ class SidecarPool extends EventEmitter {
     const pending = this.starting.get(project.id);
     if (pending) return pending;
 
-    const promise = Promise.resolve().then(async () => {
-      if (this.entries.size + this.starting.size >= this.max) {
+    const promise = this.capacityQueue.then(async () => {
+      const existingEntry = this.entries.get(project.id);
+      if (existingEntry) {
+        existingEntry.lastUsed = Date.now();
+        if (!existingEntry.sidecar.healthy) await existingEntry.sidecar.ensureRunning();
+        return existingEntry.sidecar;
+      }
+      if (this.entries.size >= this.max) {
         const candidates = [...this.entries.entries()]
           .filter(([id]) => id !== this.activeId && !this.leases.has(id))
           .sort((a, b) => a[1].lastUsed - b[1].lastUsed);
         const victimId = candidates[0]?.[0];
-        if (victimId) await this.stop(victimId);
+        if (!victimId) {
+          throw new Error(`Sidecar 池已满（${this.max}），所有项目均处于活动或租用状态`);
+        }
+        await this.stop(victimId);
       }
       const sidecar = this.sidecarFactory
         ? this.sidecarFactory(project)
@@ -122,6 +132,7 @@ class SidecarPool extends EventEmitter {
       this.starting.delete(project.id);
     });
 
+    this.capacityQueue = promise.catch(() => {});
     this.starting.set(project.id, promise);
     return promise;
   }

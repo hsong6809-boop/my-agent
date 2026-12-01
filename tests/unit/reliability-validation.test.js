@@ -19,7 +19,13 @@ describe("reliability IPC validation", () => {
     expect(validateEngineRequest({ method: "POST", path: `/session/${sessionId}/message`, body: {
       model: { providerID: "opencode-go", modelID: "glm" },
       parts: [{ type: "text", text: "hello" }],
+      tools: { read: true, bash: false },
     } }).params.sessionId).toBe(sessionId);
+    expect(() => validateEngineRequest({ method: "POST", path: `/session/${sessionId}/message`, body: {
+      model: { providerID: "p", modelID: "m" },
+      parts: [{ type: "text", text: "hello" }],
+      tools: { bash: "yes" },
+    } })).toThrow(/tools/);
     expect(validateEngineRequest({ method: "POST", path: `/session/${sessionId}/permissions/per_1`, body: { response: "once" } }).params.permissionId).toBe("per_1");
   });
 

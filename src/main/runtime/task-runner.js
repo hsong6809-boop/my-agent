@@ -12,6 +12,7 @@ const {
   checkpointFromTask,
   clone,
   createPlan,
+  revisePlan,
   iso,
   readySteps,
   transitionStep,
@@ -20,6 +21,8 @@ const {
 
 const ACTIVE_STATUSES = new Set(["planning", "running", "waiting_permission"]);
 const RUNNABLE_STATUSES = new Set(["queued", "planning", "running"]);
+const READ_ONLY_PURPOSES = new Set(["planning", "verification", "replan"]);
+const VERIFICATION_READ_TOOLS = new Set(["read", "read_file", "file_read"]);
 
 /** @returns {Error & { code?: string }} */
 function abortError(reason) {
@@ -56,10 +59,10 @@ function isTransientError(error) {
 }
 
 function canRepeatSideEffects(step) {
-  return step?.readOnly === true || step?.sideEffect === false || Boolean(step?.idempotencyKey);
+  return step?.readOnly === true || step?.sideEffect === false;
 }
 
-function parsePlan(text) {
+function parsePlan(text, existingSteps = []) {
   const cleaned = String(text ?? "")
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "")
@@ -84,13 +87,102 @@ function parsePlan(text) {
     const retry = step.retry ?? {};
     return {
       ...step,
+      status: "pending",
+      attempts: 0,
+      result: null,
+      error: null,
       retry: {
         ...retry,
         maxAttempts: canRepeatSideEffects(step) ? retry.maxAttempts ?? 3 : 1,
       },
     };
   });
-  return createPlan(normalized);
+  return createPlan([...existingSteps, ...normalized]);
+}
+
+function sessionEvidenceKeys(messages) {
+  const messageIds = new Set();
+  const toolIds = new Set();
+  for (const message of messages) {
+    if (message?.info?.id) messageIds.add(message.info.id);
+    for (const part of message?.parts ?? []) {
+      if (part?.callID) toolIds.add(part.callID);
+    }
+  }
+  return { messageIds, toolIds };
+}
+
+function newVerificationMessages(messages, before) {
+  return messages.flatMap((message) => {
+    const newMessage = Boolean(message?.info?.id && !before.messageIds.has(message.info.id));
+    const parts = (message?.parts ?? []).filter((part) => newMessage || (part?.callID && !before.toolIds.has(part.callID)));
+    return newMessage || parts.length ? [{ ...message, parts }] : [];
+  });
+}
+
+function verificationToolEvidence(messages) {
+  const evidence = [];
+  for (const message of messages) {
+    for (const part of message?.parts ?? []) {
+      if (part?.type !== "tool" || part.state?.status !== "completed" || !VERIFICATION_READ_TOOLS.has(part.tool)) continue;
+      const output = String(part.state.output ?? "");
+      if (!output.trim()) continue;
+      evidence.push({
+        id: part.callID ?? part.id ?? null,
+        tool: part.tool,
+        input: part.state.input ?? null,
+        output: output.slice(0, 4000),
+      });
+    }
+  }
+  return evidence.slice(0, 50);
+}
+
+function parseVerification(text, criteria) {
+  const cleaned = String(text ?? "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    throw new RuntimeError("INVALID_VERIFICATION_RESULT", "模型未返回 JSON 验收结果", { status: 502 });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned.slice(start, end + 1));
+  } catch (error) {
+    throw new RuntimeError("INVALID_VERIFICATION_RESULT", `模型验收 JSON 无效: ${error.message}`, { status: 502 });
+  }
+  if (typeof parsed.passed !== "boolean"
+    || !Array.isArray(parsed.issues)
+    || parsed.issues.some((issue) => typeof issue !== "string")
+    || !Array.isArray(parsed.evidence)
+    || parsed.evidence.some((item) => typeof item !== "string")
+    || !Array.isArray(parsed.checks)
+    || parsed.checks.length !== criteria.length
+    || parsed.checks.some((check) => !check || typeof check.criterion !== "string" || typeof check.passed !== "boolean" || typeof check.evidence !== "string" || !Array.isArray(check.toolCallIds) || check.toolCallIds.some((id) => typeof id !== "string"))
+    || typeof parsed.summary !== "string"
+    || (parsed.passed && (!parsed.evidence.some((item) => item.trim()) || parsed.checks.some((check) => !check.passed || !check.evidence.trim() || !check.toolCallIds.length)))) {
+    throw new RuntimeError("INVALID_VERIFICATION_RESULT", "验收结果必须逐条覆盖验收标准，并在通过时给出证据", { status: 502 });
+  }
+  const expected = [...criteria].sort();
+  const actual = parsed.checks.map((check) => check.criterion).sort();
+  if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+    throw new RuntimeError("INVALID_VERIFICATION_RESULT", "验收检查项与验收标准不一致", { status: 502 });
+  }
+  return {
+    passed: parsed.passed,
+    issues: parsed.issues.slice(0, 50),
+    evidence: parsed.evidence.slice(0, 50).map((item) => item.slice(0, 4000)),
+    checks: parsed.checks.map((check) => ({
+      criterion: check.criterion,
+      passed: check.passed,
+      evidence: check.evidence.slice(0, 4000),
+      toolCallIds: [...new Set(check.toolCallIds)].slice(0, 50),
+    })),
+    summary: parsed.summary.slice(0, 4000),
+  };
 }
 
 class TaskRunner extends EventEmitter {
@@ -107,6 +199,7 @@ class TaskRunner extends EventEmitter {
    * @param {number} [options.contextLimit]
    * @param {number} [options.summarizeThreshold]
    * @param {number} [options.compactThreshold]
+   * @param {(taskId: string, options?: *) => Promise<*>} [options.schedule]
    */
   constructor({
     store,
@@ -120,6 +213,7 @@ class TaskRunner extends EventEmitter {
     contextLimit = 128_000,
     summarizeThreshold = 0.7,
     compactThreshold = 0.9,
+    schedule,
     ...runtimeOptions
   } = {}) {
     super();
@@ -142,6 +236,7 @@ class TaskRunner extends EventEmitter {
       ? compensationExecutors
       : new Map(Object.entries(compensationExecutors));
     this.compensations = new Map();
+    this.schedule = typeof schedule === "function" ? schedule : null;
     this.runs = new Map();
     this.taskBySession = new Map();
     this.contexts = new Map();
@@ -190,6 +285,7 @@ class TaskRunner extends EventEmitter {
         if (!ACTIVE_STATUSES.has(current.status)) return current;
         if (current.status === "waiting_permission") {
           current.checkpoint.pendingPermission = clone(properties);
+          current.checkpoint.permissionSessionId = sessionId;
           current.checkpoint = checkpointFromTask(current, { at: this.now() });
           return current;
         }
@@ -198,6 +294,7 @@ class TaskRunner extends EventEmitter {
         next.resumeStatus = resumeStatus;
         next.budget.usage = this.budgetManager.pause(next, this.now());
         next.checkpoint.pendingPermission = clone(properties);
+        next.checkpoint.permissionSessionId = sessionId;
         const step = next.plan.steps.find((item) => item.id === next.checkpoint.pendingStepId);
         if (step?.status === "running") {
           const index = next.plan.steps.findIndex((item) => item.id === step.id);
@@ -240,6 +337,7 @@ class TaskRunner extends EventEmitter {
         }
       }
       next.checkpoint.pendingPermission = null;
+      next.checkpoint.permissionSessionId = null;
       if (!active) next.checkpoint.pendingStepId = null;
       delete next.resumeStatus;
       next.checkpoint = checkpointFromTask(next, { at: this.now() });
@@ -248,7 +346,7 @@ class TaskRunner extends EventEmitter {
     if (!changed) return { task, changed };
     this._emit("permission.replied", task);
     this._armDuration(taskId);
-    if (!this.runs.has(taskId)) void this.run(taskId).catch((error) => this.logger.error("task permission resume failed", { taskId, error: error.message }));
+    if (!this.runs.has(taskId)) void this._scheduleRun(taskId).catch((error) => this.logger.error("task permission resume failed", { taskId, error: error.message }));
     return { task, changed };
   }
 
@@ -273,6 +371,17 @@ class TaskRunner extends EventEmitter {
     }
   }
 
+  async _abortSessions(task) {
+    for (const sessionId of [task.sessionId, task.checkpoint?.verificationSessionId]) {
+      if (!sessionId) continue;
+      try {
+        await this.engine.abortSession(sessionId, { projectId: task.projectId });
+      } catch (error) {
+        this.logger.warn("engine.abort_failed", { taskId: task.id, sessionId, error: error.message });
+      }
+    }
+  }
+
   _stopForBudget(taskId, reasons) {
     const task = this.store.get(taskId);
     if (!task || !ACTIVE_STATUSES.has(task.status)) return;
@@ -292,11 +401,7 @@ class TaskRunner extends EventEmitter {
       return next;
     }, "task.failed");
     this.runs.get(taskId)?.controller.abort(error);
-    if (task.sessionId) {
-      Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((abortFailure) => {
-        this.logger.warn("engine.abort_failed", { taskId, error: abortFailure.message });
-      });
-    }
+    void this._abortSessions(task);
   }
 
   _armDuration(taskId) {
@@ -348,7 +453,7 @@ class TaskRunner extends EventEmitter {
     ].join("\n\n");
   }
 
-  async _send(task, step, text, controller, purpose = "step") {
+  async _send(task, step, text, controller, purpose = "step", sessionId = null, system = undefined) {
     const models = this._models(task);
     if (!models.length) throw new EngineError("未配置模型");
     let lastError;
@@ -369,8 +474,15 @@ class TaskRunner extends EventEmitter {
       const release = this.budgetManager.enter(latest, "tool");
       try {
         const result = await this.engine.sendMessage(
-          latest.sessionId,
-          { text, model, agent: latest.agent, idempotencyKey: step?.idempotencyKey },
+          sessionId ?? latest.sessionId,
+          {
+            text,
+            model,
+            agent: latest.agent,
+            idempotencyKey: step?.idempotencyKey,
+            readOnly: READ_ONLY_PURPOSES.has(purpose) || step?.readOnly === true || step?.sideEffect === false,
+            system,
+          },
           { signal: controller.signal, timeoutMs: latest.stepTimeoutMs, projectId: latest.projectId },
         );
         const after = this.store.get(task.id);
@@ -763,6 +875,208 @@ class TaskRunner extends EventEmitter {
     }
   }
 
+  async _ensureVerificationSession(task, controller) {
+    const existing = task.checkpoint.verificationSessionId;
+    if (existing && await this.engine.sessionExists(existing, {
+      projectId: task.projectId,
+      signal: controller.signal,
+      timeoutMs: task.stepTimeoutMs,
+    })) {
+      this.taskBySession.set(existing, task.id);
+      return existing;
+    }
+
+    const pending = task.checkpoint.verificationSessionCreation;
+    if (["started", "unknown"].includes(pending?.status)) {
+      throw new RuntimeError("EXECUTION_OUTCOME_UNKNOWN", "上次验收会话创建结果不确定，不能自动重复创建", {
+        status: 409,
+        details: { executionKey: pending.executionKey },
+      });
+    }
+    const generation = (pending?.generation ?? 0) + 1;
+    const executionKey = this._executionKey(task, "verification-session", generation);
+    this._mutate(task.id, (current) => {
+      current.checkpoint.verificationSessionCreation = { executionKey, generation, status: "started", at: iso(this.now()) };
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    });
+    let session;
+    try {
+      session = await this.engine.createSession({
+        title: `Verify: ${task.title}`.slice(0, 200),
+        model: task.model ?? this.defaultModel,
+        agent: task.agent,
+        projectId: task.projectId,
+        signal: controller.signal,
+        timeoutMs: task.stepTimeoutMs,
+      });
+      if (!session?.id) throw new EngineError("创建验收会话失败：引擎未返回 session id");
+    } catch (error) {
+      this._mutate(task.id, (current) => {
+        current.checkpoint.verificationSessionCreation = {
+          ...current.checkpoint.verificationSessionCreation,
+          status: "unknown",
+          error: errorRecord(error),
+          updatedAt: iso(this.now()),
+        };
+        current.checkpoint = checkpointFromTask(current, { at: this.now() });
+        return current;
+      });
+      if (controller.signal.aborted || error?.name === "AbortError") throw error;
+      throw new RuntimeError("EXECUTION_OUTCOME_UNKNOWN", "验收会话创建结果不确定，不能自动重复创建", {
+        status: 409,
+        details: { executionKey, cause: errorRecord(error) },
+      });
+    }
+    this.taskBySession.set(session.id, task.id);
+    this._mutate(task.id, (current) => {
+      current.checkpoint.verificationSessionId = session.id;
+      current.checkpoint.verificationSessionCreation = {
+        ...current.checkpoint.verificationSessionCreation,
+        status: "succeeded",
+        sessionId: session.id,
+        updatedAt: iso(this.now()),
+      };
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    });
+    return session.id;
+  }
+
+  async _verifyOrReplan(task, controller) {
+    const criteria = task.acceptanceCriteria ?? [];
+    if (!criteria.length) {
+      return this._mutate(task.id, (current) => transitionTask(current, "succeeded", { at: this.now() }), "task.succeeded");
+    }
+
+    const attempt = (task.checkpoint.verification?.attempt ?? 0) + 1;
+    this._mutate(task.id, (current) => {
+      current.budget.usage = this.budgetManager.reserveStep(current, this.now());
+      current.checkpoint.verification = { status: "running", attempt, at: iso(this.now()) };
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    }, "task.verification.started");
+
+    const results = task.plan.steps
+      .filter((step) => step.status === "succeeded" || step.status === "skipped")
+      .map((step) => `## ${step.id}: ${step.title}\n${typeof step.result === "string" ? step.result : JSON.stringify(step.result ?? "")}`)
+      .join("\n\n");
+    const excerpt = results.length > 120_000 ? `${results.slice(0, 120_000)}\n[results truncated]` : results;
+    const prompt = [
+      "Verify whether the autonomous task goal and acceptance criteria are satisfied.",
+      "Return only JSON:",
+      '{"passed":true|false,"issues":["..."],"evidence":["observed tool output"],"checks":[{"criterion":"exact acceptance criterion","passed":true,"evidence":"specific proof","toolCallIds":["call-id-from-this-verification"]}],"summary":"..."}',
+      `Goal: ${task.goal}`,
+      `Acceptance criteria:\n${criteria.map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
+      `Completed step results:\n${excerpt || "(none)"}`,
+      "Use read-only tools to inspect relevant artifacts when possible. Be strict. passed=true only when every criterion has concrete evidence.",
+    ].join("\n\n");
+    const verificationSessionId = await this._ensureVerificationSession(task, controller);
+    const beforeMessages = await this.engine.getSessionMessages(verificationSessionId, {
+      projectId: task.projectId,
+      signal: controller.signal,
+      timeoutMs: task.stepTimeoutMs,
+    });
+    const beforeEvidence = sessionEvidenceKeys(beforeMessages);
+    const result = await this._send(
+      task,
+      { id: "verification", attempts: 0, readOnly: true },
+      prompt,
+      controller,
+      "verification",
+      verificationSessionId,
+      "You are an independent read-only verifier. Do not trust the executor's self-report; inspect evidence and fail closed when proof is missing.",
+    );
+    const messages = await this.engine.getSessionMessages(verificationSessionId, {
+      projectId: task.projectId,
+      signal: controller.signal,
+      timeoutMs: task.stepTimeoutMs,
+    });
+    const toolEvidence = verificationToolEvidence(newVerificationMessages(messages, beforeEvidence));
+    const verification = parseVerification(result?.text, criteria);
+    const validToolIds = new Set(toolEvidence.map((item) => item.id).filter(Boolean));
+    const invalidChecks = verification.checks.filter((check) => check.passed && (
+      !check.toolCallIds.length || check.toolCallIds.some((id) => !validToolIds.has(id))
+    ));
+    if (verification.passed && (!toolEvidence.length || invalidChecks.length)) {
+      verification.passed = false;
+      verification.issues.push("验收证据没有绑定到本次验收新增的只读工具调用");
+      verification.checks = verification.checks.map((check) => ({
+        ...check,
+        passed: check.passed && check.toolCallIds.length > 0 && check.toolCallIds.every((id) => validToolIds.has(id)),
+      }));
+    }
+    verification.toolEvidence = toolEvidence;
+    const verified = this._mutate(task.id, (current) => {
+      current.checkpoint.verification = {
+        ...verification,
+        status: verification.passed ? "passed" : "failed",
+        attempt,
+        at: iso(this.now()),
+      };
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    }, verification.passed ? "task.verification.succeeded" : "task.verification.failed");
+
+    if (verification.passed) {
+      return this._mutate(task.id, (current) => transitionTask(current, "succeeded", { at: this.now() }), "task.succeeded");
+    }
+    if ((verified.checkpoint.replanCount ?? 0) >= (verified.maxReplans ?? 1)) {
+      return this._failTask(task.id, new RuntimeError("ACCEPTANCE_FAILED", "任务未通过验收，且重规划次数已用尽", {
+        status: 422,
+        details: { issues: verification.issues, summary: verification.summary },
+      }));
+    }
+    return this._replan(verified, verification, controller);
+  }
+
+  async _replan(task, verification, controller) {
+    this._mutate(task.id, (current) => {
+      current.budget.usage = this.budgetManager.reserveStep(current, this.now());
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    });
+    const completed = task.plan.steps
+      .filter((step) => step.status === "succeeded" || step.status === "skipped")
+      .map((step) => ({ id: step.id, title: step.title, result: step.result }))
+      .slice(-50);
+    const prompt = [
+      "Revise the autonomous task plan after acceptance failed.",
+      "Return only JSON with corrective steps that still need to run:",
+      '{"steps":[{"id":"new-unique-id","title":"...","instructions":"...","dependsOn":[],"retry":{"maxAttempts":1,"backoffMs":250}}]}',
+      "Do not repeat already successful steps. New step ids must be unique and may depend on existing successful step ids.",
+      `Goal: ${task.goal}`,
+      `Acceptance criteria:\n${(task.acceptanceCriteria ?? []).map((item, index) => `${index + 1}. ${item}`).join("\n")}`,
+      `Verification issues:\n${verification.issues.join("\n") || verification.summary}`,
+      `Completed steps:\n${JSON.stringify(completed).slice(0, 80_000)}`,
+    ].join("\n\n");
+    const result = await this._send(
+      task,
+      { id: "replan", attempts: 0, readOnly: true },
+      prompt,
+      controller,
+      "replan",
+      task.checkpoint.verificationSessionId,
+      "You are a read-only planner. Produce only corrective steps; do not execute tools or modify files.",
+    );
+    const combined = parsePlan(result?.text, task.plan.steps);
+    const corrective = { ...combined, steps: combined.steps.slice(task.plan.steps.length) };
+    return this._mutate(task.id, (current) => {
+      current.plan = revisePlan(current.plan, [...current.plan.steps, ...corrective.steps], {
+        reason: `acceptance failed: ${verification.summary || verification.issues.join("; ")}`,
+        at: this.now(),
+      });
+      current.checkpoint.replanCount = (current.checkpoint.replanCount ?? 0) + 1;
+      current.checkpoint.verification = {
+        ...current.checkpoint.verification,
+        status: "replanning",
+        at: iso(this.now()),
+      };
+      current.checkpoint = checkpointFromTask(current, { at: this.now() });
+      return current;
+    }, "plan.revised");
+  }
+
   async _loop(taskId, controller, recovering) {
     let task = this.store.get(taskId);
     if (!task || !RUNNABLE_STATUSES.has(task.status)) return task;
@@ -781,7 +1095,10 @@ class TaskRunner extends EventEmitter {
       task = this.store.get(taskId);
       if (task.status !== "running" || controller.signal.aborted) return task;
       if (task.plan.steps.every((step) => step.status === "succeeded" || step.status === "skipped")) {
-        return this._mutate(taskId, (current) => transitionTask(current, "succeeded", { at: this.now() }), "task.succeeded");
+        const verified = await this._verifyOrReplan(task, controller);
+        if (verified.status !== "running") return verified;
+        task = verified;
+        continue;
       }
       const ready = readySteps(task);
       if (!ready.length) {
@@ -799,7 +1116,7 @@ class TaskRunner extends EventEmitter {
     if (this.runs.has(task.id)) {
       const active = this.runs.get(task.id);
       if (active.controller.signal.aborted) {
-        return active.promise.catch(() => undefined).then(() => this.run(task.id, options));
+        return active.promise.catch(() => undefined).then(() => this._scheduleRun(task.id, options));
       }
       return active.promise;
     }
@@ -841,8 +1158,10 @@ class TaskRunner extends EventEmitter {
       .finally(() => {
         if (run.durationTimer) clearTimeout(run.durationTimer);
         this.runs.delete(task.id);
-        const sessionId = this.store.get(task.id)?.sessionId;
-        if (sessionId && this.taskBySession.get(sessionId) === task.id) this.taskBySession.delete(sessionId);
+        const current = this.store.get(task.id);
+        for (const sessionId of [current?.sessionId, current?.checkpoint?.verificationSessionId]) {
+          if (sessionId && this.taskBySession.get(sessionId) === task.id) this.taskBySession.delete(sessionId);
+        }
       });
     this.runs.set(task.id, run);
     return run.promise;
@@ -853,48 +1172,65 @@ class TaskRunner extends EventEmitter {
     if (!task) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${taskId}`, { status: 404 });
     if (["succeeded", "failed", "cancelled", "paused"].includes(task.status)) return task;
     const step = this._interruptedStep(task);
+    const requiresRecoveryConfirmation = Boolean(step && !canRepeatSideEffects(step));
     const paused = this._mutate(taskId, (current) => {
       const next = transitionTask(current, "paused", { at: this.now() });
       next.resumeStatus = task.status;
       next.budget.usage = this.budgetManager.pause(next, this.now());
       if (step) {
         const index = next.plan.steps.findIndex((item) => item.id === step.id);
-        next.plan.steps[index] = transitionStep(next.plan.steps[index], "pending");
-        next.plan.steps[index].attempts = canRepeatSideEffects(step)
-          ? Math.max(0, step.attempts - 1)
-          : step.attempts;
+        if (requiresRecoveryConfirmation) {
+          if (next.plan.steps[index].status === "running") {
+            next.plan.steps[index] = transitionStep(next.plan.steps[index], "waiting_permission");
+          }
+          next.checkpoint.recoveryConfirmation = {
+            stepId: step.id,
+            reason: "paused_interrupted_step",
+            requestedAt: iso(this.now()),
+          };
+        } else {
+          next.plan.steps[index] = transitionStep(next.plan.steps[index], "pending");
+          next.plan.steps[index].attempts = Math.max(0, step.attempts - 1);
+        }
         next.checkpoint.pauseInterrupted = true;
       }
-      next.checkpoint.pendingStepId = null;
+      next.checkpoint.pendingStepId = step?.id ?? null;
       next.checkpoint = checkpointFromTask(next, { at: this.now() });
       return next;
-    }, "task.paused");
+    }, requiresRecoveryConfirmation ? "recovery.required" : "task.paused");
     if (this.runs.get(taskId)?.durationTimer) clearTimeout(this.runs.get(taskId).durationTimer);
     this.runs.get(taskId)?.controller.abort();
-    if (task.sessionId) {
-      await Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((error) => {
-        this.logger.warn("engine.pause_abort_failed", { taskId, error: error.message });
-      });
-    }
+    await this._abortSessions(task);
     return paused;
+  }
+
+  _scheduleRun(taskId, options = {}) {
+    return this.schedule ? this.schedule(taskId, options) : this.run(taskId, options);
   }
 
   async resume(taskId, { confirmRecovery = false } = {}) {
     const task = this.store.get(taskId);
     if (!task) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${taskId}`, { status: 404 });
-    if (task.status === "waiting_permission" && task.checkpoint.recoveryConfirmation) {
+    if (["waiting_permission", "paused"].includes(task.status) && task.checkpoint.recoveryConfirmation) {
       if (!confirmRecovery) throw new RecoveryConfirmationError(task.checkpoint.recoveryConfirmation.stepId);
-      this._mutate(taskId, (current) => {
+      const resumed = this._mutate(taskId, (current) => {
         const stepId = current.checkpoint.recoveryConfirmation.stepId;
         const index = current.plan.steps.findIndex((item) => item.id === stepId);
         current.plan.steps[index] = transitionStep(current.plan.steps[index], "pending");
+        if (current.status === "waiting_permission") {
+          const queued = transitionTask(current, "queued", { at: this.now() });
+          Object.assign(current, queued);
+        }
         current.checkpoint.recoveryConfirmation = null;
-        current.status = "running";
+        current.checkpoint.pendingStepId = null;
+        current.checkpoint.pauseInterrupted = false;
+        current.budget.usage = this.budgetManager.resume(current, this.now());
+        current.status = "queued";
         delete current.resumeStatus;
         current.error = null;
         return current;
       });
-      return this.run(taskId, { confirmRecovery: true });
+      return this._scheduleRun(resumed.id, { confirmRecovery: true });
     }
     if (task.status !== "paused") return task;
     const resumed = this._mutate(taskId, (current) => {
@@ -903,7 +1239,7 @@ class TaskRunner extends EventEmitter {
       next.error = null;
       return next;
     }, "task.resumed");
-    return this.run(resumed.id);
+    return this._scheduleRun(resumed.id);
   }
 
   async cancel(taskId) {
@@ -927,11 +1263,7 @@ class TaskRunner extends EventEmitter {
     }, "task.cancelled");
     if (this.runs.get(taskId)?.durationTimer) clearTimeout(this.runs.get(taskId).durationTimer);
     this.runs.get(taskId)?.controller.abort();
-    if (task.sessionId) {
-      await Promise.resolve(this.engine.abortSession(task.sessionId, { projectId: task.projectId })).catch((error) => {
-        this.logger.warn("engine.cancel_abort_failed", { taskId, error: error.message });
-      });
-    }
+    await this._abortSessions(task);
     return cancelled;
   }
 
@@ -947,12 +1279,12 @@ class TaskRunner extends EventEmitter {
     if (task.checkpoint.pendingPermission?.id && task.checkpoint.pendingPermission.id !== permissionId) {
       throw new RuntimeError("PERMISSION_MISMATCH", "回复的不是当前待处理权限", { status: 409 });
     }
-    await this.engine.replyPermission(task.sessionId, permissionId, response, {
+    await this.engine.replyPermission(task.checkpoint.permissionSessionId ?? task.sessionId, permissionId, response, {
       projectId: task.projectId,
       taskPermission: true,
     });
     const { task: replied, changed } = this._completePermissionReply(taskId, permissionId);
-    return !this.runs.has(taskId) && changed ? this.run(taskId) : replied;
+    return !this.runs.has(taskId) && changed ? this._scheduleRun(taskId) : replied;
   }
 
   _compensationTarget(taskId, stepId) {
@@ -1050,15 +1382,30 @@ class TaskRunner extends EventEmitter {
     }, "checkpoint.saved", { defer: true });
   }
 
-  close() {
+  async close() {
     this.engine.off?.("event", this.onEngineEvent);
     this.engine.off?.("usage", this.onUsage);
-    for (const run of this.runs.values()) {
+    const runs = [...this.runs.entries()];
+    for (const [, run] of runs) {
       if (run.durationTimer) clearTimeout(run.durationTimer);
       run.controller.abort();
+    }
+    await Promise.allSettled(runs.map(([, run]) => run.promise));
+    for (const [taskId] of runs) {
+      const current = this.store.get(taskId);
+      if (!current || !ACTIVE_STATUSES.has(current.status)) continue;
+      this._mutate(current.id, (task) => {
+        if (!ACTIVE_STATUSES.has(task.status)) return task;
+        const paused = transitionTask(task, "paused", { at: this.now() });
+        paused.resumeStatus = "running";
+        paused.checkpoint.pauseInterrupted = Boolean(this._interruptedStep(task));
+        paused.budget.usage = this.budgetManager.pause(paused, this.now());
+        paused.checkpoint = checkpointFromTask(paused, { at: this.now() });
+        return paused;
+      }, "task.paused");
     }
     this.removeAllListeners();
   }
 }
 
-module.exports = { TaskRunner, parsePlan };
+module.exports = { TaskRunner, parsePlan, parseVerification };

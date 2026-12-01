@@ -31,14 +31,12 @@ const TEXT_EXT = new Set([
 ]);
 const MARKDOWN_EXT = new Set([".md", ".markdown", ".mdx"]);
 const CSV_EXT = new Set([".csv", ".tsv"]);
-const SHEET_EXT = new Set([".xlsx", ".xls", ".xlsm", ".ods"]);
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"]);
 
 const PREVIEWABLE_EXT = new Set([
   ...TEXT_EXT,
   ...MARKDOWN_EXT,
   ...CSV_EXT,
-  ...SHEET_EXT,
   ...IMAGE_EXT,
   ".pdf",
   ".docx",
@@ -76,7 +74,6 @@ function kindOf(file) {
   const ext = path.extname(file).toLowerCase();
   if (MARKDOWN_EXT.has(ext)) return "markdown";
   if (CSV_EXT.has(ext)) return "csv";
-  if (SHEET_EXT.has(ext)) return "sheet";
   if (ext === ".docx") return "docx";
   if (ext === ".pdf") return "pdf";
   if (IMAGE_EXT.has(ext)) return "image";
@@ -160,6 +157,7 @@ function registerPreviewToken(root, relativePath) {
   const token = crypto.randomUUID();
   previewTokens.set(token, {
     file,
+    root: path.resolve(root),
     mime: mimeOf(file),
     expiresAt: Date.now() + TOKEN_TTL_MS,
   });
@@ -194,24 +192,6 @@ async function readText(file, maxBytes) {
   } finally {
     await handle.close();
   }
-}
-
-async function readSheet(file) {
-  const XLSX = require("xlsx");
-  const workbook = XLSX.readFile(file, { cellDates: false, sheetRows: 2000 });
-  const sheets = workbook.SheetNames.slice(0, 8).map((name) => {
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
-      header: 1,
-      raw: false,
-      defval: "",
-      blankrows: false,
-    });
-    return {
-      name,
-      rows: rows.slice(0, 500).map((row) => row.map((cell) => String(cell ?? ""))),
-    };
-  });
-  return { sheets, truncated: workbook.SheetNames.length > 8 };
 }
 
 async function readDocx(file) {
@@ -250,10 +230,6 @@ async function openFile(root, relativePath, { maxTextBytes = TEXT_LIMIT_BYTES, p
     const { text, truncated } = await readText(file, maxTextBytes);
     return { ...base, text, truncated };
   }
-  if (kind === "sheet") {
-    const { sheets, truncated } = await readSheet(file);
-    return { ...base, sheets, truncated };
-  }
   if (kind === "docx") {
     const { html } = await readDocx(file);
     return { ...base, html };
@@ -262,8 +238,9 @@ async function openFile(root, relativePath, { maxTextBytes = TEXT_LIMIT_BYTES, p
 }
 
 /** 供 preview:// 协议使用的原始流读取，支持 Range */
-async function openReadStream(file, rangeHeader) {
-  const stat = await fsp.stat(file);
+async function openReadStream(file, rangeHeader, root = null) {
+  const resolved = root ? assertNoSymlinks(root, file) : file;
+  const stat = await fsp.stat(resolved);
   const size = stat.size;
   const headers = {
     "Content-Type": mimeOf(file),
@@ -276,7 +253,7 @@ async function openReadStream(file, rangeHeader) {
     return {
       status: 200,
       headers: { ...headers, "Content-Length": String(size) },
-      stream: fs.createReadStream(file),
+      stream: fs.createReadStream(resolved),
     };
   }
 
@@ -299,7 +276,7 @@ async function openReadStream(file, rangeHeader) {
         "Content-Length": String(end - start + 1),
         "Content-Range": `bytes ${start}-${end}/${size}`,
       },
-      stream: fs.createReadStream(file, { start, end }),
+      stream: fs.createReadStream(resolved, { start, end }),
     };
   }
   const start = match[1] ? Number(match[1]) : 0;

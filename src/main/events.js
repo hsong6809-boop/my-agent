@@ -193,37 +193,39 @@ class EventStream {
         while ((boundary = /\r\n\r\n|\r\n\n|\n\r\n|\n\n|\r\r/.exec(buffer))) {
           const chunk = buffer.slice(0, boundary.index);
           buffer = buffer.slice(boundary.index + boundary[0].length);
-          this.#handleChunk(chunk, runId);
+          const eventBytes = Buffer.byteLength(chunk, "utf8");
+          if (eventBytes > this.maxEventBytes) this.#dropOversizedEvent(eventBytes);
+          else this.#handleChunk(chunk, runId);
         }
-        if (buffer.length > this.maxEventBytes) {
-          // 单条事件过大（apply_patch 带文件全文时常见）。
-          // 丢掉这一段而不是断流：断流会让后续所有事件延迟到重连后才到。
-          // 但丢事件意味着状态可能失真（比如错过 session.status），
-          // 所以置降级标记，由上层重拉一次快照自愈。
-          this.logger.warn("SSE event exceeded limit; dropping oversized fragment", {
-            event: "sse.event_too_large",
-            projectId: this.projectId,
-            status: 413,
-            detail: `${buffer.length} > ${this.maxEventBytes}`,
-          });
+        if (Buffer.byteLength(buffer, "utf8") > this.maxEventBytes) {
+          this.#dropOversizedEvent(Buffer.byteLength(buffer, "utf8"));
           buffer = "";
-          if (!this.degraded) {
-            this.degraded = true;
-            this.onEvent?.({ type: "engine.degraded", properties: { projectId: this.projectId, reason: "oversized-event" } }, {
-              sequence: ++this.sequence,
-              id: `local:degraded:${this.sequence}`,
-              sseId: null,
-              event: "degraded",
-              retry: null,
-              data: null,
-            });
-          }
         }
       }
       if (buffer.trim()) this.#handleChunk(buffer, runId);
     } finally {
       reader.releaseLock?.();
     }
+  }
+
+  #dropOversizedEvent(size) {
+    this.logger.warn("SSE event exceeded limit; dropping oversized fragment", {
+      event: "sse.event_too_large",
+      projectId: this.projectId,
+      status: 413,
+      detail: `${size} > ${this.maxEventBytes}`,
+    });
+    if (this.degraded) return;
+    this.degraded = true;
+    const sequence = ++this.sequence;
+    this.onEvent?.({ type: "engine.degraded", properties: { projectId: this.projectId, reason: "oversized-event" } }, {
+      sequence,
+      id: `local:degraded:${sequence}`,
+      sseId: null,
+      event: "degraded",
+      retry: null,
+      data: null,
+    });
   }
 
   #handleChunk(chunk, runId) {

@@ -265,7 +265,7 @@ export interface CommandDefinition {
 
 /* ---------- 右栏文件预览 ---------- */
 
-export type PreviewKind = "text" | "markdown" | "csv" | "sheet" | "docx" | "pdf" | "image";
+export type PreviewKind = "text" | "markdown" | "csv" | "docx" | "pdf" | "image";
 
 export interface RecentFile {
   /** 相对项目根的 POSIX 路径 */
@@ -274,11 +274,6 @@ export interface RecentFile {
   ext: string;
   size: number;
   mtime: number;
-}
-
-export interface SheetData {
-  name: string;
-  rows: string[][];
 }
 
 export interface OpenedFile {
@@ -292,6 +287,5 @@ export interface OpenedFile {
   previewUrl: string | null;
   text?: string;
   truncated?: boolean;
-  sheets?: SheetData[];
   html?: string;
 }

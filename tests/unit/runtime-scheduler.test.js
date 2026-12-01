@@ -144,6 +144,15 @@ describe("Scheduler", () => {
     expect(store.list()).toHaveLength(1);
     runner.gates[0].resolve();
     await runner.gates[0].promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    now = Date.parse("2026-01-02T09:00:00Z");
+    scheduler._tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.list()).toHaveLength(2);
+    expect(runner.calls).toHaveLength(2);
+    expect(store.list().map((task) => task.trigger.triggerKey)).toContain(`${schedule.id}:cron:2026-01-02T09:00:00.000Z`);
+    runner.gates[1].resolve();
+    await runner.gates[1].promise;
     await scheduler.stop({ drain: true });
 
     const restarted = new Scheduler({
@@ -155,8 +164,9 @@ describe("Scheduler", () => {
     });
     restarted.start();
     restarted._tick();
-    expect(store.list()).toHaveLength(1);
-    expect(restarted.list()[0].nextRunAt).toBe("2026-01-02T09:00:00.000Z");
+    expect(store.list()).toHaveLength(2);
+    expect(restarted.list()[0].nextRunAt).toBe("2026-01-03T09:00:00.000Z");
+    expect(restarted.runner.calls).toHaveLength(2);
     await restarted.stop();
   });
 

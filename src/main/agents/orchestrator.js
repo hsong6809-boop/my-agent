@@ -6,6 +6,7 @@ const { emptyUsage, normalizeUsage } = require("./subagent-store");
 
 const CONTEXT_SCOPES = new Set(["task", "project", "agent"]);
 const ACTIVE_STATUSES = new Set(["queued", "creating", "running", "waiting_permission"]);
+const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 const TASK_STATUS_MAP = Object.freeze({
   queued: "queued",
   planning: "creating",
@@ -306,8 +307,13 @@ class Orchestrator extends EventEmitter {
         details: { limit },
       });
     }
+    const childBudget = this._childBudget(parent, timeoutMs, active);
     const record = this.subagentStore.create({
       projectId: parent.projectId,
+      budgetReservation: {
+        maxTokens: childBudget.maxTokens,
+        maxCostUsd: childBudget.maxCostUsd,
+      },
       ownerId: identity.ownerId,
       tenantId: identity.tenantId,
       parentTaskId: parent.id,
@@ -321,7 +327,7 @@ class Orchestrator extends EventEmitter {
       status: "queued",
     });
     this._emit("subagent.created", record);
-    const launch = this._launch(record, { input, parent, agent, context, timeoutMs })
+    const launch = this._launch(record, { input, parent, agent, context, timeoutMs, childBudget })
       .catch((error) => {
         this.logger.error("subagent launch failed", { subagentId: record.id, error: error.message });
       })
@@ -356,7 +362,7 @@ class Orchestrator extends EventEmitter {
     return record;
   }
 
-  async _launch(record, { input, parent, agent, context, timeoutMs }) {
+  async _launch(record, { input, parent, agent, context, timeoutMs, childBudget }) {
     let childTask;
     try {
       const model = normalizeModel(input.model ?? agent.model ?? parent.model);
@@ -369,7 +375,7 @@ class Orchestrator extends EventEmitter {
         model,
         status: "queued",
         stepTimeoutMs: timeoutMs,
-        budget: this._childBudget(parent, timeoutMs),
+        budget: childBudget,
         trigger: { type: "subagent", parentTaskId: parent.id, parentSessionId: record.parentSessionId, subagentId: record.id },
         plan: {
           steps: [{
@@ -473,13 +479,23 @@ class Orchestrator extends EventEmitter {
     return result;
   }
 
-  _childBudget(parent, timeoutMs) {
+  _childBudget(parent, timeoutMs, activeSiblings = 0) {
     const budget = { ...clone(parent.budget), usage: undefined, maxDurationMs: timeoutMs };
     const own = normalizeUsage(parent.budget?.usage);
-    const children = sumUsage(this._descendants(parent.id));
-    const spentTokens = own.inputTokens + own.outputTokens + children.inputTokens + children.outputTokens;
+    const descendants = this._descendants(parent.id);
+    const children = sumUsage(descendants);
+    const reserved = descendants.reduce((total, item) => {
+      const childTask = item.childTaskId ? this.store.get(item.childTaskId) : null;
+      if (childTask && TERMINAL_STATUSES.has(childTask.status)) return total;
+      const childUsage = normalizeUsage(childTask?.budget?.usage ?? item.usage);
+      const spentTokens = childUsage.inputTokens + childUsage.outputTokens;
+      total.tokens += Math.max(0, (Number(item.budgetReservation?.maxTokens) || 0) - spentTokens);
+      total.costUsd += Math.max(0, (Number(item.budgetReservation?.maxCostUsd) || 0) - childUsage.costUsd);
+      return total;
+    }, { tokens: 0, costUsd: 0 });
+    const spentTokens = own.inputTokens + own.outputTokens + children.inputTokens + children.outputTokens + reserved.tokens;
     const tokenLimit = Number(parent.budget?.maxTokens);
-    if (Number.isFinite(tokenLimit) && tokenLimit > 0) {
+    if (Number.isFinite(tokenLimit) && tokenLimit >= 0) {
       const remaining = tokenLimit - spentTokens;
       if (remaining <= 0) {
         throw new RuntimeError("BUDGET_EXCEEDED", "父任务 token 预算已耗尽，无法继续委派子 Agent", {
@@ -490,8 +506,8 @@ class Orchestrator extends EventEmitter {
       budget.maxTokens = remaining;
     }
     const costLimit = Number(parent.budget?.maxCostUsd);
-    if (Number.isFinite(costLimit) && costLimit > 0) {
-      const spentCost = own.costUsd + children.costUsd;
+    if (Number.isFinite(costLimit) && costLimit >= 0) {
+      const spentCost = own.costUsd + children.costUsd + reserved.costUsd;
       const remaining = costLimit - spentCost;
       if (remaining <= 0) {
         throw new RuntimeError("BUDGET_EXCEEDED", "父任务成本预算已耗尽，无法继续委派子 Agent", {
@@ -501,6 +517,9 @@ class Orchestrator extends EventEmitter {
       }
       budget.maxCostUsd = remaining;
     }
+    const availableSlots = Math.max(1, (parent.budget?.maxSubagentConcurrency ?? 2) - activeSiblings);
+    if (Number.isFinite(tokenLimit) && tokenLimit >= 0) budget.maxTokens = Math.floor((Number(budget.maxTokens) || 0) / availableSlots);
+    if (Number.isFinite(costLimit) && costLimit >= 0) budget.maxCostUsd = (Number(budget.maxCostUsd) || 0) / availableSlots;
     return budget;
   }
 
@@ -618,6 +637,9 @@ class Orchestrator extends EventEmitter {
       })
       : clone(record.context);
     const timeoutMs = options.timeoutMs ?? parent.stepTimeoutMs ?? parent.budget?.maxDurationMs;
+    const activeSiblings = this.subagentStore.list({ parentTaskId: parent.id, projectId: parent.projectId })
+      .filter((item) => item.id !== id && ACTIVE_STATUSES.has(item.status)).length;
+    const childBudget = this._childBudget(parent, timeoutMs, activeSiblings);
     let next;
     try {
       next = this.subagentStore.update(id, (current) => ({
@@ -649,6 +671,10 @@ class Orchestrator extends EventEmitter {
       if (error.code === "SUBAGENT_STATUS_CONFLICT") throw error;
       throw error;
     }
+    next = this.subagentStore.update(id, (current) => ({
+      ...current,
+      budgetReservation: { maxTokens: childBudget.maxTokens, maxCostUsd: childBudget.maxCostUsd },
+    }));
     this._emit("subagent.retried", next);
     return this._launch(next, {
       input: { ...options, model: options.model ?? agent.model ?? parent.model, title: options.title },
@@ -656,6 +682,7 @@ class Orchestrator extends EventEmitter {
       agent,
       context,
       timeoutMs,
+      childBudget,
     });
   }
 

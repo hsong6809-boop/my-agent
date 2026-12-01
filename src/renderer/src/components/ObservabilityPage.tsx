@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { Activity, Gauge, Server, Wallet } from "lucide-react";
 import type { MetricsSnapshot } from "@/lib/runtime-types";
+import { useRuntime } from "@/store/runtime-store";
 
 export function ObservabilityPage() {
   const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const tasksById = useRuntime((state) => state.tasks);
+  const tasks = Object.values(tasksById).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
 
   useEffect(() => {
     const load = () => window.agent.getMetrics().then(setMetrics).catch((err) => setError(err instanceof Error ? err.message : String(err)));
@@ -36,6 +39,20 @@ export function ObservabilityPage() {
             </div>
           </>
         )}
+
+        <div className="mt-5 overflow-hidden rounded-xl border border-border">
+          <div className="border-b border-border px-4 py-3 text-[13px] font-medium">最近任务</div>
+          {tasks.map((task) => (
+            <div key={task.id} className="flex items-center gap-3 border-b border-border px-4 py-2.5 text-[12px] last:border-b-0">
+              <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
+              <span className="shrink-0 text-muted-foreground">{task.status}</span>
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{task.plan.filter((step) => step.status === "completed" || step.status === "skipped").length}/{task.plan.length} 步</span>
+              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">${task.usage.cost.toFixed(3)}</span>
+              <span className="w-20 shrink-0 text-right font-mono text-[11px] text-muted-foreground">{Math.round(task.usage.durationMs / 1000)}s</span>
+            </div>
+          ))}
+          {tasks.length === 0 && <div className="px-4 py-8 text-center text-[12px] text-muted-foreground">暂无任务记录</div>}
+        </div>
       </div>
     </div>
   );

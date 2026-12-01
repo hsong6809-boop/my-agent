@@ -155,6 +155,8 @@ object Https {
                     .add(host, certificatePin(fingerprintBase64Url))
                     .build(),
             )
+            .followRedirects(false)
+            .followSslRedirects(false)
             .hostnameVerifier { _, session ->
                 // 指纹已唯一确定对端身份；这里仍要求握手出示了有效证书对
                 session.peerCertificates?.isNotEmpty() == true

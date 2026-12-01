@@ -2,6 +2,7 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 const { Readable } = require("stream");
 const { protocol, net } = require("electron");
+const { resolveAppAssetPath } = require("./app-asset-path");
 
 const SCHEME = "app";
 const HOST = "bundle";
@@ -31,12 +32,9 @@ function registerAppProtocol() {
 function installAppProtocol() {
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url);
-    const relative = decodeURIComponent(url.pathname);
-    const target = path.join(DIST_DIR, relative === "/" ? "index.html" : relative);
-    // 挡住 ../ 越界读取
-    if (!target.startsWith(DIST_DIR)) {
-      return new Response("forbidden", { status: 403 });
-    }
+    if (url.hostname !== HOST) return new Response("not found", { status: 404 });
+    const target = resolveAppAssetPath(DIST_DIR, url.pathname);
+    if (!target) return new Response("forbidden", { status: 403 });
     return net.fetch(pathToFileURL(target).toString());
   });
 }
@@ -62,6 +60,7 @@ function installPreviewProtocol(getFiles) {
       const { status, headers, stream } = await files.openReadStream(
         entry.file,
         request.headers.get("range"),
+        entry.root,
       );
       if (!stream) {
         return new Response(null, { status, headers });

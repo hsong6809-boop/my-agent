@@ -240,6 +240,28 @@ function checkpointFromTask(task, { at = new Date(), ...patch } = {}) {
   });
 }
 
+/** @param {unknown} value @returns {string[]} */
+function normalizeAcceptanceCriteria(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20) {
+    throw new RuntimeError("INVALID_TASK", "acceptanceCriteria 必须是最多 20 项的数组", { status: 400 });
+  }
+  return value.map((item, index) => {
+    if (typeof item !== "string" || !item.trim() || item.length > 2000 || /[\r\n\0]/.test(item)) {
+      throw new RuntimeError("INVALID_TASK", `acceptanceCriteria[${index}] 必须是非空单行字符串`, { status: 400 });
+    }
+    return item.trim();
+  });
+}
+
+function normalizeMaxReplans(value) {
+  if (value === undefined) return 1;
+  if (!Number.isSafeInteger(value) || value < 0 || value > 3) {
+    throw new RuntimeError("INVALID_TASK", "maxReplans 必须是 0–3 的整数", { status: 400 });
+  }
+  return value;
+}
+
 /** @param {Record<string, *>} [input] @returns {Record<string, *>} */
 function createTask(input = {}) {
   if (!input || typeof input !== "object") {
@@ -272,6 +294,8 @@ function createTask(input = {}) {
     projectId: input.projectId,
     title: String(input.title ?? input.goal.slice(0, 80)),
     goal: input.goal,
+    acceptanceCriteria: normalizeAcceptanceCriteria(input.acceptanceCriteria),
+    maxReplans: normalizeMaxReplans(input.maxReplans),
     status,
     sessionId: input.sessionId ?? null,
     plan,
@@ -321,6 +345,8 @@ module.exports = {
   DEFAULT_BUDGET,
   clone,
   iso,
+  normalizeAcceptanceCriteria,
+  normalizeMaxReplans,
   createTask,
   validateTask,
   serializeTask,

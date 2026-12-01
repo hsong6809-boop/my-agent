@@ -58,6 +58,36 @@ describe("reliability versioned atomic config", () => {
     expect(JSON.parse(fs.readFileSync(file, "utf8")).version).toBe(999);
   });
 
+  it("encrypts remote tokens at rest and migrates legacy plaintext tokens", () => {
+    const safeStorage = {
+      isEncryptionAvailable: () => true,
+      encryptString: (value) => Buffer.from(`enc:${value}`),
+      decryptString: (value) => value.toString().slice(4),
+    };
+    const file = path.join(tempDir(), "config.json");
+    const store = new ConfigStore(file, { safeStorage });
+    store.update({ remoteAccess: { token: "access-secret-value", approvalToken: "approval-secret-value" } });
+    const raw = fs.readFileSync(file, "utf8");
+    expect(raw).not.toContain("access-secret-value");
+    expect(raw).not.toContain("approval-secret-value");
+    expect(store.read().remoteAccess).toMatchObject({ token: "access-secret-value", approvalToken: "approval-secret-value" });
+
+    const legacy = JSON.parse(raw);
+    legacy.remoteAccess.token = "legacy-access-secret";
+    fs.writeFileSync(file, JSON.stringify(legacy));
+    fs.writeFileSync(`${file}.bak.1`, JSON.stringify(legacy));
+    const migrated = new ConfigStore(file, { safeStorage });
+    expect(migrated.read().remoteAccess.token).toBe("legacy-access-secret");
+    expect(fs.readFileSync(file, "utf8")).not.toContain("legacy-access-secret");
+    expect(fs.readFileSync(`${file}.bak.1`, "utf8")).not.toContain("legacy-access-secret");
+  });
+
+  it("refuses to save remote credentials when platform encryption is unavailable", () => {
+    const file = path.join(tempDir(), "config.json");
+    const store = new ConfigStore(file, { safeStorage: { isEncryptionAvailable: () => false } });
+    expect(() => store.update({ remoteAccess: { token: "access-secret-value" } })).toThrowError(expect.objectContaining({ code: "CONFIG_SECRET_UNAVAILABLE" }));
+  });
+
   it("keeps the previous config readable when rename fails", () => {
     const file = path.join(tempDir(), "config.json");
     const store = new ConfigStore(file);

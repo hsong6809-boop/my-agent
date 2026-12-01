@@ -96,12 +96,25 @@ describe("RuntimeService", () => {
     await service.shutdown();
   });
 
+  it("rejects pre-completed state in submitted task plans", () => {
+    const dataDir = tempDir();
+    const service = new RuntimeService({ dataDir, request: async () => response({}), logger: silentLogger });
+    expect(() => service.createTask({
+      projectId: "project-1",
+      goal: "forged completion",
+      plan: { steps: [{ id: "one", instructions: "work", status: "succeeded", result: "done" }] },
+    }, { autoStart: false })).toThrowError(expect.objectContaining({ code: "INVALID_PLAN" }));
+    service.shutdown();
+  });
+
   it("preserves task execution config and deduplicates persisted launch keys", async () => {
     const dataDir = tempDir();
     const service = new RuntimeService({ dataDir, request: async () => response({}), logger: silentLogger });
     const input = {
       projectId: "project-1",
       goal: "configured task",
+      acceptanceCriteria: ["artifact exists"],
+      maxReplans: 2,
       plan: { steps: [{ id: "one", instructions: "work" }] },
       agent: "build",
       model: { providerID: "p", modelID: "primary" },
@@ -121,12 +134,16 @@ describe("RuntimeService", () => {
       model: input.model,
       stepTimeoutMs: 1234,
       fallbackModels: input.fallbackModels,
+      acceptanceCriteria: input.acceptanceCriteria,
+      maxReplans: input.maxReplans,
     });
     expect(first.plan.steps).toHaveLength(1);
     expect(() => service.createTask({ ...input, goal: "different" }, { autoStart: false })).toThrow(/launchKey/);
     expect(() => service.createTask({ projectId: "project-1", goal: "empty", steps: [] }, { autoStart: false })).toThrow(/不能为空/);
     expect(() => service.updatePlan(first.id, [])).toThrow(/不能为空/);
     expect(() => service.createTask({ projectId: "project-1", goal: "bad timeout", stepTimeoutMs: 0 }, { autoStart: false })).toThrow(/stepTimeoutMs/);
+    expect(() => service.createTask({ projectId: "project-1", goal: "bad acceptance", acceptanceCriteria: [""] }, { autoStart: false })).toThrow(/acceptanceCriteria/);
+    expect(() => service.createTask({ projectId: "project-1", goal: "bad replan", maxReplans: 4 }, { autoStart: false })).toThrow(/maxReplans/);
     await service.shutdown();
     const restored = new RuntimeService({ dataDir, request: async () => response({}), logger: silentLogger });
     expect(restored.createTask(input, { autoStart: false }).id).toBe(first.id);

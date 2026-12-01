@@ -1,20 +1,24 @@
+# 依赖与构建输出
 node_modules/
 dist/
 out/
-build/*
-!build/icon.ico
-!build/icon.png
 *.log
-.DS_Store
-Thumbs.db
-release*/
+*.tsbuildinfo
 coverage/
 test-results/
 playwright-report/
 sbom.json
-.worktrees/
 
-# 本地工具缓存与临时产物
+# electron-builder 资源（仅图标受版本控制）
+build/*
+!build/icon.ico
+!build/icon.png
+
+# 本地打包产物与临时目录
+release*/
+
+# Worktree 与本地工具缓存
+.worktrees/
 .mimocode/
 .playwright-mcp/
 .workbuddy/
@@ -24,6 +28,12 @@ composer-check.png
 pelican-car.svg
 scripts/_shot2.js
 /ui*.xml
+
+# IDE 与操作系统
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
 
 # 本地环境与密钥
 .env

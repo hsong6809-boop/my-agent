@@ -73,9 +73,9 @@ function escapeHtml(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&
 
 class RemoteGateway {
   /**
-   * @param {{ host?: string, port?: number, token?: string, allowApprovals?: boolean, approvalToken?: string, deviceStorePath?: string, taskService?: *, logger?: import("./lib/logger").LoggerLike, pairRateLimit?: { windowMs?: number, maxPerIp?: number, maxPerDevice?: number, maxGlobal?: number }, tls?: { key: string | Buffer, cert: string | Buffer }, apiExtensions?: Array<{ name?: string, match: (method: string, pathname: string) => boolean, handle: (req: import("http").IncomingMessage, res: import("http").ServerResponse, ctx: { url: URL }) => Promise<void> }> }} [options]
+   * @param {{ host?: string, port?: number, token?: string, allowApprovals?: boolean, approvalToken?: string, deviceStorePath?: string, taskService?: *, logger?: import("./lib/logger").LoggerLike, pairRateLimit?: { windowMs?: number, maxPerIp?: number, maxPerDevice?: number, maxGlobal?: number }, tls?: { key: string | Buffer, cert: string | Buffer }, onRevokeDevice?: (deviceId: string) => void, apiExtensions?: Array<{ name?: string, match: (method: string, pathname: string) => boolean, handle: (req: import("http").IncomingMessage, res: import("http").ServerResponse, ctx: { url: URL }) => Promise<void> }> }} [options]
    */
-  constructor({ host = "127.0.0.1", port = 0, token, allowApprovals = false, approvalToken, deviceStorePath, taskService, logger, pairRateLimit = {}, tls = null, apiExtensions } = {}) {
+  constructor({ host = "127.0.0.1", port = 0, token, allowApprovals = false, approvalToken, deviceStorePath, taskService, logger, pairRateLimit = {}, tls = null, apiExtensions, onRevokeDevice = null } = {}) {
     this.host = host;
     this.port = port;
     this.tls = tls;
@@ -91,6 +91,7 @@ class RemoteGateway {
     this.logger = logger;
     // 扩展路由（如手机端 /mobile/*）在主令牌校验之前接管自己的鉴权
     this.apiExtensions = Array.isArray(apiExtensions) ? apiExtensions : [];
+    this.onRevokeDevice = onRevokeDevice;
     this.server = null;
     this.pairRateLimit = { ...DEFAULT_PAIR_RATE_LIMIT, ...pairRateLimit };
     for (const [name, value] of Object.entries(this.pairRateLimit)) {
@@ -109,8 +110,8 @@ class RemoteGateway {
       } catch {
         entry.scope = cloneDeviceScope(EMPTY_DEVICE_SCOPE);
       }
-      entry.scopeVersion = 1;
-      if (!device.scope) migrated = true;
+      entry.scopeVersion = device.scopeVersion ?? 1;
+      if (!device.scope || !Number.isSafeInteger(device.scopeVersion)) migrated = true;
       if (entry.token) {
         entry.tokenHash = hashToken(entry.token);
         delete entry.token;
@@ -154,14 +155,17 @@ class RemoteGateway {
       normalizedScope.actions = normalizedScope.actions.filter((action) => !["approve", "reject"].includes(action));
       normalizedScope.capabilities = normalizedScope.capabilities.filter((capability) => !["tasks.decide", "permissions.reply"].includes(capability));
     }
-    const payload = { v: 1, id: deviceId, scope: normalizedScope, nonce: crypto.randomBytes(16).toString("base64url") };
+    const previous = this.devices.get(deviceId);
+    if (previous) this.onRevokeDevice?.(deviceId);
+    const scopeVersion = (previous?.scopeVersion ?? 0) + 1;
+    const payload = { v: 1, id: deviceId, scope: normalizedScope, scopeVersion, nonce: crypto.randomBytes(16).toString("base64url") };
     const token = signScope(payload, this.token);
     const device = {
       id: deviceId,
       name: String(name).slice(0, 100),
       tokenHash: hashToken(token),
       scope: normalizedScope,
-      scopeVersion: 1,
+      scopeVersion,
       createdAt: new Date().toISOString(),
     };
     this.devices.set(deviceId, device);
@@ -180,7 +184,7 @@ class RemoteGateway {
     if (!safeEqual(signature, expected)) return null;
     try {
       const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-      if (payload.v !== 1 || payload.id !== deviceId || JSON.stringify(payload.scope) !== JSON.stringify(device.scope)) return null;
+      if (payload.v !== 1 || payload.id !== deviceId || (payload.scopeVersion ?? 1) !== device.scopeVersion || JSON.stringify(payload.scope) !== JSON.stringify(device.scope)) return null;
     } catch {
       return null;
     }
@@ -255,7 +259,10 @@ class RemoteGateway {
 
   revokeDevice(deviceId) {
     const removed = this.devices.delete(deviceId);
-    this._persistDevices();
+    if (removed) {
+      this._persistDevices();
+      this.onRevokeDevice?.(deviceId);
+    }
     return removed;
   }
 

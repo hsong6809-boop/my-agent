@@ -1,5 +1,4 @@
 import { CsvPreview, MarkdownPreview, TextPreview } from "@/components/preview/TextPreview";
-import { SheetPreview } from "@/components/preview/SheetPreview";
 import { DocPreview } from "@/components/preview/DocPreview";
 import { ImagePreview, PdfPreview } from "@/components/preview/BinaryPreview";
 import type { OpenedFile } from "@/lib/types";
@@ -19,8 +18,6 @@ export function FilePreview({ file }: { file: OpenedFile }) {
           truncated={file.truncated}
         />
       );
-    case "sheet":
-      return <SheetPreview sheets={file.sheets ?? []} truncated={file.truncated} />;
     case "docx":
       return <DocPreview html={file.html ?? ""} />;
     case "pdf":

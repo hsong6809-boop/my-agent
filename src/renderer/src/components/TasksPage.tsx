@@ -24,6 +24,7 @@ export function TasksPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
+  const [acceptance, setAcceptance] = useState("目标已达成，产物可验证，并通过必要检查。");
   const [maxCost, setMaxCost] = useState("2");
   const [error, setError] = useState<string | null>(null);
 
@@ -48,6 +49,8 @@ export function TasksPage() {
         projectId,
         title: title.trim(),
         goal: goal.trim(),
+        acceptanceCriteria: acceptance.split("\n").map((item) => item.trim()).filter(Boolean),
+        maxReplans: 1,
         budget: { maxCost: Number(maxCost) || undefined },
       });
       setTasks((prev) => [task, ...prev]);
@@ -81,6 +84,19 @@ export function TasksPage() {
 
   const current = tasks.find((task) => task.id === selected) ?? tasks[0];
 
+  const decide = async (action: "approve" | "reject", response: "once" | "always" = "once") => {
+    if (!current?.checkpoint.pendingPermission) return;
+    try {
+      const task = await window.agent.decideTask(current.id, action, {
+        permissionId: current.checkpoint.pendingPermission.id,
+        response,
+      });
+      setTasks((prev) => prev.map((item) => item.id === task.id ? task : item));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[980px] px-8 py-6">
@@ -92,6 +108,7 @@ export function TasksPage() {
           <div className="mb-2 flex items-center gap-2 text-[13px] font-medium"><Plus className="size-4 text-brand" />新建任务</div>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="任务标题" className="mb-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-[13px] outline-none focus:border-brand/50" />
           <textarea value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="目标与完成条件" rows={3} className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-[13px] leading-relaxed outline-none focus:border-brand/50" />
+          <textarea value={acceptance} onChange={(e) => setAcceptance(e.target.value)} placeholder="验收标准，每行一条" rows={2} className="mt-2 w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-[12.5px] leading-relaxed outline-none focus:border-brand/50" />
           <div className="mt-2 flex items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-[12px] text-muted-foreground">费用上限 $<input value={maxCost} onChange={(e) => setMaxCost(e.target.value)} type="number" min="0" step="0.5" className="w-20 rounded-md border border-border bg-background px-2 py-1 outline-none" /></label>
             <button disabled={!projectId || !title.trim() || !goal.trim()} onClick={() => void create()} className="rounded-lg bg-primary px-3 py-1.5 text-[12.5px] text-primary-foreground disabled:opacity-40">创建并运行</button>
@@ -125,16 +142,78 @@ export function TasksPage() {
                   <button title="删除" onClick={() => void act(current.id, "delete")} className="rounded-md border border-border p-1.5 text-destructive"><Trash2 className="size-3.5" /></button>
                 </div>
               </div>
+              {current.checkpoint.pendingPermission && (
+                <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
+                  <div className="text-[12.5px] font-medium text-amber-700 dark:text-amber-300">
+                    等待授权：{current.checkpoint.pendingPermission.permission ?? "工具调用"}
+                  </div>
+                  {current.checkpoint.pendingPermission.patterns?.length ? (
+                    <div className="mt-1 space-y-0.5 font-mono text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                      {current.checkpoint.pendingPermission.patterns.slice(0, 4).map((pattern, index) => <div key={index} className="truncate">{pattern}</div>)}
+                    </div>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button onClick={() => void decide("approve", "once")} className="rounded-md bg-amber-600 px-2.5 py-1 text-[12px] text-white">允许一次</button>
+                    <button onClick={() => void decide("approve", "always")} className="rounded-md border border-amber-500/50 px-2.5 py-1 text-[12px] text-amber-800 dark:text-amber-200">总是允许</button>
+                    <button onClick={() => void decide("reject")} className="rounded-md border border-border px-2.5 py-1 text-[12px]">拒绝</button>
+                  </div>
+                </div>
+              )}
+
+              {current.checkpoint.verification && (
+                <div className="mt-4 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">结果验收</span>
+                    <span className="text-muted-foreground">{current.checkpoint.verification.status} · 第 {current.checkpoint.verification.attempt} 次</span>
+                  </div>
+                  {current.checkpoint.verification.summary && <p className="mt-1 text-muted-foreground">{current.checkpoint.verification.summary}</p>}
+                  {current.checkpoint.verification.checks?.length ? (
+                    <ul className="mt-1 space-y-1 text-muted-foreground">
+                      {current.checkpoint.verification.checks.map((check, index) => (
+                        <li key={index} className={check.passed ? "text-emerald-700 dark:text-emerald-300" : "text-destructive"}>
+                          {check.passed ? "通过" : "未通过"}：{check.criterion} — {check.evidence}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {current.checkpoint.verification.evidence?.length ? (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                      {current.checkpoint.verification.evidence.map((item, index) => <li key={index}>{item}</li>)}
+                    </ul>
+                  ) : null}
+                  {current.checkpoint.verification.issues?.length ? (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-destructive">
+                      {current.checkpoint.verification.issues.map((issue, index) => <li key={index}>{issue}</li>)}
+                    </ul>
+                  ) : null}
+                </div>
+              )}
+
+              {current.acceptanceCriteria.length > 0 && (
+                <div className="mt-4 text-[12px]">
+                  <div className="font-medium">验收标准</div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                    {current.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}
+                  </ul>
+                </div>
+              )}
+
               <div className="mt-4 space-y-2">
                 {current.plan.map((step, index) => (
                   <div key={step.id} className="rounded-lg border border-border/70 px-3 py-2">
                     <div className="flex items-center gap-2 text-[12.5px]"><span className="font-mono text-[10.5px] text-muted-foreground">{index + 1}</span><span className="flex-1">{step.title}</span><span className="text-[10.5px] text-muted-foreground">{step.status}</span></div>
                     {step.error && <p className="mt-1 text-[11.5px] text-destructive">{step.error}</p>}
+                    {step.result && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[11px] text-muted-foreground">查看步骤结果</summary>
+                        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2 text-[11px]">{step.result}</pre>
+                      </details>
+                    )}
                   </div>
                 ))}
               </div>
               <div className="mt-4 flex flex-wrap gap-4 border-t border-border pt-3 text-[11px] text-muted-foreground">
-                <span>Token {current.usage.tokens}</span><span>费用 ${current.usage.cost.toFixed(3)}</span><span>耗时 {Math.round(current.usage.durationMs / 1000)}s</span><span>计划 v{current.planVersion}</span>
+                <span>Token {current.usage.tokens}</span><span>费用 ${current.usage.cost.toFixed(3)}</span><span>耗时 {Math.round(current.usage.durationMs / 1000)}s</span><span>计划 v{current.planVersion}</span><span>重规划 {current.checkpoint.replanCount ?? 0}/{current.maxReplans}</span>
               </div>
             </div>
           )}

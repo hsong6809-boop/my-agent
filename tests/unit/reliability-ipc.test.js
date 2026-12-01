@@ -30,7 +30,7 @@ const { IPC } = require("../../src/shared/constants");
 
 const projectId = "prj_0123456789ab";
 
-function setup() {
+function setup(services = {}) {
   electronMock.handlers.clear();
   electronMock.dialog.showOpenDialog.mockReset();
   electronMock.dialog.showSaveDialog.mockReset();
@@ -62,7 +62,7 @@ function setup() {
     remove: vi.fn(async () => ({ ok: true })),
     markSession: vi.fn(),
   };
-  registerIpc({ manager, services: {}, getWindow: () => win, logger, metrics: manager.metrics });
+  registerIpc({ manager, services, getWindow: () => win, logger, metrics: manager.metrics });
   return {
     manager,
     win,
@@ -138,6 +138,20 @@ describe("reliability IPC boundary", () => {
     expect(wrongProject.error.code).toBe("PROJECT_NOT_ACTIVE");
     expect(manager.activate).not.toHaveBeenCalled();
     expect(manager.markSession).not.toHaveBeenCalled();
+  });
+
+  it("forwards task approval decisions and rejects missing task ids", async () => {
+    const decideTask = vi.fn(async () => ({ id: "task-1", status: "running" }));
+    const { invoke } = setup({ decideTask });
+    const result = await invoke(IPC.TASK_DECIDE, {
+      id: "task-1",
+      action: "approve",
+      body: { permissionId: "per-1", response: "once" },
+    });
+    expect(result).toEqual({ id: "task-1", status: "running" });
+    expect(decideTask).toHaveBeenCalledWith("task-1", "approve", { permissionId: "per-1", response: "once" });
+    await expect(invoke(IPC.TASK_DECIDE, { action: "approve", body: {} })).rejects.toMatchObject({ code: "INVALID_SCHEMA" });
+    expect(decideTask).toHaveBeenCalledOnce();
   });
 
   it("limits export size and preserves cancellation shape", async () => {

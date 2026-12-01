@@ -4,7 +4,6 @@ import {
   ExternalLink,
   FileCode2,
   FileImage,
-  FileSpreadsheet,
   FileText,
   RefreshCw,
   Search,
@@ -15,7 +14,6 @@ import { FilePreview } from "@/components/preview/FilePreview";
 import type { OpenedFile, RecentFile } from "@/lib/types";
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"]);
-const SHEET_EXT = new Set(["xlsx", "xls", "xlsm", "ods", "csv", "tsv"]);
 const CODE_EXT = new Set([
   "js", "jsx", "ts", "tsx", "mjs", "cjs", "py", "go", "rs", "java", "kt",
   "c", "h", "cpp", "hpp", "cs", "php", "sh", "ps1", "sql", "html", "css", "json",
@@ -23,7 +21,6 @@ const CODE_EXT = new Set([
 
 function iconFor(ext: string) {
   if (IMAGE_EXT.has(ext)) return FileImage;
-  if (SHEET_EXT.has(ext)) return FileSpreadsheet;
   if (CODE_EXT.has(ext)) return FileCode2;
   return FileText;
 }

@@ -25,6 +25,7 @@ const IPC = {
   TASKS_LIST: "runtime:tasks-list",
   TASK_CREATE: "runtime:task-create",
   TASK_CONTROL: "runtime:task-control",
+  TASK_DECIDE: "runtime:task-decide",
   TASK_DELETE: "runtime:task-delete",
   MEMORY_STATUS: "memory:status",
   MEMORY_LIST: "memory:list",

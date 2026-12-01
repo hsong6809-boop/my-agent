@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useApp, type PendingAttachment, type ThemeMode } from "@/store/app-store";
 import { useInspector } from "@/store/inspector";
 import { Sidebar } from "@/components/Sidebar";
-import { MessageList, type MessageListHandle } from "@/components/Messages";
+const MessageList = lazy(() => import("@/components/Messages").then((module) => ({ default: module.MessageList })));
+type MessageListHandle = import("@/components/Messages").MessageListHandle;
 import { Composer } from "@/components/Composer";
 import { PermissionPrompts } from "@/components/PermissionPrompts";
 import { ToolApprovalPrompt } from "@/components/ToolApprovalPrompt";
@@ -12,14 +13,14 @@ import { StartupPanel } from "@/components/StartupPanel";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { EngineStatus } from "@/components/EngineStatus";
-import { SkillsPage } from "@/components/SkillsPage";
-import { McpPage } from "@/components/McpPage";
-import { TasksPage } from "@/components/TasksPage";
-import { ChainPage } from "@/components/ChainPage";
-import { WorkflowsPage } from "@/components/WorkflowsPage";
-import { MemoryPage } from "@/components/MemoryPage";
-import { AgentsPage } from "@/components/AgentsPage";
-import { SettingsPage } from "@/components/SettingsPage";
+const SkillsPage = lazy(() => import("@/components/SkillsPage").then((module) => ({ default: module.SkillsPage })));
+const McpPage = lazy(() => import("@/components/McpPage").then((module) => ({ default: module.McpPage })));
+const TasksPage = lazy(() => import("@/components/TasksPage").then((module) => ({ default: module.TasksPage })));
+const WorkflowsPage = lazy(() => import("@/components/WorkflowsPage").then((module) => ({ default: module.WorkflowsPage })));
+const ObservabilityPage = lazy(() => import("@/components/ObservabilityPage").then((module) => ({ default: module.ObservabilityPage })));
+const MemoryPage = lazy(() => import("@/components/MemoryPage").then((module) => ({ default: module.MemoryPage })));
+const AgentsPage = lazy(() => import("@/components/AgentsPage").then((module) => ({ default: module.AgentsPage })));
+const SettingsPage = lazy(() => import("@/components/SettingsPage").then((module) => ({ default: module.SettingsPage })));
 import { ViewRail, type MainView } from "@/components/ViewRail";
 import { cn } from "@/lib/utils";
 import { registerMessageScroller } from "@/lib/message-scroll";
@@ -103,9 +104,12 @@ export default function App() {
   const pickAndSwitchProject = useApp((s) => s.pickAndSwitchProject);
 
   const [statusOpen, setStatusOpen] = useState(false);
-  const [view, setView] = useState<MainView>(() => (
-    new URLSearchParams(window.location.search).get("view") === "chain" ? "chain" : "chat"
-  ));
+  const [view, setView] = useState<MainView>(() => {
+    const requested = new URLSearchParams(window.location.search).get("view");
+    return requested && ["chat", "tasks", "workflows", "memory", "agents", "skills", "mcp", "observability", "settings"].includes(requested)
+      ? requested as MainView
+      : "chat";
+  });
   const setInspectorOpen = useInspector((s) => s.setOpen);
   const rightInspectorOpen = useInspector((s) => s.open);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -263,20 +267,20 @@ export default function App() {
         />
         {/* 右栏开关放在标题栏常驻：面板收起后仍能从同一位置打开 */}
         <button
-          onClick={() => setInspectorOpen(!rightInspectorOpen)}
-          title={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
-          aria-label={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
-          aria-pressed={rightInspectorOpen}
-          className={cn(
-            "shrink-0 rounded-md border border-border px-1.5 py-1 transition-colors hover:bg-accent",
-            rightInspectorOpen ? "text-brand" : "text-muted-foreground",
-          )}
-        >
-          {rightInspectorOpen ? (
-            <PanelRightClose className="size-3.5" />
-          ) : (
-            <PanelRightOpen className="size-3.5" />
-          )}
+            onClick={() => setInspectorOpen(!rightInspectorOpen)}
+            title={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
+            aria-label={rightInspectorOpen ? "收起右侧栏" : "展开右侧栏"}
+            aria-pressed={rightInspectorOpen}
+            className={cn(
+              "shrink-0 rounded-md border border-border px-1.5 py-1 transition-colors hover:bg-accent",
+              rightInspectorOpen ? "text-brand" : "text-muted-foreground",
+            )}
+          >
+            {rightInspectorOpen ? (
+              <PanelRightClose className="size-3.5" />
+            ) : (
+              <PanelRightOpen className="size-3.5" />
+            )}
         </button>
       </header>
 
@@ -285,7 +289,7 @@ export default function App() {
         <Sidebar />
 
         <main className="flex min-w-0 flex-1 flex-col border-r border-border">
-          {!booted && view !== "chain" ? (
+          {!booted ? (
             <StartupPanel />
           ) : (
             <>
@@ -329,29 +333,31 @@ export default function App() {
                 </div>
               )}
 
-              {view === "chat" ? (
-                <>
-                  <MessageList ref={listRef} messages={messages} busy={busy || sending} />
-                  <PermissionPrompts />
-                  <Composer />
-                </>
-              ) : view === "tasks" ? (
-                <TasksPage />
-              ) : view === "chain" ? (
-                <ChainPage />
-              ) : view === "workflows" ? (
-                <WorkflowsPage />
-              ) : view === "memory" ? (
-                <MemoryPage />
-              ) : view === "agents" ? (
-                <AgentsPage />
-              ) : view === "skills" ? (
-                <SkillsPage />
-              ) : view === "mcp" ? (
-                <McpPage />
-              ) : (
-                <SettingsPage onOpenStatus={() => setStatusOpen(true)} onOpenCommands={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))} />
-              )}
+              <Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-muted-foreground">正在加载视图…</div>}>
+                {view === "chat" ? (
+                  <>
+                    <MessageList ref={listRef} messages={messages} busy={busy || sending} />
+                    <PermissionPrompts />
+                    <Composer />
+                  </>
+                ) : view === "tasks" ? (
+                  <TasksPage />
+                ) : view === "workflows" ? (
+                  <WorkflowsPage />
+                ) : view === "memory" ? (
+                  <MemoryPage />
+                ) : view === "agents" ? (
+                  <AgentsPage />
+                ) : view === "skills" ? (
+                  <SkillsPage />
+                ) : view === "mcp" ? (
+                  <McpPage />
+                ) : view === "observability" ? (
+                  <ObservabilityPage />
+                ) : (
+                  <SettingsPage onOpenStatus={() => setStatusOpen(true)} onOpenCommands={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))} />
+                )}
+              </Suspense>
               {/* 审批条挂在整个主区，切到任务/记忆等视图时也看得到 */}
               <ToolApprovalPrompt />
               <StatusBar />
@@ -359,7 +365,7 @@ export default function App() {
           )}
         </main>
 
-        {view !== "chain" && <RightInspector />}
+        <RightInspector />
       </div>
 
       <CommandPalette />

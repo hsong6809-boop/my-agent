@@ -515,6 +515,7 @@ function createMobileExtension({ gateway, hub, services, logger = silentLogger }
     if (method === "GET" && pathname === "/mobile/stream") {
       requireScope(device, { action: "read", capability: "events.read" });
       hub.attachStream(req, res, {
+        deviceId: device.id,
         // 接入即下发引擎状态快照：否则手机晚于引擎状态变更连入时,
         // 收不到 engine.connection 事件,会一直显示"重连中"
         initialEvent: {

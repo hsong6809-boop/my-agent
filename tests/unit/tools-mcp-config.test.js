@@ -146,6 +146,7 @@ describe("MCP config and opencode inline config", () => {
         { packageName: "disabled-plugin", version: "1.0.0", enabled: false },
       ],
       permission: { edit: "ask", bash: "deny" },
+      agents: { "lian-readonly": { mode: "primary", permission: { "*": "deny", read: "allow" } } },
       compaction: { auto: true },
       existingConfig: { theme: "dark", mcp: { retained: { type: "remote", url: "https://retained.example" } } },
     });
@@ -156,6 +157,7 @@ describe("MCP config and opencode inline config", () => {
     expect(config.mcp.enabled).toEqual({ type: "remote", url: "https://mcp.example.com", enabled: true, headers: { Authorization: "{env:TOKEN}" } });
     expect(config.mcp["my-agent-native"].headers.Authorization).toBe("Bearer random-token");
     expect(config.permission).toEqual({ edit: "ask", bash: "deny" });
+    expect(config.agent["lian-readonly"]).toEqual({ mode: "primary", permission: { "*": "deny", read: "allow" } });
     expect(config.compaction).toEqual({ auto: true });
     expect(config.plugin).toEqual(["enabled-plugin@1.2.3"]);
 

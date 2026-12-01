@@ -68,6 +68,7 @@ function setupGateway({ managerOverrides = {}, sendMessageAckWaitMs, allowApprov
   gateway = new RemoteGateway({
     token: MASTER_TOKEN,
     allowApprovals,
+    onRevokeDevice: (deviceId) => hub.disconnectDevice(deviceId),
     deviceStorePath: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mobile-")), "devices.json"),
     pairRateLimit,
     taskService: { list: async () => [], get: async () => ({}), decide: async () => ({}) },
@@ -413,6 +414,20 @@ describe("Mobile 路由", () => {
     expect(seen).toContain("allowed-last");
     expect(seen).not.toContain("blocked-project");
     expect(seen).not.toContain("blocked-missing-project");
+  });
+
+  it("撤销设备会立即关闭已建立的 SSE 流", async () => {
+    setupGateway();
+    const { port } = await gateway.start();
+    const { body } = await pairDeviceOn(port, { deviceId: "revoked-stream-phone" });
+    const response = await fetch(`http://127.0.0.1:${port}/mobile/stream`, {
+      headers: { ...deviceHeaders(body.token, body.deviceId), Accept: "text/event-stream" },
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body.getReader();
+    await reader.read();
+    expect(gateway.revokeDevice(body.deviceId)).toBe(true);
+    await expect(reader.read()).resolves.toMatchObject({ done: true });
   });
 
   it("桌面与手机配对路径共享设备级限速", async () => {

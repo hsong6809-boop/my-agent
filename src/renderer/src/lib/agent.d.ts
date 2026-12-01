@@ -282,12 +282,15 @@ export interface AgentBridge {
     projectId: string;
     title: string;
     goal: string;
+    acceptanceCriteria?: string[];
+    maxReplans?: number;
     budget?: TaskRecord["budget"];
     trigger?: TaskRecord["trigger"];
   }): Promise<TaskRecord>;
   pauseTask(id: string): Promise<TaskRecord>;
   resumeTask(id: string, confirmRecovery?: boolean): Promise<TaskRecord>;
   cancelTask(id: string): Promise<TaskRecord>;
+  decideTask(id: string, action: "approve" | "reject", body?: { permissionId?: string; response?: "once" | "always"; confirmRecovery?: boolean }): Promise<TaskRecord>;
   deleteTask(id: string): Promise<{ ok: boolean }>;
 
   memoryStatus(): Promise<MemoryStatus>;
@@ -348,7 +351,7 @@ export interface AgentBridge {
     warning?: string;
   }>;
   /** 发起手机配对（需先启用局域网远程访问） */
-  startMobilePairing(): Promise<MobilePairing>;
+  startMobilePairing(options?: { allowWrites?: boolean }): Promise<MobilePairing & { accessMode: "read-only" | "read-write" }>;
   listMobileDevices(): Promise<{ devices: MobileDevice[] }>;
   revokeMobileDevice(id: string): Promise<{ ok: boolean }>;
   checkForUpdates(): Promise<{ ok: boolean; status?: unknown; error?: string; reason?: string }>;

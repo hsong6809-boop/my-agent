@@ -119,6 +119,20 @@ describe("AppServices production runtime assembly", () => {
     expect(isolated.some((item) => item.memory.content === "first project token")).toBe(false);
   });
 
+  it("retries native MCP startup after a failed bind", async () => {
+    const { instance } = setup();
+    const server = require("../../src/main/tools/mcp-server.js");
+    const start = vi.spyOn(server.McpHttpServer.prototype, "start")
+      .mockRejectedValueOnce(new Error("address in use"))
+      .mockResolvedValueOnce({ port: 1234, url: "http://127.0.0.1:1234/mcp", token: "x".repeat(32) });
+    await expect(instance.startMcp()).rejects.toThrow("address in use");
+    expect(instance.mcpServer).toBeUndefined();
+    await expect(instance.startMcp()).resolves.toBeUndefined();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(instance.mcpServer).toBeDefined();
+    await instance.mcpServer.stop();
+  });
+
   it("preserves and validates task configuration and deduplicates launch delivery", async () => {
     const { instance, first } = setup();
     const input = {
@@ -153,6 +167,21 @@ describe("AppServices production runtime assembly", () => {
     await expect(instance.createTask({ projectId: first.id, goal: "bad timeout", stepTimeoutMs: 0 })).rejects.toMatchObject({ code: "INVALID_TASK" });
   });
 
+  it("preserves acceptance settings when registering cron tasks", async () => {
+    const { instance, first } = setup();
+    instance.scheduler.register = vi.fn();
+    await instance.createTask({
+      projectId: first.id,
+      goal: "scheduled verified task",
+      acceptanceCriteria: ["report exists"],
+      maxReplans: 2,
+      trigger: { type: "cron", cron: "0 9 * * *" },
+    });
+    expect(instance.scheduler.register).toHaveBeenCalledWith(expect.objectContaining({
+      task: expect.objectContaining({ acceptanceCriteria: ["report exists"], maxReplans: 2 }),
+    }));
+  });
+
   it("unifies task permission approval and rejection through AppServices", async () => {
     const { instance, first } = setup();
     instance.runner.run = vi.fn(async (id) => instance.taskStore.get(id));
@@ -181,7 +210,7 @@ describe("AppServices production runtime assembly", () => {
   });
 
   it("局域网远程访问启用自签 HTTPS 并持久化证书，本机监听保持 HTTP", async () => {
-    const { instance } = setup();
+    const { instance, first } = setup();
     instance.mobileMdns.start = vi.fn();
     instance.config.remoteAccess = { enabled: true, host: "0.0.0.0", port: 0, allowedOrigins: [], allowApprovals: false };
 
@@ -212,10 +241,17 @@ describe("AppServices production runtime assembly", () => {
     // 配对二维码 v2 携带 scheme 与指纹；mDNS 广播带上相同信息
     const pairing = await instance.startMobilePairing();
     expect(pairing.scheme).toBe("https");
+    expect(pairing.accessMode).toBe("read-only");
     expect(pairing.certificateSha256).toBe(instance.remoteGateway.certificateSha256);
     expect(pairing.qr).toContain("v=2");
     expect(pairing.qr).toContain("scheme=https");
     expect(pairing.qr).toContain(`fp=${encodeURIComponent(instance.remoteGateway.certificateSha256)}`);
+    const pairingRecord = [...instance.mobileHub.pairings.values()][0];
+    expect(pairingRecord.scope).toMatchObject({ projectIds: [first.id], actions: ["read"], capabilities: expect.arrayContaining(["tasks.read"]) });
+    expect(pairingRecord.scope.capabilities).not.toContain("sessions.write");
+    const writablePairing = await instance.startMobilePairing({ allowWrites: true });
+    expect(writablePairing.accessMode).toBe("read-write");
+    expect([...instance.mobileHub.pairings.values()][1].scope.capabilities).toContain("sessions.write");
     expect(instance.mobileMdns.start).toHaveBeenCalledWith(expect.objectContaining({
       scheme: "https",
       fingerprint: instance.remoteGateway.certificateSha256,
@@ -230,6 +266,23 @@ describe("AppServices production runtime assembly", () => {
     instance.config.remoteAccess.enabled = false;
     await instance.applyRemoteAccess();
     expect(instance.remoteGateway).toBeNull();
+  });
+
+  it("ordinary settings never expose remote credentials or accept protected fields", async () => {
+    const { instance } = setup();
+    instance.config.remoteAccess = { enabled: true, host: "127.0.0.1", port: 1234, token: "x".repeat(48), approvalToken: "y".repeat(48), allowApprovals: true, allowedOrigins: [] };
+    instance.configStore.read = () => instance.config;
+    const settings = instance.getSettings();
+    expect(settings.remoteAccess).toMatchObject({ tokenConfigured: true, approvalTokenConfigured: true });
+    expect(JSON.stringify(settings)).not.toContain(instance.config.remoteAccess.token);
+    expect(JSON.stringify(settings)).not.toContain(instance.config.remoteAccess.approvalToken);
+    instance.applyRemoteAccess = vi.fn();
+    const configured = await instance.configureRemoteAccess({ enabled: false, host: "127.0.0.1", port: 0, allowApprovals: true });
+    expect(configured.token).toBeUndefined();
+    expect(configured.approvalToken).toBeUndefined();
+    expect(JSON.stringify(configured)).not.toContain(instance.config.remoteAccess.token);
+    await expect(instance.saveSettings({ engine: { path: "C:\\\\unexpected.exe" } })).rejects.toMatchObject({ code: "INVALID_CONFIG" });
+    await expect(instance.saveSettings({ remoteAccess: { token: "z".repeat(48) } })).rejects.toMatchObject({ code: "INVALID_CONFIG" });
   });
 
   it("workflows 未启用时服务方法明确拒绝而不是静默失败", () => {

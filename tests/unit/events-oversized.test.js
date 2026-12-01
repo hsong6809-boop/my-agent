@@ -128,6 +128,25 @@ describe("EventStream oversized event handling", () => {
     stream.stop();
   });
 
+  it("同一读取块中的完整超限事件也会丢弃并触发降级", async () => {
+    const received = [];
+    const warnings = [];
+    const stream = makeStream({
+      chunks: [`data: {"pad":"${"x".repeat(4096)}"}\n\ndata: {"type":"good"}\n\n`],
+      maxEventBytes: 2048,
+      onEvent: (payload) => received.push(payload),
+      warnings,
+    });
+
+    stream.start();
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(warnings.some((item) => item.meta?.event === "sse.event_too_large")).toBe(true);
+    expect(received.filter((item) => item.type === "engine.degraded")).toHaveLength(1);
+    expect(received.map((item) => item.type)).toContain("good");
+    stream.stop();
+  });
+
   it("正常大小的事件全部送达且不触发丢弃", async () => {
     const received = [];
     const warnings = [];
