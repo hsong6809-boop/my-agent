@@ -196,6 +196,10 @@ describe("reliability sandboxed preload bridge", () => {
       "listWorkflows", "createWorkflow", "updateWorkflow", "archiveWorkflow", "startWorkflow", "getWorkflowRun", "cancelWorkflow", "retryWorkflow", "confirmWorkflow", "listWorkflowEvents",
       "getMetrics", "getSettings", "saveSettings", "configureRemoteAccess", "checkForUpdates", "exportData", "deleteData",
       "startMobilePairing", "listMobileDevices", "revokeMobileDevice",
+      "listChains", "getChainDraft", "createChain", "updateChainDraft", "validateChainDraft", "sendChainArchitectMessage", "confirmChainChange",
+      "runChainTests", "reviewChainTest", "fixChainDraft", "confirmChainFix", "startChainRun", "getChainRun", "controlChainRun",
+      "respondChainRun", "submitChainRunFeedback", "createChainDraftFromVersion", "setDefaultChainVersion", "archiveChain", "deleteChain",
+      "importChain", "exportChain",
       "onEvent",
     ].sort());
     agent.resumeTask("task-1", true);

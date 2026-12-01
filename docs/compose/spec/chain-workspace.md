@@ -1,17 +1,21 @@
 ---
 feature: chain-workspace
-status: designed
-updated: 2026-11-29
-source: fix/full-review
+status: in-progress
+updated: 2026-12-01
+source: feat/chain-mode
 ---
 
 # 链路模式完整方案
 
-> 设计基线：本文描述完整链路产品方案。当前分支只集成了 renderer MVP；`feat/chain-mode` 的完整主进程后端尚未合并。当前状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
+> 设计基线：本文描述完整链路产品方案。完整主进程后端与界面已于 2026-12-01 从 `feat/chain-mode` 合入，但导航入口按 1.2 发布门禁继续隐藏，内置执行器调用、超时与报告缺陷未修复前不作为交付能力。当前发布状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
 
 ## Report
 
-renderer MVP 已接入主应用；完整后端与 renderer MVP 的架构取舍仍未关闭。
+**What was built** — 与 Agent 交互并列的正式“链路”一级模式：链路库、设计/测试/固定三阶段工作台、架构师会话、九类节点模型与十类执行器、临时/固定版本生命周期、四层验收门槛与人工抽检、能力卡、固定链路使用会话、纵向运行时间线、成品/反馈/运行沉淀、版本面板和审计。后端接入 ChainStore/ChainRunner/Architect/TestService、现有 Agent 引擎、ToolRegistry、MemoryStore、Skills、MCP 客户端与 IPC/preload；前端保留现有视觉 token 与产品外壳。
+
+**Verification** — `npm run check` PASS（typecheck、全量 eslint、34 个测试文件 / 295 项单测、生产 Vite build）；`npx playwright test tests/e2e/chain-workspace.spec.ts` PASS（链路库→能力卡运行→运行时间线→设计/测试/固定→测试报告→风险确认→固定→返回链路库）；真实 Electron 启动冒烟 PASS（链路模式可见、`window.agent.listChains()` 正常、无 renderer console/page error）。真实模型生成冒烟已通过 IPC 进入模型请求，但本机外部模型请求返回 `fetch failed`，未完成端到端模型生成；其余架构师解析、预算和结构化生成由单元测试覆盖。冒烟产生的临时草稿已从应用数据中移出并备份到系统临时目录。
+
+**Current status** — 代码已合入 `feat/chain-merge`，上述验证是在 `7b622d4` 基线上取得的，合入后尚未重跑。导航入口保持隐藏（`?view=chain` 回落到聊天），执行器调用、超时与报告三处缺陷未修复，修复并单独验收前不得作为 1.2 交付能力。
 
 ## [S1] Problem
 
@@ -109,7 +113,7 @@ Agent节点可以绑定一个或多个Skill；Skill作为节点内部的指导�
 
 Map/Fan-out 是受控动态能力：展开数量有上限，子流程必须来自当前链路或固定子链路，不能在运行时任意生成新的拓扑。
 
-MVP阶段节点面板仍按三分组展示，但未接入执行器的类型显示“即将支持”并禁用，避免用户创建无法运行的链路。后续接入时只解除对应类型，不改变面板结构。
+节点面板始终按三分组展示。实现时先用“即将支持”禁用未接入执行器的类型；本方案最终十类执行器均已接入，因此当前全部可选。后续新增节点类型仍沿用该规则，不改变面板结构。
 
 ### S2.5 拓扑与流转语义
 
@@ -193,16 +197,16 @@ MVP阶段节点面板仍按三分组展示，但未接入执行器的类型显�
 链路运行器
   ├─ DAG/条件/循环调度
   ├─ 节点执行器注册表
-  │   ├─ AgentExecutor
-  │   ├─ ScriptExecutor
-  │   ├─ ProcessorExecutor
-  │   ├─ ToolExecutor
-  │   ├─ RetrievalExecutor
-  │   ├─ MapExecutor
-  │   ├─ InputExecutor
-  │   ├─ HumanExecutor
-  │   ├─ ValidatorExecutor
-  │   └─ SubchainExecutor
+  │  ├─ AgentExecutor
+  │  ├─ ScriptExecutor
+  │  ├─ ProcessorExecutor
+  │  ├─ ToolExecutor
+  │  ├─ RetrievalExecutor
+  │  ├─ MapExecutor
+  │  ├─ InputExecutor
+  │  ├─ HumanExecutor
+  │  ├─ ValidatorExecutor
+  │  └─ SubchainExecutor
   ├─ 预算、权限、取消、重试
   └─ 事件、日志、Checkpoint
 
@@ -648,19 +652,19 @@ failed → pending（重试）
 
 ## Tasks
 
-- [ ] T1: 用可点击原型验证一级模式切换、阶段化工作台与链路库 — acceptance: 用户能区分Agent/链路、设计/测试/固定阶段，并识别固定链路与临时草稿。
-- [ ] T2: 实现链路、版本、节点类型和测试报告领域模型 — acceptance: 临时/固定生命周期和多节点类型可被完整表达。
-- [ ] T3: 实现架构师会话与结构化链路生成 — acceptance: 一句话需求可生成任意数量节点，修改以结构化变更新。
-- [ ] T4: 实现设计工作台与类型化节点检查器 — acceptance: 用户可拖拽连线、编辑各类节点并即时看到校验反馈。
-- [ ] T5: 实现试跑、验收报告和固定确认流程 — acceptance: 未通过测试不能固定，固定必须用户确认并生成版本记录。
-- [ ] T6: 实现固定链路使用会话与纵向运行工作区 — acceptance: 用户输入具体需求后可观察串并行、等待、失败和成品。
-- [ ] T7: 接入首批真实执行器：Agent、Script、Processor、Human、Validator — acceptance: MVP五种节点在权限和预算约束下可设计、测试、固定和运行。
-- [ ] T8: 完成交互走查、可访问性与回归验证 — acceptance: 核心流程实际点击通过，关键状态可键盘操作。
-- [ ] T9: 实现从Agent会话/Skill沉淀为链路草稿 — acceptance: 可选择一个已完成会话，由架构师重构节点并进入测试。
-- [ ] T10: 实现Map/Fan-out的数据模型、编辑与有界执行 — acceptance: 列表展开有最大数量、并发、超时和失败策略，结果可合并。
-- [ ] T11: 实现固定链路能力卡与版本面板 — acceptance: 使用前能看到输入/产出示例、耗时成本、人工步骤和版本差异。
-- [ ] T12: 实现非确定性验收与架构师修复预算 — acceptance: Agent用例重复运行并按通过率判断，超过修复轮次或预算后停止并询问用户。
-- [ ] T13: 接入后续执行器：Tool/MCP、Retrieval、Input、Subchain、Map/Fan-out — acceptance: 未接入前节点禁用，接入后逐类解除并补齐权限、失败策略和合并测试。
+- [x] T1: 用可点击原型验证一级模式切换、阶段化工作台与链路库 — acceptance: 用户能区分Agent/链路、设计/测试/固定阶段，并识别固定链路与临时草稿。
+- [x] T2: 实现链路、版本、节点类型和测试报告领域模型 — acceptance: 临时/固定生命周期和多节点类型可被完整表达。
+- [x] T3: 实现架构师会话与结构化链路生成 — acceptance: 一句话需求可生成任意数量节点，修改以结构化变更新。
+- [x] T4: 实现设计工作台与类型化节点检查器 — acceptance: 用户可拖拽连线、编辑各类节点并即时看到校验反馈。
+- [x] T5: 实现试跑、验收报告和固定确认流程 — acceptance: 未通过测试不能固定，固定必须用户确认并生成版本记录。
+- [x] T6: 实现固定链路使用会话与纵向运行工作区 — acceptance: 用户输入具体需求后可观察串并行、等待、失败和成品。
+- [x] T7: 接入首批真实执行器：Agent、Script、Processor、Human、Validator — acceptance: MVP五种节点在权限和预算约束下可设计、测试、固定和运行。
+- [x] T8: 完成交互走查、可访问性与回归验证 — acceptance: 核心流程实际点击通过，关键状态可键盘操作。
+- [x] T9: 实现从Agent会话/Skill沉淀为链路草稿 — acceptance: 可选择一个已完成会话，由架构师重构节点并进入测试。
+- [x] T10: 实现Map/Fan-out的数据模型、编辑与有界执行 — acceptance: 列表展开有最大数量、并发、超时和失败策略，结果可合并。
+- [x] T11: 实现固定链路能力卡与版本面板 — acceptance: 使用前能看到输入/产出示例、耗时成本、人工步骤和版本差异。
+- [x] T12: 实现非确定性验收与架构师修复预算 — acceptance: Agent用例重复运行并按通过率判断，超过修复轮次或预算后停止并询问用户。
+- [x] T13: 接入后续执行器：Tool/MCP、Retrieval、Input、Subchain、Map/Fan-out — acceptance: 未接入前节点禁用，接入后逐类解除并补齐权限、失败策略和合并测试。
 
 ## Journey log
 
@@ -670,3 +674,7 @@ failed → pending（重试）
 - 主程序嵌入和真实Electron入口已验证，但旧页面仅作为交互参考，不再作为目标产品结构。
 - 本方案将“交互即认知”作为设计原则：通过模式切换、阶段化工作台、状态徽章、架构师与图的双向关联、测试门槛和运行反馈，让用户理解自己正在设计还是使用工作流。
 - 方案复审补充：Agent会话沉淀是两种模式的关键连接点；Map/Fan-out解决数量不固定的内容生产；Agent输出需要重复运行和通过率判定；架构师必须有修复预算；固定链路先展示能力卡再输入需求。
+- 实现阶段把设计态测试/固定区域真正接到 TestPanel/FixPanel，避免“有阶段名称但没有测试入口”的形式实现。
+- 独立评审发现并修复四个 critical：条件分支汇合被 skipped 依赖毒化、渲染层默认节点过不了主进程校验、运行用量缺少 tokens 导致工作台崩溃、blocked 运行恢复缺少确认参数。
+- 真实 Electron 冒烟发现模型未注入和消息文本禁止换行两个主程序问题；已补默认模型解析与多行 prompt 校验，真实模型请求现在能进入外部 fetch 阶段。
+- 评审后的补强：敏感变更 pending 确认、Human/Input 测试自动续跑、修复预算按草稿持久化、Script 工作线程隔离、Map 实时进度、运行预算、质量阈值、反馈记录和运行沉淀。

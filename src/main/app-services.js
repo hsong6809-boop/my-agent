@@ -43,6 +43,7 @@ const { Orchestrator } = require("./agents/orchestrator");
 const { BrowserController } = require("./browser/browser-controller");
 const { READ_ONLY_AGENT_NAME, READ_ONLY_AGENT_CONFIG } = require("./runtime/read-only-policy");
 const { registerBrowserTools } = require("./browser/browser-tools");
+const { ChainService } = require("./chains/service");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
 
@@ -272,6 +273,19 @@ class AppServices {
     // 官方源 URL/公钥经配置带外注入；提交后刷新 sidecar 重新注入技能。
     this.skillMarket = this.buildSkillMarket();
     this.plugins = new PluginStore({ root: path.join(userData, "tools", "plugins"), logger: this.logger });
+    this.toolRegistry = null;
+    this.chainService = new ChainService({
+      userData,
+      engine: this.engine,
+      manager: this.manager,
+      memoryStore: this.memoryStore,
+      skills: this.skills,
+      mcpConfig: this.mcpConfig,
+      toolRegistry: null,
+      emit: (type, properties) => this.emit(type, properties),
+      logger: this.logger,
+      defaultModel: this.runner.defaultModel,
+    });
     this.http = this.config.tools?.httpAllowedDomains?.length
       ? new HttpConnector({ allowedDomains: this.config.tools.httpAllowedDomains, logger: this.logger })
       : { request: async () => { throw new AppError("HTTP_CONNECTOR_DISABLED", "HTTP 连接器未配置域名 allowlist", { status: 403 }); } };
@@ -353,6 +367,7 @@ class AppServices {
             const firstModel = Object.keys(firstProvider?.models ?? {})[0];
             if (firstProvider && firstModel) this.runner.defaultModel = { providerID: firstProvider.id, modelID: firstModel, limit: firstProvider.models[firstModel]?.limit };
           }
+          this.chainService.setDefaultModel?.(this.runner.defaultModel);
           return null;
         },
         "workspace.sessions": async () => {
@@ -363,6 +378,7 @@ class AppServices {
         "ready": () => {
           this.scheduler.start();
           this.recoverWorkflowRuns();
+          this.chainService.recover();
           return null;
         },
       },
@@ -830,6 +846,8 @@ class AppServices {
 
   async _startMcp() {
     const registry = new ToolRegistry({ logger: this.logger });
+    this.toolRegistry = registry;
+    this.chainService.toolRegistry = registry;
     const { registerNativeTools } = require("./tools/native-tools");
     registerNativeTools(registry, {
       task: this.taskService,
@@ -1751,6 +1769,7 @@ class AppServices {
     for (const release of this.taskLeases.values()) release();
     this.taskLeases.clear();
     await this.scheduler.stop({ drain: false });
+    this.chainService.close();
     this.orchestrator.close();
     await this.runner.close();
     this.engine.close();
