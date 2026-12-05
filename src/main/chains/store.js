@@ -111,23 +111,48 @@ class ChainStore {
   /** @returns {any} */
   _load() {
     if (this.document) return this.document;
-    let raw = emptyDocument();
-    try {
-      if (fs.existsSync(this.filePath)) {
-        raw = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      } else {
+    const read = (filePath) => JSON.parse(fs.readFileSync(filePath, "utf8"));
+    let raw = null;
+    let recoveredFrom = null;
+    if (fs.existsSync(this.filePath)) {
+      try {
+        raw = read(this.filePath);
+      } catch (error) {
+        // 主文件损坏时尝试原子写入留下的备份；找不到可用备份才报错，绝不覆盖原文件。
         for (let index = 1; index <= 3; index += 1) {
           const backup = `${this.filePath}.bak.${index}`;
           if (!fs.existsSync(backup)) continue;
-          raw = JSON.parse(fs.readFileSync(backup, "utf8"));
-          break;
+          try {
+            raw = read(backup);
+            recoveredFrom = backup;
+            this.logger.warn?.("chain store recovered from backup", { backup, error: error.message });
+            break;
+          } catch { /* 试下一个备份 */ }
+        }
+        if (!raw) {
+          throw chainError("CORRUPT_CHAIN_STORE", `无法读取链路存储: ${error.message}；原文件保持未改动`, 500);
         }
       }
-    } catch (error) {
-      throw chainError("CORRUPT_CHAIN_STORE", `无法读取链路存储: ${error.message}`, 500);
+    } else {
+      for (let index = 1; index <= 3; index += 1) {
+        const backup = `${this.filePath}.bak.${index}`;
+        if (!fs.existsSync(backup)) continue;
+        raw = read(backup);
+        recoveredFrom = backup;
+        break;
+      }
+    }
+    if (!raw) raw = emptyDocument();
+    if (raw?.schemaVersion !== 2) {
+      throw chainError(
+        "CORRUPT_CHAIN_STORE",
+        `链路存储版本 ${String(raw?.schemaVersion)} 不受支持（当前需要 2）；原文件保持未改动，可先备份或从 ${this.filePath}.bak.1 恢复`,
+        500,
+      );
     }
     assertDocument(raw);
     this.document = raw;
+    if (recoveredFrom) this.logger.warn?.("chain store using recovered document", { source: recoveredFrom });
     return this.document;
   }
 

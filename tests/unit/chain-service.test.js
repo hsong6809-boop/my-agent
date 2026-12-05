@@ -325,6 +325,36 @@ describe("ChainService", () => {
     expect(f.emit.mock.calls.some(([type, payload]) => type === "chain.draft.updated" && payload.draft?.id === draft.id)).toBe(true);
   });
 
+  it("repairs architect output before failing validation", async () => {
+    const f = fixture();
+    f.engine.sendMessage.mockResolvedValueOnce({
+      text: JSON.stringify({
+        name: "需要修复的链路",
+        description: "模型自创权限、条件字段和环",
+        permissions: ["market_data.read", "fs.read"],
+        nodes: [
+          { id: "start", type: "input", name: "开始", config: {}, dependsOn: [], permissions: ["market_data.read"] },
+          { id: "work", type: "processor", name: "处理", config: {}, dependsOn: ["start"], permissions: ["fs.read", "mcp.use"] },
+          { id: "check", type: "validator", name: "校验", config: { minScore: 0.7 }, dependsOn: ["work"], permissions: [] },
+        ],
+        edges: [
+          { id: "e1", from: "start", to: "work", kind: "depends" },
+          { id: "e2", from: "work", to: "check", kind: "depends" },
+          { id: "e3", from: "check", to: "work", kind: "depends" },
+          { id: "e4", from: "start", to: "check", kind: "condition", condition: { path: "result.ok", operator: "==", value: true } },
+        ],
+      }),
+    });
+
+    const draft = await f.service.createChain({ requirement: "自动修复" });
+
+    expect(draft.validationReport.valid).toBe(true);
+    expect(draft.definition.permissions).toEqual(["fs.read"]);
+    expect(draft.definition.edges.map((edge) => edge.id)).not.toContain("e3");
+    expect(draft.definition.edges.find((edge) => edge.id === "e4").condition).toEqual({ field: "result.ok", op: "eq", value: true });
+    expect(draft.messages.at(-1).content).toContain("已自动修正");
+  });
+
   it("keeps the located draft when architect generation fails", async () => {
     const f = fixture();
     f.engine.sendMessage.mockRejectedValueOnce(new Error("engine unavailable"));
@@ -348,6 +378,51 @@ describe("ChainService", () => {
     expect(completed.status).toBe("succeeded");
     expect(completed.output).toEqual(["a", "b"]);
     expect(completed.chainVersionId).toBe(version.id);
+  });
+
+  it("cancels a test run that exceeds the wait deadline", async () => {
+    const f = fixture();
+    const draft = await f.service.createChain({ requirement: "超时取消" });
+    const fakeRun = { id: "run-timeout", status: "running", nodeRuns: {}, definitionSnapshot: f.store.getDraft(draft.id).definition };
+    const cancel = vi.fn(() => ({ ...fakeRun, status: "cancelled" }));
+    f.service.runner.start = vi.fn(() => fakeRun);
+    f.service.runner.cancel = cancel;
+    const wait = vi.spyOn(f.service, "waitForRun")
+      .mockRejectedValueOnce(Object.assign(new Error("等待超时"), { code: "CHAIN_RUN_WAIT_TIMEOUT", details: { runId: fakeRun.id } }))
+      .mockResolvedValueOnce({ ...fakeRun, status: "cancelled" });
+
+    const error = await f.service.testRunner.run({ draftId: draft.id, timeoutMs: 50 }).catch((value) => value);
+
+    expect(error.code).toBe("CHAIN_TEST_RUN_TIMEOUT");
+    expect(error.details).toMatchObject({ runId: fakeRun.id, cancelled: true });
+    expect(cancel).toHaveBeenCalledWith(fakeRun.id);
+    expect(wait).toHaveBeenCalledTimes(2);
+  });
+
+  it("bounds run history and reports basic run metrics", async () => {
+    const f = fixture();
+    const { version } = await fixedChain(f);
+    const first = f.service.startRun(version.id, { items: ["a"] });
+    await f.service.waitForRun(first.id, { timeoutMs: 2000 });
+    const second = f.service.startRun(version.id, { items: ["b"] });
+    await f.service.waitForRun(second.id, { timeoutMs: 2000 });
+
+    const library = f.service.listLibrary({ runsLimit: 1 });
+
+    expect(library.runs).toHaveLength(1);
+    expect(library.runTotal).toBe(2);
+    expect(library.metrics).toMatchObject({ totalRuns: 2, succeededRuns: 2, failedRuns: 0, successRate: 1 });
+    expect(library.metrics.totalCostUsd).toBeGreaterThanOrEqual(0);
+  });
+
+  it("rejects new runs for an archived fixed version", async () => {
+    const f = fixture();
+    const { draft, version } = await fixedChain(f);
+    f.service.archive(draft.chainId);
+
+    expect(() => f.service.startRun(version.id, { items: ["a"] }))
+      .toThrow(expect.objectContaining({ code: "CHAIN_ARCHIVED" }));
+    expect(f.store.listRuns({ chainId: draft.chainId })).toEqual([]);
   });
 
   it("stages sensitive architect changes until the user confirms them", async () => {

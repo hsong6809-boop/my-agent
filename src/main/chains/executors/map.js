@@ -9,6 +9,7 @@ const {
   getPath,
   nodeConfig,
   positiveInteger,
+  resolvePath,
   resolveTemplate,
   throwIfAborted,
 } = require("./helpers");
@@ -108,8 +109,11 @@ class MapExecutor {
     throwIfAborted(signal);
     if (typeof context?.executeNode !== "function") throw new AppError("CHAIN_MAP_EXECUTE_UNAVAILABLE", "Map 节点需要 context.executeNode", { status: 503 });
     const config = nodeConfig(node);
-    const items = Array.isArray(input) ? input : getPath(input, config.itemsFrom ?? "items");
-    if (!Array.isArray(items)) throw new AppError("CHAIN_MAP_ITEMS_INVALID", `Map itemsFrom 必须解析为数组: ${config.itemsFrom ?? "items"}`, { status: 400 });
+    const itemsPath = config.itemsFrom ?? "items";
+    const items = Array.isArray(input)
+      ? input
+      : resolvePath(input, itemsPath, undefined) ?? resolvePath(context.outputs, itemsPath, undefined);
+    if (!Array.isArray(items)) throw new AppError("CHAIN_MAP_ITEMS_INVALID", `Map itemsFrom 必须解析为数组: ${itemsPath}`, { status: 400 });
     const maxItems = positiveInteger(config.maxItems, 20, "Map maxItems", 100);
     const concurrency = positiveInteger(config.concurrency ?? config.maxConcurrency, 4, "Map concurrency", 16);
     const itemTimeoutMs = positiveInteger(config.itemTimeoutMs ?? config.itemTimeout ?? config.timeout, 30_000, "Map itemTimeoutMs", 300_000);

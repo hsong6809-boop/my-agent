@@ -110,14 +110,19 @@ module.exports = {
   CONFIG_VERSION: 1,
   SIDECAR_POLL_INTERVAL_MS: 400,
   SIDECAR_READY_TIMEOUT_MS: 60000,
+  /** 短请求（读历史、待办、diff 等）超时 */
   SIDECAR_REQUEST_TIMEOUT_MS: 60000,
-  SIDECAR_RESPONSE_MAX_BYTES: 8 * 1024 * 1024,
+  /** 长任务（发送消息、斜杠命令、压缩上下文）不设超时：0 = 不限 */
+  SIDECAR_LONG_REQUEST_TIMEOUT_MS: 0,
+  /** 长会话的历史消息会很大，8 MiB 太容易撞上 413 */
+  SIDECAR_RESPONSE_MAX_BYTES: 64 * 1024 * 1024,
   SIDECAR_GET_MAX_RETRIES: 2,
   SIDECAR_RESTART_BASE_MS: 1000,
   SIDECAR_RESTART_MAX_MS: 30000,
   EVENT_RECONNECT_DELAY_MS: 1000,
   EVENT_HEARTBEAT_TIMEOUT_MS: 45000,
-  EVENT_STREAM_TIMEOUT_MS: 30 * 60 * 1000,
+  /** 0 = 事件流不限寿命；周期性强制断流会丢掉 session.idle，把界面永久卡在「思考中」 */
+  EVENT_STREAM_TIMEOUT_MS: 0,
   EVENT_BUFFER_SIZE: 1000,
   /** 单条 SSE 事件上限：apply_patch 会带文件全文，1 MiB 太容易撞上 */
   EVENT_MAX_BYTES: 8 * 1024 * 1024,

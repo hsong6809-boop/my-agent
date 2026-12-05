@@ -345,6 +345,9 @@ class EventStream {
 
   #armStreamTimeout(runId) {
     clearTimeout(this.streamTimer);
+    this.streamTimer = null;
+    // 0/负数 = 不限寿命，只在心跳超时时重连
+    if (!(this.streamTimeoutMs > 0)) return;
     this.streamTimer = setTimeout(() => {
       if (this.closed || runId !== this.runId) return;
       this.logger.warn("event stream lifetime timeout", {

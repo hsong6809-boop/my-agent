@@ -1,5 +1,5 @@
 const { AppError } = require("../../lib/errors");
-const { clone, getPath, nodeConfig, resolveTemplate, throwIfAborted } = require("./helpers");
+const { clone, nodeConfig, resolvePath, resolveTemplate, throwIfAborted } = require("./helpers");
 
 class RetrievalExecutor {
   async execute(node, input, context, signal) {
@@ -7,9 +7,11 @@ class RetrievalExecutor {
     if (typeof context?.searchMemory !== "function") throw new AppError("CHAIN_RETRIEVAL_UNAVAILABLE", "Retrieval 节点需要 context.searchMemory", { status: 503 });
     const config = nodeConfig(node);
     const scope = { input, args: config.args ?? {} };
+    if (context.item !== undefined) scope.item = context.item;
+    if (context.index !== undefined) scope.index = context.index;
     const query = config.query !== undefined
       ? resolveTemplate(config.query, scope)
-      : getPath(input, config.queryFrom ?? "query", input);
+      : resolvePath(scope, config.queryFrom ?? "query", input);
     if (typeof query !== "string" || !query.trim()) throw new AppError("CHAIN_RETRIEVAL_QUERY_REQUIRED", "Retrieval 节点需要查询文本", { status: 400 });
     const topK = config.topK ?? config.limit ?? 5;
     const response = await context.searchMemory({

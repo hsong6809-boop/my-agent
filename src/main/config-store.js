@@ -6,6 +6,7 @@ const {
   SIDECAR_POLL_INTERVAL_MS,
   SIDECAR_READY_TIMEOUT_MS,
   SIDECAR_REQUEST_TIMEOUT_MS,
+  SIDECAR_LONG_REQUEST_TIMEOUT_MS,
   SIDECAR_RESPONSE_MAX_BYTES,
   SIDECAR_GET_MAX_RETRIES,
   SIDECAR_RESTART_BASE_MS,
@@ -22,6 +23,9 @@ const {
 const { AtomicJsonStore } = require("./lib/atomic-json");
 const { AppError } = require("./lib/errors");
 
+/** 旧版事件流寿命默认值（30 分钟），迁移时按「不限」处理 */
+const LEGACY_EVENT_STREAM_TIMEOUT_MS = 30 * 60 * 1000;
+
 function createDefaultConfig() {
   return {
     version: CONFIG_VERSION,
@@ -34,6 +38,8 @@ function createDefaultConfig() {
       pollIntervalMs: SIDECAR_POLL_INTERVAL_MS,
       readyTimeoutMs: SIDECAR_READY_TIMEOUT_MS,
       requestTimeoutMs: SIDECAR_REQUEST_TIMEOUT_MS,
+      /** 长任务（发送消息/斜杠命令/压缩上下文）的超时，0 = 不限，等模型自己跑完 */
+      longRequestTimeoutMs: SIDECAR_LONG_REQUEST_TIMEOUT_MS,
       responseMaxBytes: SIDECAR_RESPONSE_MAX_BYTES,
       getMaxRetries: SIDECAR_GET_MAX_RETRIES,
       restartBaseMs: SIDECAR_RESTART_BASE_MS,
@@ -54,14 +60,15 @@ function createDefaultConfig() {
       maxExportBytes: IPC_MAX_EXPORT_BYTES,
     },
     budget: {
-      taskCost: 5,
-      dailyCost: 50,
-      monthlyCost: 500,
-      taskTokens: 200000,
-      dailyTokens: 2000000,
-      monthlyTokens: 20000000,
-      maxConcurrent: 4,
-      requestsPerMinute: 120,
+      // 个人 agent 不做任何配额限制：全部 0 = 不限制
+      taskCost: 0,
+      dailyCost: 0,
+      monthlyCost: 0,
+      taskTokens: 0,
+      dailyTokens: 0,
+      monthlyTokens: 0,
+      maxConcurrent: 32,
+      requestsPerMinute: 6000,
     },
     logging: {
       level: "info",
@@ -131,6 +138,11 @@ function migrateLegacy(raw) {
         remoteAccess: { ...defaults.remoteAccess, ...(raw.remoteAccess ?? {}) },
       }
     : merge(defaults, raw);
+  // 旧默认是 30 分钟强制断流，断流窗口里丢掉的 session.idle 会让界面永久停在「思考中」。
+  // 存量配置里只要还是这个旧默认值，就一并改成不限。
+  if (value.events?.streamTimeoutMs === LEGACY_EVENT_STREAM_TIMEOUT_MS) {
+    value.events = { ...value.events, streamTimeoutMs: defaults.events.streamTimeoutMs };
+  }
   return { value, migrated: legacy || JSON.stringify(value) !== JSON.stringify(raw) };
 }
 
@@ -156,12 +168,15 @@ function validateConfig(config) {
   for (const key of ["pollIntervalMs", "readyTimeoutMs", "requestTimeoutMs", "restartBaseMs", "restartMaxMs", "idleMs"]) {
     assertNumber(config.sidecar[key], `sidecar.${key}`, { min: 1, integer: true });
   }
+  // 0 = 不限（长任务等模型跑完，不截断）
+  assertNumber(config.sidecar.longRequestTimeoutMs, "sidecar.longRequestTimeoutMs", { min: 0, integer: true });
   assertNumber(config.sidecar.responseMaxBytes, "sidecar.responseMaxBytes", { min: 1024, max: 64 * 1024 * 1024, integer: true });
   assertNumber(config.sidecar.getMaxRetries, "sidecar.getMaxRetries", { min: 0, max: 5, integer: true });
   assertNumber(config.sidecar.poolSize, "sidecar.poolSize", { min: 1, max: 32, integer: true });
   assertNumber(config.events.reconnectDelayMs, "events.reconnectDelayMs", { min: 1, integer: true });
   assertNumber(config.events.heartbeatTimeoutMs, "events.heartbeatTimeoutMs", { min: 1000, integer: true });
-  assertNumber(config.events.streamTimeoutMs, "events.streamTimeoutMs", { min: 1000, integer: true });
+  // 0 = 事件流不限寿命，只在心跳超时时重连（避免周期性断流丢掉 session.idle）
+  assertNumber(config.events.streamTimeoutMs, "events.streamTimeoutMs", { min: 0, integer: true });
   assertNumber(config.events.bufferSize, "events.bufferSize", { min: 1, max: 10000, integer: true });
   assertNumber(config.events.maxEventBytes, "events.maxEventBytes", { min: 1024 * 1024, max: 256 * 1024 * 1024, integer: true });
   for (const key of ["maxBodyBytes", "maxAttachmentBytes", "maxExportBytes"]) {

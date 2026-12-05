@@ -1,5 +1,5 @@
 const { AppError } = require("../../lib/errors");
-const { clone, deepMerge, getPath, nodeConfig, resolveTemplate } = require("./helpers");
+const { clone, deepMerge, getPath, nodeConfig, resolvePath, resolveTemplate } = require("./helpers");
 
 function scopeFor(input, config, item, index) {
   const scope = Object.assign(Object.create(null), input && typeof input === "object" && !Array.isArray(input) ? input : {});
@@ -67,10 +67,10 @@ function matches(item, condition, scope) {
 function mergeValues(input, config) {
   const scope = scopeFor(input, config);
   let values;
-  if (Array.isArray(config.sources)) values = config.sources.map((source) => getPath(scope, source));
-  else if (typeof config.sources === "string") values = [getPath(scope, config.sources)];
+  if (Array.isArray(config.sources)) values = config.sources.map((source) => resolvePath(scope, source));
+  else if (typeof config.sources === "string") values = [resolvePath(scope, config.sources)];
   else if (Array.isArray(input)) values = input;
-  else if (Array.isArray(config.inputs)) values = config.inputs.map((source) => getPath(scope, source));
+  else if (Array.isArray(config.inputs)) values = config.inputs.map((source) => resolvePath(scope, source));
   else values = [input];
   if (config.mergeRule === "concat" || config.rule === "concat") return values.flat();
   if (config.mergeRule === "deep" || config.rule === "deep") return deepMerge(...values);

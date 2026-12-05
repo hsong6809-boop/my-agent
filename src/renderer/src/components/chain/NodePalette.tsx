@@ -226,7 +226,7 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-[13px] font-semibold">添加节点</h2>
-          <p className="text-[10.5px] text-muted-foreground">首版支持 5 类执行器</p>
+          <p className="text-[10.5px] text-muted-foreground">当前支持 10 类执行器</p>
         </div>
         <button
           type="button"

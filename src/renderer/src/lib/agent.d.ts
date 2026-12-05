@@ -371,7 +371,7 @@ export interface AgentBridge {
   exportData(): Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   deleteData(scope: "task" | "memory" | "session" | "logs", id?: string): Promise<{ ok: boolean; deleted?: number }>;
 
-  listChains(): Promise<ChainLibrary>;
+  listChains(options?: { runsLimit?: number; runsOffset?: number }): Promise<ChainLibrary>;
   getChainDraft(id: string): Promise<ChainDraft>;
   createChain(input: ChainCreateInput): Promise<ChainDraft>;
   updateChainDraft(id: string, patch: ChainDraftPatch): Promise<ChainDraft>;
@@ -384,7 +384,7 @@ export interface AgentBridge {
   confirmChainFix(id: string): Promise<ChainVersion>;
   startChainRun(versionId: string, input: Record<string, unknown>): Promise<ChainRun>;
   getChainRun(id: string): Promise<ChainRun>;
-  controlChainRun(id: string, action: "pause" | "resume" | "cancel" | "retry"): Promise<ChainRun>;
+  controlChainRun(id: string, action: "pause" | "resume" | "cancel" | "retry", confirmedBy?: string): Promise<ChainRun>;
   respondChainRun(id: string, nodeId: string, response: unknown): Promise<ChainRun>;
   submitChainRunFeedback(id: string, feedback: { category: string; comment: string }): Promise<{ id: string; category: string; comment: string; createdAt: string }>;
   createChainDraftFromVersion(versionId: string): Promise<ChainDraft>;

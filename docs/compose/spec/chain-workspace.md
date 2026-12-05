@@ -7,11 +7,11 @@ source: feat/chain-mode
 
 # 链路模式完整方案
 
-> 设计基线：本文描述完整链路产品方案。主进程后端与界面已于 2026-12-01 从 `feat/chain-mode` 合入，并作为一级模式在主导航开放（前端 `src/renderer/src/components/chain`，后端 `src/main/chains`）。执行器契约、超时与报告三类缺陷仍需逐项验收。当前发布状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
+> 设计基线：本文描述完整链路产品方案。主进程后端与界面已于 2026-12-01 从 `feat/chain-mode` 合入，并作为一级模式在主导航开放（前端 `src/renderer/src/components/chain`，后端 `src/main/chains`）。节点模型与执行器均为十类；执行器契约、超时与报告三类缺陷按 [链路系统优化方案](../../chain-system-optimization-plan.md) 的 Phase 1–3 逐项验收。当前发布状态见 [../../roadmap-1.2/progress.md](../../roadmap-1.2/progress.md)。
 
 ## Report
 
-**What was built** — 与 Agent 交互并列的正式“链路”一级模式：链路库、设计/测试/固定三阶段工作台、架构师会话、九类节点模型与十类执行器、临时/固定版本生命周期、四层验收门槛与人工抽检、能力卡、固定链路使用会话、纵向运行时间线、成品/反馈/运行沉淀、版本面板和审计。后端接入 ChainStore/ChainRunner/Architect/TestService、现有 Agent 引擎、ToolRegistry、MemoryStore、Skills、MCP 客户端与 IPC/preload；前端保留现有视觉 token 与产品外壳。
+**What was built** — 与 Agent 交互并列的正式“链路”一级模式：链路库、设计/测试/固定三阶段工作台、架构师会话、十类节点模型与十类执行器、临时/固定版本生命周期、四层验收门槛与人工抽检、能力卡、固定链路使用会话、纵向运行时间线、成品/反馈/运行沉淀、版本面板和审计。后端接入 ChainStore/ChainRunner/Architect/TestService、现有 Agent 引擎、ToolRegistry、MemoryStore、Skills、MCP 客户端与 IPC/preload；前端保留现有视觉 token 与产品外壳。
 
 **Verification** — `npm run check` PASS（typecheck、全量 eslint、34 个测试文件 / 295 项单测、生产 Vite build）；`npx playwright test tests/e2e/chain-workspace.spec.ts` PASS（链路库→能力卡运行→运行时间线→设计/测试/固定→测试报告→风险确认→固定→返回链路库）；真实 Electron 启动冒烟 PASS（链路模式可见、`window.agent.listChains()` 正常、无 renderer console/page error）。真实模型生成冒烟已通过 IPC 进入模型请求，但本机外部模型请求返回 `fetch failed`，未完成端到端模型生成；其余架构师解析、预算和结构化生成由单元测试覆盖。冒烟产生的临时草稿已从应用数据中移出并备份到系统临时目录。
 

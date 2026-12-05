@@ -6,7 +6,18 @@
 >
 > 原则：只记录实际执行过的命令；未执行写 `NOT_RUN`，不把设计目标写成通过
 
-## 0. 本轮新鲜验证
+## 0. 链路优化轮次（2026-12-01）
+
+命令与结果（实际执行）：
+
+- `npm run check`：通过（typecheck + lint + 51 个测试文件 / 555 项 + 生产 build）。
+- `npm test`：51 个测试文件 / 555 项通过。
+- `npm run test:e2e -- tests/e2e/chain-workspace.spec.ts`：7/7 通过（系统 Edge，`CI=1`，独立端口 5198）；覆盖链路库/能力卡/运行/设计/测试/固定、失败修复、取消确认、重启恢复确认、路径产物安全打开、重复等待表单重置、跨项目事件过滤。
+- `npx playwright test -c playwright.electron.config.ts tests/e2e-electron/ui-flows.spec.ts`：3/3 通过；含真实主进程 + preload + IPC 的链路库打开、`listChains()` 空库断言。
+- `npm run build`：通过；仍有既有大 chunk 警告。
+- 本轮未运行：`npm run test:e2e:electron` 全量套件（仅运行 `ui-flows` 文件）；真实模型成功生成仍为 `BLOCKED`（外部 provider 地区限制/超时）。
+
+### 0.0 历史 2026-12-01 优化后 `npm run check:release`
 
 ### 2026-12-01 优化后 `npm run check:release`
 

@@ -464,7 +464,7 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     return id;
   };
 
-  serviceHandle(IPC.CHAIN_LIST, () => chainService().listLibrary());
+  serviceHandle(IPC.CHAIN_LIST, (_event, payload) => chainService().listLibrary(payload && typeof payload === "object" ? payload : {}));
   serviceHandle(IPC.CHAIN_DRAFT_GET, (_event, id) => chainService().getDraft(requireId(id)));
   serviceHandle(IPC.CHAIN_CREATE, (_event, input) => {
     const value = requireObject(input);

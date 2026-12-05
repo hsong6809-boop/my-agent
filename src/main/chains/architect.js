@@ -1,5 +1,6 @@
 const { AppError } = require("../lib/errors");
 const { createDefinition, PERMISSION_WHITELIST, NODE_TYPES } = require("./models");
+const { repairDefinition } = require("./repair");
 const { clone, deepMerge, normalizeUsage } = require("./executors/helpers");
 
 const quietLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
@@ -315,6 +316,15 @@ function sourceText(source) {
   return JSON.stringify(source).slice(0, 100_000);
 }
 
+function formatHistory(history) {
+  if (!Array.isArray(history) || !history.length) return "";
+  return history.slice(-6).map((message) => {
+    const role = message?.role === "user" ? "用户" : message?.role === "architect" ? "架构师" : "系统";
+    const content = typeof message?.content === "string" ? message.content.slice(0, 800) : String(message?.content ?? "");
+    return `${role}：${content}`;
+  }).join("\n").slice(0, 6_000);
+}
+
 function normalizeBudget(value) {
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) return { maxCostUsd: value };
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -357,25 +367,46 @@ class ArchitectService {
     };
   }
 
+  async _createSession(options) {
+    const session = await this.engine.createSession({
+      title: "Chain architect",
+      model: options.model ?? this.defaultModel,
+      signal: options.signal,
+      projectId: options.projectId,
+    });
+    const sessionId = session?.id ?? session?.sessionId;
+    if (!sessionId) throw new AppError("ARCHITECT_SESSION_INVALID", "架构师会话缺少 sessionId", { status: 502 });
+    return sessionId;
+  }
+
   async _generateWithEngine(prompt, options) {
     const startedAt = Date.now();
-    let sessionId;
+    let sessionId = options.sessionId || null;
+    let created = false;
+    const send = (targetSessionId, text) => this.engine.sendMessage(targetSessionId, { text, model: options.model ?? this.defaultModel }, {
+      signal: options.signal,
+      projectId: options.projectId,
+      timeoutMs: options.timeoutMs,
+    });
     try {
-      const session = await this.engine.createSession({
-        title: "Chain architect",
-        model: options.model ?? this.defaultModel,
-        signal: options.signal,
-        projectId: options.projectId,
-      });
-      sessionId = session?.id ?? session?.sessionId;
-      if (!sessionId) throw new AppError("ARCHITECT_SESSION_INVALID", "架构师会话缺少 sessionId", { status: 502 });
-      const result = await this.engine.sendMessage(sessionId, { text: prompt, model: options.model ?? this.defaultModel }, {
-        signal: options.signal,
-        projectId: options.projectId,
-        timeoutMs: options.timeoutMs,
-      });
+      if (!sessionId) {
+        sessionId = await this._createSession(options);
+        created = true;
+      }
+      const result = await send(sessionId, prompt);
       return { raw: result?.text ?? result?.output ?? result, usage: normalizeUsage(result?.usage), sessionId };
     } catch (error) {
+      if (sessionId && !created) {
+        // 复用的会话可能已被删除或失效：带上有界对话历史新建一次，避免用户被迫从头再说一遍。
+        try {
+          const fallbackSessionId = await this._createSession(options);
+          const context = options.historyText ? `\n\n## 之前的对话\n${options.historyText}` : "";
+          const result = await send(fallbackSessionId, `${prompt}${context}`);
+          return { raw: result?.text ?? result?.output ?? result, usage: normalizeUsage(result?.usage), sessionId: fallbackSessionId };
+        } catch (fallbackError) {
+          this.logger.warn("architect session fallback failed", { error: fallbackError.message });
+        }
+      }
       if (sessionId && typeof this.engine.abortSession === "function") {
         try { await this.engine.abortSession(sessionId, { signal: options.signal }); } catch { /* Preserve the architect error. */ }
       }
@@ -387,7 +418,11 @@ class ArchitectService {
   }
 
   async generate(options = {}) {
-    const { requirement, currentDefinition, source, maxNodes = 50, model, signal, projectId, timeoutMs } = options;
+    const { requirement, currentDefinition, source, maxNodes = 50, model, signal, projectId, timeoutMs, sessionId } = options;
+    const historyText = formatHistory(options.history);
+    if (options.history !== undefined && options.history !== null && !Array.isArray(options.history)) {
+      throw new AppError("ARCHITECT_HISTORY_INVALID", "history 必须是消息数组", { status: 400 });
+    }
     if (typeof requirement !== "string" || !requirement.trim()) throw new AppError("ARCHITECT_REQUIREMENT_REQUIRED", "架构师需要需求描述", { status: 400 });
     if (!Number.isSafeInteger(maxNodes) || maxNodes < 1 || maxNodes > 200) throw new AppError("ARCHITECT_NODE_LIMIT", "maxNodes 必须是 1–200 的整数", { status: 400 });
     const prompt = [
@@ -406,6 +441,19 @@ class ArchitectService {
       "## 权限",
       `链路级与节点级都只能使用标准 token：${PERMISSION_WHITELIST.join("、")}。`,
       "不要写中文、缩写或自定义权限名；节点权限必须是链路级权限的子集。",
+      "常见映射：访问行情/新闻/网页数据用 network.fetch；调用 MCP 或外部工具用 mcp.use；读文件用 fs.read；写文件用 fs.write。",
+      "禁止发明 market_data.read、news.read、llm.inference 这类名字。",
+      "",
+      "## 条件边与拓扑（必须遵守）",
+      "条件边必须写成 {\"field\":\"result.approved\",\"op\":\"eq\",\"value\":true}。",
+      `op 只能是：${["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "exists", "truthy"].join("、")}；不能写 path、operator。`,
+      "普通依赖不能形成环；回边必须使用 kind:\"loop\"，并提供 condition 与 maxIterations。",
+      "validate 节点不得再指回 finalize 或更早的生成节点；必须至少有一个入口和一个出口节点。",
+      "节点数控制在 3–10 个；确实需要更多时再说明理由。",
+      "config.agent 默认留空；不要发明 research-architect、report-writer 这类 Agent 模板名。",
+      "Retrieval 只检索本地记忆/知识库，不是联网搜索；需要联网或抓网页请使用 tool 节点（如 browser / web）。",
+      "Map 的 itemsFrom 使用上游输出的直接字段路径（如 researchQuestions），不要写节点 id 或 result 前缀；子流程内引用当前条目用 {{item.xxx}}。",
+      "tests 必须带 id；expected 只写完整的期望输出；不要写 {valid:true}、{error:true} 这类元断言，不确定就省略 expected。",
       "",
       "## 硬性约束",
       `节点总数不得超过 ${maxNodes}；maxParallel 默认 4。`,
@@ -417,22 +465,32 @@ class ArchitectService {
       `## 需求\n${requirement}`,
       currentDefinition ? `## 现有定义\n${JSON.stringify(currentDefinition)}` : "",
       sourceText(source) ? `## 来源材料\n${sourceText(source)}` : "",
+      historyText && !sessionId ? `## 之前的对话\n${historyText}` : "",
     ].filter(Boolean).join("\n");
     let generated;
     if (typeof this.generator === "function") {
       generated = await this.generator(prompt, { requirement, currentDefinition, source, maxNodes, model, signal, projectId });
     } else {
-      generated = await this._generateWithEngine(prompt, { model, signal, projectId, timeoutMs });
+      generated = await this._generateWithEngine(prompt, { model, signal, projectId, timeoutMs, sessionId, historyText });
     }
     const raw = parseJsonObject(generated?.raw ?? generated);
     const definition = normalizeDefinition(raw, currentDefinition, maxNodes);
-    this.logger.info("architect definition generated", { nodeCount: definition.nodes.length, changedNodeIds: definition.changedNodeIds });
+    const repaired = repairDefinition(definition);
+    this.logger.info("architect definition generated", {
+      nodeCount: repaired.definition.nodes.length,
+      changedNodeIds: repaired.definition.changedNodeIds,
+      repairWarnings: repaired.warnings.length,
+    });
+    if (repaired.warnings.length) {
+      this.logger.warn?.("architect output repaired", { warnings: repaired.warnings.slice(0, 20) });
+    }
     return {
-      definition,
-      summary: definition.summary,
-      changedNodeIds: definition.changedNodeIds,
+      definition: repaired.definition,
+      warnings: repaired.warnings,
+      summary: repaired.definition.summary,
+      changedNodeIds: repaired.definition.changedNodeIds,
       usage: generated?.usage ?? {},
-      sessionId: generated?.sessionId,
+      sessionId: generated?.sessionId ?? sessionId,
     };
   }
 

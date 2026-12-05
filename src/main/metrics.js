@@ -1,5 +1,3 @@
-const { AppError } = require("./lib/errors");
-
 function emptyUsage() {
   return { tokens: 0, cost: 0 };
 }
@@ -148,66 +146,22 @@ class Metrics {
   }
 }
 
+/**
+ * 个人 agent 不设任何请求配额。
+ *
+ * 这里曾经按 session/daily/monthly 三个维度卡 token 和费用，还卡并发与速率。
+ * 后果是长任务一超预算，这个会话的所有请求（连读历史、发终止）都被 429 拒掉，
+ * 会话彻底锁死且无法自愈。保留 acquire 接口只是为了调用方不用改，永远放行。
+ */
 class BudgetService {
-  /**
-   * @param {Record<string, *>} [config]
-   * @param {{ metrics?: Metrics | null }} [options]
-   */
+  /** @param {Record<string, *>} [config] @param {{ metrics?: Metrics | null }} [options] */
   constructor(config = {}, { metrics = null } = {}) {
     this.config = config;
     this.metrics = metrics;
-    this.concurrent = 0;
-    this.rateWindows = new Map();
   }
 
-  /** @param {{ projectId?: string, sessionId?: string, requestId?: string, estimatedTokens?: number, estimatedCost?: number }} [fields] */
-  acquire({ projectId, sessionId, requestId, estimatedTokens = 0, estimatedCost = 0 } = {}) {
-    const now = Date.now();
-    const rateKey = projectId || "global";
-    const window = this.rateWindows.get(rateKey);
-    if (!window || now - window.startedAt >= 60000) {
-      this.rateWindows.set(rateKey, { startedAt: now, count: 0 });
-    }
-    const rate = this.rateWindows.get(rateKey);
-    if (rate.count >= this.config.requestsPerMinute) {
-      throw new AppError("RATE_LIMITED", "请求速率超过预算", {
-        status: 429,
-        details: { scope: "rate", limit: this.config.requestsPerMinute, requestId },
-      });
-    }
-    if (this.concurrent >= this.config.maxConcurrent) {
-      throw new AppError("CONCURRENCY_LIMITED", "并发请求超过预算", {
-        status: 429,
-        details: { scope: "concurrency", limit: this.config.maxConcurrent, requestId },
-      });
-    }
-
-    const checks = [
-      ["daily", this.config.dailyTokens, this.config.dailyCost, dayKey(now)],
-      ["monthly", this.config.monthlyTokens, this.config.monthlyCost, monthKey(now)],
-    ];
-    if (sessionId) checks.push(["task", this.config.taskTokens, this.config.taskCost, sessionId]);
-    for (const [scope, tokenLimit, costLimit, scopeId] of checks) {
-      const current = this.metrics?.usageFor(scope, scopeId) ?? emptyUsage();
-      if ((tokenLimit > 0 && current.tokens + estimatedTokens > tokenLimit) ||
-          (costLimit > 0 && current.cost + estimatedCost > costLimit)) {
-        throw new AppError("BUDGET_EXCEEDED", `${scope} Token 或费用超过预算`, {
-          status: 429,
-          details: { scope, tokenLimit, costLimit, requestId },
-        });
-      }
-    }
-
-    rate.count += 1;
-    this.concurrent += 1;
-    let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        this.concurrent = Math.max(0, this.concurrent - 1);
-      },
-    };
+  acquire() {
+    return { release() {} };
   }
 }
 

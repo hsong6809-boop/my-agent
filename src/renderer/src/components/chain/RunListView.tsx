@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -69,13 +69,14 @@ export function RunListView() {
   const loading = useChains((state) => state.loading);
   const error = useChains((state) => state.error);
   const loadLibrary = useChains((state) => state.loadLibrary);
+  const loadMoreRuns = useChains((state) => state.loadMoreRuns);
+  const runTotal = useChains((state) => state.library.runTotal ?? state.library.runs.length);
+  const metrics = useChains((state) => state.library.metrics);
   const openRun = useChains((state) => state.openRun);
   const showLibrary = useChains((state) => state.showLibrary);
   const [chainFilter, setChainFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
-
-  useEffect(() => { void loadLibrary(); }, [loadLibrary]);
 
   const chainNames = useMemo(() => new Map(assets.map((asset) => [asset.id, asset.name])), [assets]);
   const versionNumbers = useMemo(() => new Map(versions.map((version) => [version.id, version.versionNo])), [versions]);
@@ -196,10 +197,16 @@ export function RunListView() {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-border pt-3 text-[10.5px] text-muted-foreground" aria-label="运行统计">
-          <span className="inline-flex items-center gap-1"><History aria-hidden="true" className="size-3" />共 {runs.length} 次</span>
-          <span className="inline-flex items-center gap-1"><LoaderCircle aria-hidden="true" className="size-3" />进行中 {activeCount}</span>
-          <span className="inline-flex items-center gap-1"><CheckCircle2 aria-hidden="true" className="size-3" />已完成 {runs.filter((run) => run.status === "succeeded").length}</span>
-          <span className="inline-flex items-center gap-1"><XCircle aria-hidden="true" className="size-3" />失败 {runs.filter((run) => run.status === "failed" || run.status === "blocked").length}</span>
+          <span className="inline-flex items-center gap-1"><History aria-hidden="true" className="size-3" />共 {runTotal} 次{runs.length < runTotal ? `，已加载 ${runs.length}` : ""}</span>
+          <span className="inline-flex items-center gap-1"><LoaderCircle aria-hidden="true" className="size-3" />进行中 {metrics?.activeRuns ?? activeCount}</span>
+          <span className="inline-flex items-center gap-1"><CheckCircle2 aria-hidden="true" className="size-3" />已完成 {metrics?.succeededRuns ?? runs.filter((run) => run.status === "succeeded").length}</span>
+          <span className="inline-flex items-center gap-1"><XCircle aria-hidden="true" className="size-3" />失败 {metrics?.failedRuns ?? runs.filter((run) => run.status === "failed").length}</span>
+          {metrics?.successRate != null && <span>成功率 {Math.round(metrics.successRate * 100)}%</span>}
+          {runs.length < runTotal && (
+            <button type="button" onClick={() => void loadMoreRuns()} disabled={loading} className="ml-auto inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10.5px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-45">
+              加载更多运行
+            </button>
+          )}
         </div>
       </div>
     </div>

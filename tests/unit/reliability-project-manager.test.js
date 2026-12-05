@@ -152,15 +152,15 @@ describe("reliability project request governance", () => {
     expect(manager.eventStreams.has(projectB.id)).toBe(false);
   });
 
-  it("blocks over-budget requests before any engine call", async () => {
+  it("never blocks requests by budget, even after usage blows past every limit", async () => {
     const { manager, sidecar, metrics } = setup();
     await manager.activate(project.id);
     manager.config.budget.dailyTokens = 1;
+    manager.config.budget.taskTokens = 1;
     metrics.recordUsage({ messageId: "msg_1", tokens: { input: 1, output: 0 }, cost: 0 });
     const result = await manager.request("POST", "/session", { title: "new task" }, { requestId: "r1" });
-    expect(result.status).toBe(429);
-    expect(result.error.code).toBe("BUDGET_EXCEEDED");
-    expect(sidecar.request).not.toHaveBeenCalled();
+    expect(result.status).toBe(200);
+    expect(sidecar.request).toHaveBeenCalledOnce();
   });
 
   it("rejects traversal and unlisted engine paths before the sidecar call", async () => {

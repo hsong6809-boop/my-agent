@@ -10,6 +10,7 @@ const { ArchitectService } = require("./architect");
 const { TestService } = require("./test-service");
 const { McpToolBroker } = require("./mcp-broker");
 const { validateDefinition } = require("./validation");
+const { repairTests } = require("./repair");
 const { createAsset, createAuditEntry, createDraft, clone, iso, normalizeDefinition } = require("./models");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
@@ -32,6 +33,12 @@ function isRecord(value) {
 
 function serviceError(code, message, status = 400, details) {
   return new AppError(code, message, { status, details });
+}
+
+function repairNote(warnings) {
+  if (!Array.isArray(warnings) || !warnings.length) return "";
+  const items = [...new Set(warnings.map((item) => item?.message).filter(Boolean))].slice(0, 5);
+  return `\n\n已自动修正架构师输出中的 ${warnings.length} 项结构问题：${items.join("；")}${warnings.length > items.length ? " 等" : ""}`;
 }
 
 function errorRecord(error) {
@@ -140,23 +147,33 @@ class ChainService {
         delete startOptions.versionId;
         let run = this.runner.start(startOptions);
         const deadline = Date.now() + (timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
-        while (true) {
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) throw serviceError("CHAIN_RUN_WAIT_TIMEOUT", `等待运行 ${run.id} 超时`, 408, { runId: run.id });
-          run = await this.waitForRun(run.id, { timeoutMs: remaining, includeWaiting: true });
-          if (TERMINAL_RUN_STATUSES.has(run.status)) return run;
-          const nodeId = run.waitingNodeId ?? Object.values(run.nodeRuns).find((nodeRun) => ["waiting_input", "waiting_permission"].includes(nodeRun.status))?.nodeId;
-          if (!nodeId) throw serviceError("CHAIN_RUN_WAITING_INVALID", "运行处于等待态但没有等待节点", 500, { runId: run.id });
-          const node = run.definitionSnapshot.nodes.find((item) => item.id === nodeId);
-          if (run.status === "waiting_permission") {
-            this.runner.rejectWaitingNode(run.id, nodeId, "测试运行需要人工权限确认，无法自动继续");
-            continue;
+        try {
+          while (true) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw serviceError("CHAIN_RUN_WAIT_TIMEOUT", `等待运行 ${run.id} 超时`, 408, { runId: run.id });
+            run = await this.waitForRun(run.id, { timeoutMs: remaining, includeWaiting: true });
+            if (TERMINAL_RUN_STATUSES.has(run.status)) return run;
+            const nodeId = run.waitingNodeId ?? Object.values(run.nodeRuns).find((nodeRun) => ["waiting_input", "waiting_permission"].includes(nodeRun.status))?.nodeId;
+            if (!nodeId) throw serviceError("CHAIN_RUN_WAITING_INVALID", "运行处于等待态但没有等待节点", 500, { runId: run.id });
+            const node = run.definitionSnapshot.nodes.find((item) => item.id === nodeId);
+            if (run.status === "waiting_permission") {
+              this.runner.rejectWaitingNode(run.id, nodeId, "测试运行需要人工权限确认，无法自动继续");
+              continue;
+            }
+            const configured = startOptions.responses?.[nodeId];
+            const fallback = node?.type === "human"
+              ? { approved: true, decision: "approved", ...(startOptions.input ?? {}) }
+              : { ...(startOptions.input ?? {}) };
+            this.runner.respond(run.id, nodeId, configured ?? fallback);
           }
-          const configured = startOptions.responses?.[nodeId];
-          const fallback = node?.type === "human"
-            ? { approved: true, decision: "approved", ...(startOptions.input ?? {}) }
-            : { ...(startOptions.input ?? {}) };
-          this.runner.respond(run.id, nodeId, configured ?? fallback);
+        } catch (error) {
+          if (error?.code !== "CHAIN_RUN_WAIT_TIMEOUT") throw error;
+          // 测试等待超时不能留下仍在后台执行的运行：先请求取消，再等它真正收敛。
+          try {
+            this.runner.cancel(run.id);
+            await this.waitForRun(run.id, { timeoutMs: 5_000 });
+          } catch { /* 已终态或取消失败时仍把超时原因交给上层 */ }
+          throw serviceError("CHAIN_TEST_RUN_TIMEOUT", `测试运行 ${run.id} 等待超时，已请求取消`, 408, { runId: run.id, cancelled: true });
         }
       },
     };
@@ -390,16 +407,48 @@ class ChainService {
     const visibleChainIds = options.chainId || options.status ? new Set(assets.map((asset) => asset.id)) : null;
     const document = this.store._load();
     const inScope = (item) => !visibleChainIds || visibleChainIds.has(item.chainId);
+    const allRuns = this.store.listRuns(options.chainId ? { chainId: options.chainId } : {})
+      .sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)));
+    const runsLimit = Number.isInteger(options.runsLimit) ? Math.min(Math.max(options.runsLimit, 1), 500) : 100;
+    const runsOffset = Number.isInteger(options.runsOffset) ? Math.max(options.runsOffset, 0) : 0;
+    const judged = allRuns.filter((run) => run.status === "succeeded" || run.status === "failed");
+    const succeeded = judged.filter((run) => run.status === "succeeded").length;
+    const finishedDurations = allRuns
+      .filter((run) => run.finishedAt && run.startedAt)
+      .map((run) => Date.parse(run.finishedAt) - Date.parse(run.startedAt))
+      .filter((value) => Number.isFinite(value) && value >= 0);
+    const metrics = {
+      totalRuns: allRuns.length,
+      succeededRuns: succeeded,
+      failedRuns: judged.length - succeeded,
+      activeRuns: allRuns.filter((run) => ["idle", "running", "paused", "waiting_input", "waiting_permission", "blocked"].includes(run.status)).length,
+      successRate: judged.length ? succeeded / judged.length : null,
+      totalCostUsd: allRuns.reduce((total, run) => total + (Number(run.usage?.costUsd) || 0), 0),
+      averageDurationMs: finishedDurations.length
+        ? finishedDurations.reduce((total, value) => total + value, 0) / finishedDurations.length
+        : null,
+    };
     return {
       assets: assets.map((asset) => this.decorateAsset(asset)),
-      drafts: document.drafts.filter(inScope).map(clone),
+      drafts: document.drafts.filter(inScope).map((draft) => this.decorateDraft(draft)),
       versions: document.versions.filter(inScope).map(clone),
-      runs: this.store.listRuns(options.chainId ? { chainId: options.chainId } : {}),
+      runs: allRuns.slice(runsOffset, runsOffset + runsLimit),
+      runTotal: allRuns.length,
+      runsLimit,
+      runsOffset,
+      metrics,
     };
   }
 
+  decorateDraft(draft) {
+    if (!draft) return draft;
+    const copy = clone(draft);
+    copy.definition.tests = repairTests(copy.definition?.tests ?? [], []);
+    return copy;
+  }
+
   getDraft(draftId) {
-    return clone(this.requireDraft(draftId));
+    return this.decorateDraft(this.requireDraft(draftId));
   }
 
   async createChain(input = {}) {
@@ -456,12 +505,13 @@ class ChainService {
       });
       const definition = this.prepareDefinition(generated?.definition ?? generated);
       const report = this.validationReport(definition);
+      report.warnings = [...(report.warnings ?? []), ...(generated?.warnings ?? [])];
       if (!report.valid) {
         this.store.updateDraft(savedDraft.id, { validationReport: report });
-        throw serviceError("CHAIN_DEFINITION_INVALID", "架构师生成的链路未通过校验", 400, { errors: report.errors, warnings: report.warnings });
+        throw serviceError("CHAIN_DEFINITION_INVALID", `架构师生成的链路未通过校验：${report.errors.slice(0, 3).map((item) => item.message).join("；")}`, 400, { errors: report.errors, warnings: report.warnings });
       }
       const changedNodeIds = generated?.changedNodeIds ?? definition.changedNodeIds ?? [];
-      const changeSummary = generated?.summary ?? generated?.changeSummary ?? "架构师已生成链路";
+      const changeSummary = `${generated?.summary ?? generated?.changeSummary ?? "架构师已生成链路"}${repairNote(generated?.warnings)}`;
       const architectMessage = {
         id: randomUUID(),
         role: "architect",
@@ -489,6 +539,19 @@ class ChainService {
       this.emitStoredAudit(asset.id, "draft.updated");
       return clone(updated);
     } catch (error) {
+      // 草稿已经持久化：把失败阶段写回对话，用户可以从库里继续设计或重试，而不是被迫重建资产。
+      const failureMessage = {
+        id: randomUUID(),
+        role: "system",
+        content: `架构师生成失败（${error?.code ?? "CHAIN_GENERATION_FAILED"}）：${error?.message ?? String(error)}。草稿已保留，可直接继续描述需求或重试。`,
+        createdAt: iso(),
+      };
+      this.store.updateDraft(savedDraft.id, {
+        messages: [...(savedDraft.messages ?? []), failureMessage],
+        changeSummary: failureMessage.content,
+      });
+      const failedDraft = this.store.getDraft(savedDraft.id);
+      if (failedDraft) this.emitEntity("chain.draft.updated", "draft", failedDraft);
       this.writeAudit({ action: "chain.generation_failed", chainId: asset.id, actor: input.actor, metadata: { draftId: savedDraft.id, error: errorRecord(error) } });
       throw serviceError("CHAIN_GENERATION_FAILED", `链路生成失败: ${error.message}`, error?.status ?? 502, {
         chainId: asset.id,
@@ -548,6 +611,8 @@ class ChainService {
         requirement: message.trim(),
         currentDefinition: draft.definition,
         source: draft.source,
+        sessionId: draft.conversationId ?? undefined,
+        history: (draft.messages ?? []).slice(0, -1),
         projectId: options.projectId ?? draft.projectId ?? this.currentProjectId,
         model: options.model ?? await this.ensureDefaultModel(),
         signal: options.signal,
@@ -559,13 +624,14 @@ class ChainService {
     }
     const definition = this.prepareDefinition(generated?.definition ?? generated);
     const report = this.validationReport(definition);
+    report.warnings = [...(report.warnings ?? []), ...(generated?.warnings ?? [])];
     if (!report.valid) {
       draft = this.store.updateDraft(draftId, { validationReport: report });
       this.emitEntity("chain.draft.updated", "draft", draft);
-      throw serviceError("CHAIN_DEFINITION_INVALID", "架构师修改未通过校验", 400, { draftId, errors: report.errors, warnings: report.warnings });
+      throw serviceError("CHAIN_DEFINITION_INVALID", `架构师修改未通过校验：${report.errors.slice(0, 3).map((item) => item.message).join("；")}`, 400, { draftId, errors: report.errors, warnings: report.warnings });
     }
     const changedNodeIds = generated?.changedNodeIds ?? definition.changedNodeIds ?? [];
-    const changeSummary = generated?.summary ?? generated?.changeSummary ?? "架构师已更新链路";
+    const changeSummary = `${generated?.summary ?? generated?.changeSummary ?? "架构师已更新链路"}${repairNote(generated?.warnings)}`;
     const sensitiveChanges = diffSensitiveChanges(draft.definition, definition);
     if (sensitiveChanges.length && options.confirmed !== true) {
       const pendingMessage = {
@@ -746,6 +812,8 @@ class ChainService {
 
   startFixedRun(versionId, input, options = {}) {
     const version = this.requireVersion(versionId);
+    const asset = this.store.getAsset(version.chainId);
+    if (asset?.status === "archived") throw serviceError("CHAIN_ARCHIVED", "已归档链路不能启动新运行", 409);
     const parentRunId = options.parentRunId ?? null;
     const parentRun = parentRunId ? this.store.getRun(parentRunId) : null;
     const projectId = options.projectId ?? parentRun?.projectId ?? this.currentProjectId;
@@ -759,7 +827,6 @@ class ChainService {
       depth: options.depth ?? 0,
       actor: options.actor,
     });
-    const asset = this.store.getAsset(version.chainId);
     if (asset) {
       const updatedAsset = this.patchAsset(version.chainId, { reuseCount: (asset.reuseCount ?? 0) + 1, lastRunAt: iso(), lastRunStatus: run.status });
       this.emitEntity("chain.asset.updated", "asset", updatedAsset);
@@ -892,7 +959,9 @@ class ChainService {
     let run;
     if (action === "pause") run = this.runner.pause(runId);
     else if (action === "resume") {
-      if (current.status === "blocked" && (typeof options.confirmedBy !== "string" || !options.confirmedBy.trim())) {
+      const interruptedByRestart = current.status === "blocked"
+        && ["APP_RESTART", "RUN_INTERRUPTED"].includes(current.blockedReason?.code);
+      if (interruptedByRestart && (typeof options.confirmedBy !== "string" || !options.confirmedBy.trim())) {
         throw serviceError("CHAIN_RECOVERY_CONFIRMATION_REQUIRED", "恢复重启前运行需要明确确认");
       }
       if (current.status === "blocked") {

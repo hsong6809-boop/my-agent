@@ -1,15 +1,15 @@
 # 1.2 实施进度
 
-> 更新时间：2026-12-01
+> 更新时间：2026-12-05
 >
-> 当前状态：全功能模式已开启（链路 / 工作流 / 技能市场）；真实 Electron E2E 已建立并通过；APK、设备与 NSIS 验收仍未完成
+> 当前状态：1.2.0 已发布并打标签；工作树进入 1.3.0（链路 P0 修复 + 会话折叠）；APK、设备与 NSIS 验收仍未完成
 >
-> 版本：工作树 `1.2.0`；HEAD `1.1.0`；最新标签 `v1.0.0`
+> 版本：工作树 `1.3.0`（开发中）；HEAD `1.2.0`；最新标签 `v1.2.0`（指向 `4238f49`）
 
 ## 0. 当前检查点
 
 - 工作区位于 `feat/chain-merge`，已合入 `feat/chain-mode` 的完整链路实现。不得执行 `reset --hard`、`clean` 或覆盖式清理。
-- 本轮新鲜验证：`npm run check` 通过（50 个测试文件 / 528 项单测、typecheck、lint、build）。
+- 本轮新鲜验证：`npm run check`（typecheck、lint、51 个测试文件 / 555 项、生产 build）、链路 renderer E2E（7/7）、真实 Electron `ui-flows`（3/3，含链路库 IPC 冒烟）均通过。
 - 本轮新增真实 Electron E2E：`npm run test:e2e:electron` 6/6 通过，覆盖启动、聊天、文件预览、sidecar 崩溃恢复、退出落盘、引擎授权审批；sandbox 用临时 userData 与临时自由会话目录，不读写真实用户数据。
 - 用户批准移除有 High advisory 且无上游修复的 `xlsx`，关闭 Excel 预览；CSV/TSV 预览保留。
 - 远程访问普通设置不再返回令牌；令牌通过 Electron `safeStorage` 加密保存并迁移历史明文配置和备份；移动配对默认为当前项目只读，可显式允许会话写入；撤销设备会关闭现存 SSE 连接。
@@ -34,7 +34,7 @@
 | 桌面远程/手机 | 已加固但未设备验收 | LAN HTTPS、SPKI pin、当前项目只读配对默认值、撤销断流；Android/真机仍未验收 |
 | Android 安全代码 | 代码已集成、版本待发布 | EncryptedSharedPreferences、HTTPS pin、拒绝 HTTP/v1；JVM 不等于 APK/设备验证 |
 | 浏览器/文件预览 | 已集成 | BrowserController、WebSocket 过滤、`preview://` 消费时重新校验项目路径 |
-| Chain 执行 | 已开启 | 一级导航入口；前端 `components/chain`、后端 `src/main/chains`，10 类执行器与版本/测试门禁均已接入 |
+| Chain 执行 | 已开启，本轮收敛 | 一级导航入口；前端 `components/chain`、后端 `src/main/chains`，10 类执行器与版本/测试门禁；运行终态、超时取消、恢复确认、失败修复、项目隔离、运行历史与存储恢复已按优化方案 Phase 0–5 落地 |
 | Excel 预览 | 未实现 | 只有 CSV/TSV 预览；`SheetPreview` 空壳已清理，未引入表格解析依赖 |
 | 真实 Electron E2E | 已建立 | 主进程 + preload + IPC + fake sidecar；启动/聊天/预览/断线恢复/退出落盘/权限审批 6 场景 |
 | 核心质量门禁 | 已通过 | `npm run check:release`：typecheck/lint/436 tests/Edge E2E/fixture eval/secrets/audit/SBOM/build |
@@ -44,7 +44,7 @@
 | 事项 | 状态 | 退出条件 |
 | --- | --- | --- |
 | 1.2 发布提交与标签 | 未完成 | 工作区干净、审查完成、合入 `main`、创建 annotated `v1.2.0` |
-| Chain 缺陷收敛 | 待验收 | 入口已开放；执行器契约、超时与报告三类缺陷仍需逐项确认并补验收证据 |
+| Chain 缺陷收敛 | 本轮完成 | 按 [链路系统优化方案](../chain-system-optimization-plan.md) 完成 Phase 0–5 本轮范围；真实模型成功生成仍受外部 provider 限制，未作为已完成项 |
 | Android 版本映射 | 阻塞 | 明确 `versionName/versionCode` 规则；debug APK 已构建，但设备 smoke 待完成 |
 | 真实 Electron E2E | 未完成 | 打包版 Electron + preload + IPC + fake sidecar 可重复运行 |
 | Android 设备 smoke | 未完成 | 已构建 debug APK；模拟器/真机完成 HTTPS 配对、REST/SSE/审批测试 |
@@ -60,7 +60,7 @@
 2. 对 packaged Electron + preload + fake sidecar 增加真实 E2E；验证启动、聊天、审批、预览、断线恢复和退出落盘。
 3. 固定 Android 版本映射并构建新 APK；完成设备 HTTPS pin、REST/SSE 重连、撤销和权限 smoke。
 4. 从最终候选提交构建 Windows NSIS，安装、升级、卸载保留数据、N-1 回滚都在隔离 userData 中验证。
-5. Chain 与技能市场已开启；官方技能市场生产源与自动更新仍需完成真实验签 / feed 验收后才能配置启用。
+5. Chain 已开启并作为一级模式；运行生命周期与失败修复按优化方案 Phase 1–3 完成验收，官方技能市场生产源与自动更新仍需完成真实验签 / feed 验收后才能配置启用。
 6. 在通过门禁的同一提交生成 release manifest（commit、工具链、测试、SBOM、artifact hashes、签名状态与未运行项）。
 7. 只有门禁齐全、提交干净、文档同步后才合入 `main` 并创建 annotated `v1.2.0`。
 

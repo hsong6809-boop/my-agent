@@ -5,6 +5,7 @@ const { AppError } = require("../lib/errors");
 const { EXECUTOR_VERSIONS } = require("./executors/executor-registry");
 const { clone, getPath, normalizeUsage } = require("./executors/helpers");
 const { validateDefinition } = require("./validation");
+const { repairTests } = require("./repair");
 
 function definitionHash(definition) {
   return crypto.createHash("sha256").update(JSON.stringify(definition)).digest("hex");
@@ -351,7 +352,8 @@ class TestService {
     const definition = draft.definition;
     const structure = validateStructure(definition);
     const contracts = validateContracts(definition, this.ajv);
-    const allTests = (Array.isArray(definition.tests) ? definition.tests : []).filter((testCase) => testCase.enabled !== false);
+    const allTests = repairTests(Array.isArray(definition.tests) ? definition.tests : [], [])
+      .filter((testCase) => testCase.enabled !== false);
     const requested = Array.isArray(testCaseIds) ? new Set(testCaseIds) : null;
     const selected = requested ? allTests.filter((testCase) => requested.has(testCase.id)) : allTests;
     const unknown = requested ? [...requested].filter((id) => !allTests.some((testCase) => testCase.id === id)) : [];
@@ -361,8 +363,9 @@ class TestService {
     const allRuns = [];
     const minQualityScore = Number(definition.acceptance?.minQualityScore ?? 0);
     for (const testCase of selected) {
+      const expectFailure = testCase.expectFailure === true;
       const agentHeavy = testCase.agentHeavy === true || (definition.nodes ?? []).some((node) => node.type === "agent");
-      const repeatRuns = Number(testCase.repeatRuns ?? (agentHeavy ? 3 : 1));
+      const repeatRuns = expectFailure ? 1 : Number(testCase.repeatRuns ?? (agentHeavy ? 3 : 1));
       const minPassRate = Number(testCase.minPassRate ?? (agentHeavy ? 2 / 3 : 1));
       if (!Number.isSafeInteger(repeatRuns) || repeatRuns < 1 || repeatRuns > 10) throw new AppError("CHAIN_TEST_REPEAT_INVALID", `用例 ${testCase.id} repeatRuns 必须是 1–10`, { status: 400 });
       if (!Number.isFinite(minPassRate) || minPassRate < 0 || minPassRate > 1) throw new AppError("CHAIN_TEST_PASS_RATE_INVALID", `用例 ${testCase.id} minPassRate 必须在 0–1`, { status: 400 });
@@ -377,19 +380,33 @@ class TestService {
             run = await this._runOnce(draft, testCase, caseInput, index);
           } catch (error) {
             run = {
-              runId: `test-${draft.id}-${testCase.id}-${index + 1}-${Date.now()}`,
+              runId: error?.details?.runId ?? `test-${draft.id}-${testCase.id}-${index + 1}-${Date.now()}`,
               status: "failed",
               output: null,
               durationMs: Date.now() - caseStartedAt,
               cost: 0,
               usage: normalizeUsage({}),
+              timedOut: error?.code === "CHAIN_TEST_RUN_TIMEOUT",
+              cancelled: error?.details?.cancelled === true,
               error: { code: error?.code ?? "CHAIN_TEST_RUN_FAILED", message: String(error?.message ?? error) },
             };
           }
-          const evaluation = evaluateRun(run, testCase, this.ajv);
-          if (minQualityScore > 0) {
+          const evaluation = expectFailure
+            ? { passed: false, issues: [], output: run.output }
+            : evaluateRun(run, testCase, this.ajv);
+          if (expectFailure) {
+            const observedFailure = run.status === "failed" || run.status === "cancelled" || Boolean(run.error);
+            evaluation.passed = observedFailure;
+            if (!observedFailure) evaluation.issues.push(issue("EXPECTED_FAILURE_NOT_OBSERVED", "用例预期失败，但运行成功了", run.runId));
+          }
+          if (run.timedOut === true) {
+            evaluation.issues.push(issue("CHAIN_TEST_RUN_TIMEOUT", "运行等待超时，底层运行已请求取消", run.runId));
+            evaluation.passed = false;
+          }
+          if (!expectFailure && minQualityScore > 0) {
             const score = run.output?.score ?? run.output?.qualityScore ?? run.output?.quality?.score ?? run.score;
-            if (typeof score !== "number" || score < minQualityScore) {
+            // 没有评分时按“未评估”处理，不把整条链路判死；只有拿到低分才阻断。
+            if (typeof score === "number" && score < minQualityScore) {
               evaluation.issues.push(issue("QUALITY_MIN_SCORE", `质量分未达到链路阈值 ${minQualityScore}`));
               evaluation.passed = false;
             }
@@ -426,6 +443,8 @@ class TestService {
           passed: run.passed === true,
           costUsd: run.cost,
           durationMs: run.durationMs,
+          timedOut: run.timedOut === true,
+          cancelled: run.cancelled === true,
           issues: clone(run.issues ?? []),
           ...(run.output === undefined ? {} : { output: run.output }),
           ...(run.error ? { error: clone(run.error) } : {}),

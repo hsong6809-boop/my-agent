@@ -937,7 +937,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
               <MousePointer2 className="mb-3 size-8 text-muted-foreground/50" />
               <p className="text-[13px] font-medium">从第一个节点开始</p>
-              <p className="mt-1 text-[11.5px] text-muted-foreground">添加 Agent、Script、Processor、Human 或 Validator。</p>
+              <p className="mt-1 text-[11.5px] text-muted-foreground">从节点面板选择合适的执行器。</p>
               <button type="button" onClick={() => setPaletteOpen(true)} className="pointer-events-auto mt-3 rounded-md bg-primary px-3 py-1.5 text-[11.5px] text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
                 添加节点
               </button>

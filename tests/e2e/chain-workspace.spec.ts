@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 const now = "2026-11-29T12:00:00.000Z";
 const definition = {
@@ -225,14 +225,34 @@ const run = {
   finishedAt: now,
 };
 
-test("链路库、能力卡、运行时间线和三阶段设计工作台可实际点击", async ({ page }) => {
+type MockLibrary = {
+  assets: unknown[];
+  drafts: unknown[];
+  versions: unknown[];
+  runs: unknown[];
+  report?: unknown;
+  run?: unknown;
+};
+
+async function installChainMock(page: Page, library: MockLibrary) {
   await page.addInitScript(({ library }) => {
     const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+    const state = window as unknown as {
+      __chainCalls: { control: unknown[]; fix: unknown[]; openExternal: unknown[] };
+      __chainEmit?: (event: unknown) => void;
+    };
+    state.__chainCalls = { control: [], fix: [], openExternal: [] };
+    const report = (library as unknown as { report?: unknown }).report;
+    const run = (library as unknown as { run?: unknown }).run;
+    const findRun = (id: string) => library.runs.find((item) => (item as { id?: string }).id === id) ?? run ?? library.runs[0];
     const api = {
-      meta: async () => ({ projectDir: "", projectId: null, dev: true }),
+      meta: async () => ({ projectDir: "D:/chain-project", projectId: "project-1", dev: true }),
       ready: async () => ({ ok: true }),
-      onEvent: () => () => {},
-      listProjects: async () => ({ projects: [], activeProjectId: null, connected: true }),
+      onEvent: (callback: (event: unknown) => void) => {
+        state.__chainEmit = callback;
+        return () => {};
+      },
+      listProjects: async () => ({ projects: [], activeProjectId: "project-1", connected: true }),
       listAllSessions: async () => ({ ok: true, sessions: [] }),
       listTasks: async () => [],
       setTheme: async () => ({ ok: true }),
@@ -245,18 +265,25 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
       del: async () => ({ ok: true, status: 200, data: {} }),
       request: async () => ({ ok: true, status: 200, data: {} }),
       listChains: async () => clone(library),
-      getChainDraft: async (id: string) => clone(library.drafts.find((item: { id: string }) => item.id === id)),
+      getChainDraft: async (id: string) => clone(library.drafts.find((item) => (item as { id?: string }).id === id)),
       createChain: async () => clone(library.drafts[0]),
-      updateChainDraft: async (id: string) => clone(library.drafts.find((item: { id: string }) => item.id === id)),
-      validateChainDraft: async () => clone(library.versions[0].validationReport),
-      sendChainArchitectMessage: async (id: string) => ({ draft: clone(library.drafts.find((item: { id: string }) => item.id === id)), changeSummary: "已更新" }),
-      runChainTests: async () => clone((library as unknown as { report: unknown }).report),
-      fixChainDraft: async (id: string) => ({ draft: clone(library.drafts.find((item: { id: string }) => item.id === id)), report: clone((library as unknown as { report: unknown }).report) }),
+      updateChainDraft: async (id: string) => clone(library.drafts.find((item) => (item as { id?: string }).id === id)),
+      validateChainDraft: async () => clone((library.versions[0] as { validationReport: unknown }).validationReport),
+      sendChainArchitectMessage: async (id: string) => ({ draft: clone(library.drafts.find((item) => (item as { id?: string }).id === id)), changeSummary: "已更新" }),
+      runChainTests: async () => clone(report),
+      fixChainDraft: async (id: string, input?: unknown) => {
+        state.__chainCalls.fix.push(input);
+        const item = library.drafts.find((draft) => (draft as { id?: string }).id === id) as Record<string, unknown> | undefined;
+        return { draft: { ...clone(item), testReports: [clone(report)] }, report: clone(report) };
+      },
       confirmChainFix: async () => clone(library.versions[0]),
-      startChainRun: async () => clone((library as unknown as { run: unknown }).run),
-      getChainRun: async () => clone((library as unknown as { run: unknown }).run),
-      controlChainRun: async () => clone((library as unknown as { run: unknown }).run),
-      respondChainRun: async () => clone((library as unknown as { run: unknown }).run),
+      startChainRun: async () => clone(run ?? library.runs[0]),
+      getChainRun: async (id: string) => clone(findRun(id)),
+      controlChainRun: async (id: string, action: string, confirmedBy?: string) => {
+        state.__chainCalls.control.push({ id, action, confirmedBy });
+        return clone(findRun(id));
+      },
+      respondChainRun: async (id: string) => clone(findRun(id)),
       createChainDraftFromVersion: async () => clone(library.drafts[0]),
       setDefaultChainVersion: async () => clone(library.assets[0]),
       archiveChain: async () => clone(library.assets[0]),
@@ -264,23 +291,34 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
       importChain: async () => clone(library.assets[0]),
       exportChain: async () => "{}",
       exportFile: async () => ({ ok: true, canceled: true }),
+      openFileExternal: async (filePath: string) => {
+        state.__chainCalls.openExternal.push(filePath);
+        return { ok: true };
+      },
     };
     Object.defineProperty(window, "agent", { value: api, configurable: true });
-  }, { library: { assets: [fixedAsset, draftAsset], drafts: [draft], versions: [version], runs: [run], report, run } });
+  }, { library });
+}
+
+test("链路库、能力卡、运行时间线和三阶段设计工作台可实际点击", async ({ page }) => {
+  await installChainMock(page, { assets: [fixedAsset, draftAsset], drafts: [draft], versions: [version], runs: [run], report, run });
 
   await page.goto("/");
   await expect(page.getByText("Lian code")).toBeVisible();
   await page.getByRole("button", { name: "链路", exact: true }).click();
   await expect(page.getByRole("heading", { name: "链路库" })).toBeVisible();
+  await page.screenshot({ path: ".playwright-mcp/chain-library.png", fullPage: true });
   await expect(page.getByText("漫剧剧本流水线").first()).toBeVisible();
   await expect(page.getByText("知识卡生成草稿").first()).toBeVisible();
 
   await page.getByRole("button", { name: /使用链路/ }).first().click();
   await expect(page.getByText("这是使用链路的地方")).toBeVisible();
+  await page.screenshot({ path: ".playwright-mcp/chain-capability-card.png", fullPage: true });
   await page.getByPlaceholder("描述这次要完成的任务、目标受众和特殊要求…").fill("写一个悬疑开场");
   await page.getByRole("button", { name: "开始运行这条链路" }).click();
   await expect(page.getByText("运行摘要").first()).toBeVisible();
   await expect(page.getByText("剧本终稿").first()).toBeVisible();
+  await page.screenshot({ path: ".playwright-mcp/chain-run.png", fullPage: true });
 
   // 运行视图 → 运行记录 → 链路库 是两跳导航
   await page.getByRole("button", { name: /返回运行记录/ }).click();
@@ -288,6 +326,7 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
   await expect(page.getByText("知识卡生成草稿").first()).toBeVisible();
   await page.getByRole("button", { name: /继续设计/ }).first().click();
   await expect(page.getByLabel("链路设计工作台")).toBeVisible();
+  await page.screenshot({ path: ".playwright-mcp/chain-design.png", fullPage: true });
   await expect(page.getByRole("button", { name: "设计", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "测试", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "固定", exact: true })).toBeVisible();
@@ -304,4 +343,205 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: /确认固定为 v/ }).click();
   await expect(page.getByRole("heading", { name: "链路库" })).toBeVisible();
+});
+
+const activeRunFixture = {
+  ...run,
+  id: "run-active",
+  status: "running" as const,
+  finishedAt: null,
+  nodeRuns: {
+    writer: { ...run.nodeRuns.writer, status: "running" as const, finishedAt: null },
+    checker: { ...run.nodeRuns.checker, status: "pending" as const },
+  },
+};
+
+const blockedRunFixture = {
+  ...run,
+  id: "run-blocked",
+  status: "blocked" as const,
+  finishedAt: null,
+  blockedReason: { code: "APP_RESTART", message: "应用重启，需要确认恢复" },
+  error: { code: "APP_RESTART", message: "应用重启，需要确认恢复" },
+  nodeRuns: {
+    writer: { ...run.nodeRuns.writer, status: "pending" as const, error: { code: "APP_RESTART", message: "节点执行被中断" } },
+    checker: { ...run.nodeRuns.checker, status: "pending" as const },
+  },
+};
+
+const pathArtifactRun = {
+  ...run,
+  id: "run-artifact",
+  artifacts: [{ id: "artifact-path", name: "交付文件", type: "file" as const, path: "artifacts/report.md", sourceNodeId: "checker", createdAt: now }],
+};
+
+const gateDefinition = {
+  ...definition,
+  nodes: [{
+    id: "gate",
+    name: "补充输入",
+    type: "input",
+    config: { fields: [{ name: "note", label: "备注", type: "text", required: false }] },
+    inputSchema: { type: "object", additionalProperties: true },
+    outputSchema: { type: "object", additionalProperties: true },
+    dependsOn: [],
+    timeout: 60000,
+    retries: 0,
+    permissions: {},
+    position: { x: 80, y: 120 },
+  }],
+  edges: [],
+  tests: [],
+  maxParallel: 1,
+};
+
+function waitingRunFixture(attempt: number) {
+  return {
+    ...run,
+    id: "run-waiting",
+    status: "waiting_input" as const,
+    finishedAt: null,
+    definitionSnapshot: gateDefinition,
+    artifacts: [],
+    output: null,
+    nodeRuns: {
+      gate: {
+        nodeId: "gate",
+        status: "waiting_input" as const,
+        attempt,
+        iteration: 1,
+        input: {},
+        output: null,
+        logs: [],
+        usage: { tokens: 0, costUsd: 0, durationMs: 0 },
+        error: null,
+        waiting: {
+          kind: "input" as const,
+          title: "补充信息",
+          fields: [{ name: "note", label: "备注", type: "text", required: false }],
+        },
+      },
+    },
+  };
+}
+
+const failedReport = {
+  ...report,
+  id: "report-failed",
+  eligibleToFix: false,
+  passRate: 0,
+  gates: {
+    ...report.gates,
+    realRun: { passed: false, issues: [{ code: "REAL_RUN_FAILED", message: "编剧节点执行失败", field: "$" }] },
+    standardCases: { passed: false, issues: [{ code: "TEST_CASE_FAILED", message: "用例未通过", field: "$" }] },
+  },
+  cases: [{ ...report.cases[0], passed: false, passRate: 0 }],
+};
+
+const repairedReport = { ...report, id: "report-repaired", eligibleToFix: true };
+
+function libraryWithRuns(runs: unknown[]) {
+  return { assets: [fixedAsset], drafts: [] as unknown[], versions: [version], runs };
+}
+
+test("失败报告可以直接交给架构师修复并完整回归", async ({ page }) => {
+  await installChainMock(page, {
+    assets: [draftAsset],
+    drafts: [{ ...draft, testReports: [failedReport] }],
+    versions: [version],
+    runs: [],
+    report: repairedReport,
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: /继续设计/ }).first().click();
+  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "尚未通过固定门槛" })).toBeVisible();
+
+  await page.getByRole("button", { name: /让架构师修复并完整回归/ }).click();
+
+  await expect(page.getByRole("heading", { name: "固定检查清单" })).toBeVisible({ timeout: 15_000 });
+  const calls = await page.evaluate(() => (window as unknown as { __chainCalls: { fix: unknown[] } }).__chainCalls.fix);
+  expect(calls).toEqual([{ fullRegression: true }]);
+});
+
+test("取消运行需要二次确认并带用户确认标记", async ({ page }) => {
+  await installChainMock(page, libraryWithRuns([activeRunFixture]));
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: "运行记录" }).first().click();
+  await page.getByRole("button", { name: /打开运行详情/ }).click();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "取消这次运行？" })).toBeVisible();
+  await page.getByRole("button", { name: "确认取消" }).click();
+  const calls = await page.evaluate(() => (window as unknown as { __chainCalls: { control: unknown[] } }).__chainCalls.control);
+  expect(calls).toEqual([{ id: "run-active", action: "cancel", confirmedBy: "local-user" }]);
+});
+
+test("重启恢复会说明重跑影响并要求确认", async ({ page }) => {
+  await installChainMock(page, libraryWithRuns([blockedRunFixture]));
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: "运行记录" }).first().click();
+  await page.getByRole("button", { name: /打开运行详情/ }).click();
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "确认恢复运行？" })).toBeVisible();
+  await expect(page.getByText(/重跑 1 个受影响节点/)).toBeVisible();
+  await page.getByRole("button", { name: "确认恢复" }).click();
+  const calls = await page.evaluate(() => (window as unknown as { __chainCalls: { control: unknown[] } }).__chainCalls.control);
+  expect(calls).toEqual([{ id: "run-blocked", action: "resume", confirmedBy: "local-user" }]);
+});
+
+test("路径型产物通过安全打开接口打开", async ({ page }) => {
+  await installChainMock(page, libraryWithRuns([pathArtifactRun]));
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: "运行记录" }).first().click();
+  await page.getByRole("button", { name: /打开运行详情/ }).click();
+  await page.getByRole("button", { name: "打开文件" }).click();
+  const opened = await page.evaluate(() => (window as unknown as { __chainCalls: { openExternal: unknown[] } }).__chainCalls.openExternal);
+  expect(opened).toEqual(["artifacts/report.md"]);
+});
+
+test("同一节点再次等待时不会复用上一轮答案", async ({ page }) => {
+  await installChainMock(page, libraryWithRuns([waitingRunFixture(1)]));
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: "运行记录" }).first().click();
+  await page.getByRole("button", { name: /打开运行详情/ }).click();
+  await page.getByLabel(/备注/).fill("第一轮答案");
+
+  await page.evaluate((nextRun) => {
+    (window as unknown as { __chainEmit: (event: unknown) => void }).__chainEmit({
+      type: "chain.run.updated",
+      properties: { projectId: "project-1", run: nextRun },
+    });
+  }, waitingRunFixture(2));
+
+  await expect(page.getByLabel(/备注/)).toHaveValue("");
+});
+
+test("非当前项目的链路事件不会进入当前运行列表", async ({ page }) => {
+  await installChainMock(page, libraryWithRuns([]));
+  await page.goto("/");
+  await page.getByRole("button", { name: "链路", exact: true }).click();
+  await page.getByRole("button", { name: "运行记录" }).first().click();
+  await expect(page.getByText("还没有运行记录")).toBeVisible();
+
+  await page.evaluate((foreignRun) => {
+    (window as unknown as { __chainEmit: (event: unknown) => void }).__chainEmit({
+      type: "chain.run.updated",
+      properties: { projectId: "other-project", run: foreignRun },
+    });
+  }, { ...run, id: "run-foreign" });
+  await page.waitForTimeout(150);
+  await expect(page.getByText("还没有运行记录")).toBeVisible();
+
+  await page.evaluate((ownRun) => {
+    (window as unknown as { __chainEmit: (event: unknown) => void }).__chainEmit({
+      type: "chain.run.updated",
+      properties: { projectId: "project-1", run: ownRun },
+    });
+  }, { ...run, id: "run-own" });
+  await expect(page.getByRole("button", { name: /打开运行详情：漫剧剧本流水线/ })).toBeVisible();
 });

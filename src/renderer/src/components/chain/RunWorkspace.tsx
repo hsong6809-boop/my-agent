@@ -125,11 +125,14 @@ export function RunWorkspace() {
   const assets = useChains((state) => state.library.assets);
   const selectNode = useChains((state) => state.selectNode);
   const controlRun = useChains((state) => state.controlRun);
+  const createDraftFromVersion = useChains((state) => state.createDraftFromVersion);
   const showRuns = useChains((state) => state.showRuns);
   const showLibrary = useChains((state) => state.showLibrary);
   const [pending, setPending] = useState<"pause" | "resume" | "cancel" | "retry" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"cancel" | "recover" | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const active = run ? ACTIVE_STATUSES.includes(run.status) : false;
@@ -147,7 +150,8 @@ export function RunWorkspace() {
   }, [runId]);
 
   const nodeRuns = useMemo(() => (run ? nodeRunsOf(run) : []), [run]);
-  const waitingNode = nodeRuns.find((nodeRun) => nodeRun.status === "waiting_input" || nodeRun.status === "waiting_permission");
+  const waitingNodes = nodeRuns.filter((nodeRun) => nodeRun.status === "waiting_input" || nodeRun.status === "waiting_permission");
+  const waitingNode = waitingNodes[0];
   const runningNodes = nodeRuns.filter((nodeRun) => nodeRun.status === "running");
   const succeededNodes = nodeRuns.filter((nodeRun) => nodeRun.status === "succeeded");
   const failedNodes = nodeRuns.filter((nodeRun) => nodeRun.status === "failed");
@@ -157,22 +161,27 @@ export function RunWorkspace() {
   const chainName = run
     ? run.definitionSnapshot.name || assets.find((asset) => asset.id === run.chainId)?.name || "已删除链路"
     : "";
+  const requiresRecoveryConfirmation = run?.status === "blocked"
+    && ["APP_RESTART", "RUN_INTERRUPTED"].includes(run.blockedReason?.code ?? "");
+  const canCreateDraft = Boolean(run?.chainVersionId)
+    && assets.some((asset) => asset.id === run?.chainId && asset.status !== "archived");
   const currentName = runningNodes.length
     ? run?.definitionSnapshot.nodes.find((node) => node.id === runningNodes[0].nodeId)?.name ?? "未命名节点"
     : waitingNode
       ? run?.definitionSnapshot.nodes.find((node) => node.id === waitingNode.nodeId)?.name ?? "未命名节点"
       : null;
 
-  const control = async (action: "pause" | "resume" | "cancel" | "retry") => {
+  const control = async (action: "pause" | "resume" | "cancel" | "retry", confirmedBy?: string) => {
     if (!run || pending) return;
     setPending(action);
     setActionError(null);
     try {
-      await controlRun(run.id, action);
+      await controlRun(run.id, action, confirmedBy);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setPending(null);
+      setConfirmAction(null);
     }
   };
 
@@ -223,13 +232,34 @@ export function RunWorkspace() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {canCreateDraft && (
+                <button
+                  type="button"
+                  disabled={drafting}
+                  onClick={async () => {
+                    if (!run?.chainVersionId || drafting) return;
+                    setDrafting(true);
+                    setActionError(null);
+                    try {
+                      await createDraftFromVersion(run.chainVersionId);
+                    } catch (cause) {
+                      setActionError(cause instanceof Error ? cause.message : String(cause));
+                      setDrafting(false);
+                    }
+                  }}
+                  className={ghostButtonClass}
+                >
+                  {drafting ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <GitBranch aria-hidden="true" className="size-3.5" />}
+                  {drafting ? "正在创建…" : "基于此版本修改"}
+                </button>
+              )}
               <button type="button" disabled={!canPause || pending !== null} onClick={() => void control("pause")} className={ghostButtonClass}>
                 {pending === "pause" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Pause aria-hidden="true" className="size-3.5" />}暂停
               </button>
-              <button type="button" disabled={!canResume || pending !== null} onClick={() => void control("resume")} className={primaryButtonClass}>
+              <button type="button" disabled={!canResume || pending !== null} onClick={() => requiresRecoveryConfirmation ? setConfirmAction("recover") : void control("resume")} className={primaryButtonClass}>
                 {pending === "resume" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Play aria-hidden="true" className="size-3.5" />}继续
               </button>
-              <button type="button" disabled={!canCancel || pending !== null} onClick={() => void control("cancel")} className={dangerButtonClass}>
+              <button type="button" disabled={!canCancel || pending !== null} onClick={() => setConfirmAction("cancel")} className={dangerButtonClass}>
                 {pending === "cancel" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Square aria-hidden="true" className="size-3.5" />}取消
               </button>
               <button type="button" disabled={!canRetry || pending !== null} onClick={() => void control("retry")} className={ghostButtonClass}>
@@ -246,12 +276,15 @@ export function RunWorkspace() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-        <div className="mx-auto grid w-full max-w-7xl gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="mx-auto grid w-full max-w-7xl gap-4 2xl:grid-cols-[minmax(0,1fr)_340px] 2xl:items-start">
           <div className="min-w-0 space-y-3">
             {waitingNode && (
               <div role="status" className="flex items-start gap-2 rounded-md border border-amber-600/40 bg-amber-500/5 px-2.5 py-2 text-[10.5px] leading-relaxed text-amber-800 dark:text-amber-300">
                 <MessageSquareText aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                <span>链路停在「{run.definitionSnapshot.nodes.find((node) => node.id === waitingNode.nodeId)?.name ?? "未命名节点"}」，请在下方节点卡片内联完成{waitingNode.status === "waiting_permission" ? "权限确认" : "输入填写"}后继续运行。</span>
+                <span>
+                  链路停在「{run.definitionSnapshot.nodes.find((node) => node.id === waitingNode.nodeId)?.name ?? "未命名节点"}」，请在下方节点卡片内联完成{waitingNode.status === "waiting_permission" ? "权限确认" : "输入填写"}后继续运行。
+                  {waitingNodes.length > 1 ? `当前共有 ${waitingNodes.length} 个节点在等待处理。` : ""}
+                </span>
               </div>
             )}
             <RunResultSummary run={run} onShowResult={() => setResultOpen(true)} />
@@ -311,6 +344,25 @@ export function RunWorkspace() {
           {run.error && <span className="ml-auto text-[10px] text-destructive">{run.error.message}</span>}
         </dl>
       </footer>
+
+      {confirmAction && (
+        <ChainDialog
+          title={confirmAction === "cancel" ? "取消这次运行？" : "确认恢复运行？"}
+          description={confirmAction === "cancel" ? "取消后未完成节点会停止，已生成的产物仍会保留。" : "应用重启后，受影响节点会从节点边界重新执行，可能再次触发工具、脚本或外部副作用。"}
+          onClose={() => { if (!pending) setConfirmAction(null); }}
+          className="max-w-md"
+        >
+          <div className={cn("rounded-md border px-3 py-2.5 text-[11.5px] leading-relaxed", confirmAction === "cancel" ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-amber-600/40 bg-amber-500/5 text-amber-900 dark:text-amber-200")}>
+            {confirmAction === "cancel" ? "确定停止当前运行吗？这不会删除已完成节点的结果。" : `本次恢复将重跑 ${nodeRuns.filter((nodeRun) => nodeRun.error?.code === "APP_RESTART" || nodeRun.error?.code === "RUN_INTERRUPTED").length} 个受影响节点。请确认你接受可能的重复执行。`}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" data-autofocus onClick={() => setConfirmAction(null)} disabled={pending !== null} className={ghostButtonClass}>返回</button>
+            <button type="button" onClick={() => void control(confirmAction === "cancel" ? "cancel" : "resume", "local-user")} disabled={pending !== null} className={cn(buttonClass, confirmAction === "cancel" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : "bg-brand text-brand-foreground hover:bg-brand/90")}>
+              {pending === "cancel" || pending === "resume" ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : null}{pending === "cancel" || pending === "resume" ? "处理中…" : confirmAction === "cancel" ? "确认取消" : "确认恢复"}
+            </button>
+          </div>
+        </ChainDialog>
+      )}
 
       {resultOpen && (
         <ChainDialog title="成品" description={`${chainName} · ${versionNo ? `v${versionNo}` : "草稿快照"} · ${CHAIN_STATUS_LABELS[run.status]}`} onClose={() => setResultOpen(false)} className="max-w-3xl">

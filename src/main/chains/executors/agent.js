@@ -37,6 +37,10 @@ async function boundSkills(config, services) {
   return resolved;
 }
 
+function isUnknownAgent(error) {
+  return /agent not found|unknown agent|agent 不存在/i.test(String(error?.message ?? ""));
+}
+
 class AgentExecutor {
   async execute(node, input, context, signal) {
     throwIfAborted(signal);
@@ -46,12 +50,16 @@ class AgentExecutor {
       throw new AppError("CHAIN_ENGINE_UNAVAILABLE", "Agent 节点需要 services.engine", { status: 503 });
     }
     const model = config.model ?? node.model ?? context.defaultModel;
-    const agent = config.agent ?? node.agent;
+    const requestedAgent = config.agent ?? node.agent;
     const projectId = context.projectId;
     const startedAt = Date.now();
+    const skills = await boundSkills(config, context.services);
+    const skillText = skills.filter((skill) => skill.content).map((skill) => `<skill id="${skill.id}">\n${skill.content}\n</skill>`).join("\n");
     let sessionId;
-    try {
-      const skills = await boundSkills(config, context.services);
+    let usedAgent = requestedAgent || undefined;
+    let fallbackFrom = null;
+
+    const runOnce = async (agent) => {
       const session = await engine.createSession({
         title: `Chain ${node.name ?? node.id}`,
         model,
@@ -60,21 +68,25 @@ class AgentExecutor {
         signal,
         projectId,
       });
-      sessionId = session?.id ?? session?.sessionId ?? (typeof session === "string" ? session : undefined);
-      if (!sessionId) throw new AppError("CHAIN_AGENT_SESSION_INVALID", "引擎未返回 Agent sessionId", { status: 502 });
-      if (typeof context.registerNodeSession === "function") await context.registerNodeSession(sessionId);
+      const currentSessionId = session?.id ?? session?.sessionId ?? (typeof session === "string" ? session : undefined);
+      if (!currentSessionId) throw new AppError("CHAIN_AGENT_SESSION_INVALID", "引擎未返回 Agent sessionId", { status: 502 });
+      sessionId = currentSessionId;
+      if (typeof context.registerNodeSession === "function") await context.registerNodeSession(currentSessionId);
       else if (typeof context.services.registerNodeSession === "function") {
-        await context.services.registerNodeSession(context.runId, node.id, sessionId);
+        await context.services.registerNodeSession(context.runId, node.id, currentSessionId);
       }
-      if (context.nodeRun && typeof context.nodeRun === "object") context.nodeRun.sessionId = sessionId;
-      emit(context, "chain.agent.session", { nodeId: node.id, sessionId, runId: context.runId });
+      if (context.nodeRun && typeof context.nodeRun === "object") context.nodeRun.sessionId = currentSessionId;
+      emit(context, "chain.agent.session", { nodeId: node.id, sessionId: currentSessionId, runId: context.runId, agent });
       const scope = Object.assign(Object.create(null), input && typeof input === "object" && !Array.isArray(input) ? input : {});
       scope.input = input;
       scope.args = config.args ?? {};
       scope.upstream = context.upstream ?? context.dependencies ?? {};
+      // Map/Fan-out 子流程里 Agent 需要用 {{item.xxx}} 引用当前条目。
+      if (context.item !== undefined) scope.item = context.item;
+      if (context.index !== undefined) scope.index = context.index;
+      if (context.mapResults !== undefined) scope.mapResults = context.mapResults;
       const prompt = resolveTemplate(config.prompt ?? config.instructions ?? node.prompt ?? "{{input}}", scope);
-      const skillText = skills.filter((skill) => skill.content).map((skill) => `<skill id="${skill.id}">\n${skill.content}\n</skill>`).join("\n");
-      const result = await engine.sendMessage(sessionId, {
+      const result = await engine.sendMessage(currentSessionId, {
         text: skillText ? `${prompt}\n\n${skillText}` : prompt,
         model,
         agent,
@@ -84,10 +96,28 @@ class AgentExecutor {
         projectId,
         ...(config.timeoutMs ?? node.timeoutMs ? { timeoutMs: config.timeoutMs ?? node.timeoutMs } : {}),
       });
+      return result;
+    };
+
+    try {
+      let result;
+      try {
+        result = await runOnce(usedAgent);
+      } catch (error) {
+        if (!usedAgent || !isUnknownAgent(error)) throw error;
+        // 模型常会编造 Agent 模板名；未知模板不应拖垮整个节点，退回默认 Agent 继续执行。
+        fallbackFrom = usedAgent;
+        usedAgent = undefined;
+        if (sessionId && typeof engine.abortSession === "function") {
+          try { await engine.abortSession(sessionId, { projectId, signal }); } catch { /* 忽略清理失败 */ }
+        }
+        sessionId = undefined;
+        result = await runOnce(undefined);
+      }
       throwIfAborted(signal);
       const text = responseText(result);
       let usage = normalizeUsage(result?.usage);
-      if (typeof engine.snapshot === "function") {
+      if (typeof engine.snapshot === "function" && sessionId) {
         const snapshot = engine.snapshot(sessionId);
         const assistant = (snapshot?.messages ?? []).filter((message) => message.role === "assistant");
         const total = assistant.reduce((sum, message) => {
@@ -99,6 +129,7 @@ class AgentExecutor {
       }
       usage.durationMs = Date.now() - startedAt;
       const logs = [...(Array.isArray(result?.logs) ? result.logs : []), `agent:session:${sessionId}`];
+      if (fallbackFrom) logs.push(`agent:fallback:${fallbackFrom}->default`);
       emit(context, "chain.agent.completed", { nodeId: node.id, sessionId, runId: context.runId, usage });
       return {
         output: parseAgentText(text),

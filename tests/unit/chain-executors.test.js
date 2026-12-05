@@ -59,6 +59,38 @@ describe("AgentExecutor", () => {
     expect(engine.sendMessage.mock.calls[0][1].text).toContain("问题: 天气");
   });
 
+  it("falls back to the default agent when the model invents an agent template name", async () => {
+    const engine = {
+      createSession: vi.fn()
+        .mockRejectedValueOnce(Object.assign(new Error('Agent not found: "research-architect". Available agents: build, explore, general'), { code: "ENGINE_ERROR" }))
+        .mockResolvedValueOnce({ id: "session-2" }),
+      sendMessage: vi.fn(async () => ({ text: JSON.stringify({ ok: true }) })),
+      snapshot: vi.fn(() => ({ messages: [] })),
+      abortSession: vi.fn(async () => {}),
+    };
+
+    const result = await new AgentExecutor().execute(
+      { id: "design", name: "设计", config: { prompt: "hi", agent: "research-architect" } },
+      {},
+      { services: { engine }, runId: "run-1" },
+    );
+
+    expect(result.status).toBe("succeeded");
+    expect(engine.createSession).toHaveBeenCalledTimes(2);
+    expect(engine.createSession.mock.calls[1][0].agent).toBeUndefined();
+    expect(result.logs.join(" ")).toContain("agent:fallback:research-architect->default");
+  });
+
+  it("exposes the current map item to the agent prompt scope", async () => {
+    const engine = fakeEngine({ text: JSON.stringify({ ok: true }) });
+    await new AgentExecutor().execute(
+      { id: "analyze", name: "分析", config: { prompt: "问题：{{item.question}}" } },
+      { question: "top" },
+      { services: { engine }, item: { question: "子问题 A" }, index: 0 },
+    );
+    expect(engine.sendMessage.mock.calls[0][1].text).toContain("问题：子问题 A");
+  });
+
   it("falls back to { text } for non-JSON replies and wraps engine failures", async () => {
     const executor = new AgentExecutor();
     const plain = await executor.execute({ id: "a", config: { prompt: "hi" } }, {}, { services: { engine: fakeEngine({ text: "纯文本答复" }) } });
@@ -71,6 +103,40 @@ describe("AgentExecutor", () => {
     await expect(executor.execute({ id: "a", config: { prompt: "hi" } }, {}, { services: { engine: failing } }))
       .rejects.toMatchObject({ code: "CHAIN_AGENT_FAILED", details: { sessionId: "session-1" } });
     expect(failing.abortSession).toHaveBeenCalledWith("session-1", expect.anything());
+  });
+});
+
+describe("ValidatorExecutor", () => {
+  it("skips minScore blocking when the output has no score", async () => {
+    const executor = new ValidatorExecutor();
+    const result = await executor.execute(
+      { id: "v", config: { schema: { type: "object" }, rules: [], minScore: 0.85 } },
+      { report: {} },
+    );
+    expect(result.status).toBe("succeeded");
+    expect(result.logs).toContain("validator:minScore:skipped:no-score");
+  });
+});
+
+describe("MapExecutor", () => {
+  it("resolves itemsFrom against upstream node outputs when prefixed by node id", async () => {
+    const executor = new MapExecutor();
+    const result = await executor.execute(
+      {
+        id: "fan",
+        config: {
+          itemsFrom: "source.result.items",
+          subflow: [{ id: "step", type: "processor", config: {}, dependsOn: [] }],
+        },
+      },
+      { items: ["a", "b"] },
+      {
+        outputs: { source: { result: { items: ["a", "b"] } } },
+        executeNode: async (step, input) => ({ status: "succeeded", output: input }),
+      },
+    );
+    expect(result.status).toBe("succeeded");
+    expect(result.output).toEqual(["a", "b"]);
   });
 });
 

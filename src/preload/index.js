@@ -200,7 +200,7 @@ contextBridge.exposeInMainWorld("agent", Object.freeze({
   exportData: () => ipcRenderer.invoke(IPC.DATA_EXPORT),
   deleteData: (scope, id) => ipcRenderer.invoke(IPC.DATA_DELETE, { scope, id }),
 
-  listChains: () => ipcRenderer.invoke(IPC.CHAIN_LIST),
+  listChains: (options) => ipcRenderer.invoke(IPC.CHAIN_LIST, options ?? {}),
   getChainDraft: (id) => ipcRenderer.invoke(IPC.CHAIN_DRAFT_GET, id),
   createChain: (input) => ipcRenderer.invoke(IPC.CHAIN_CREATE, input),
   updateChainDraft: (id, patch) => ipcRenderer.invoke(IPC.CHAIN_DRAFT_UPDATE, { id, patch }),
@@ -213,10 +213,10 @@ contextBridge.exposeInMainWorld("agent", Object.freeze({
   confirmChainFix: (id) => ipcRenderer.invoke(IPC.CHAIN_CONFIRM_FIX, { id, confirmed: true }),
   startChainRun: (versionId, input) => ipcRenderer.invoke(IPC.CHAIN_RUN_START, { versionId, input }),
   getChainRun: (id) => ipcRenderer.invoke(IPC.CHAIN_RUN_GET, id),
-  controlChainRun: (id, action) => ipcRenderer.invoke(IPC.CHAIN_RUN_CONTROL, {
+  controlChainRun: (id, action, confirmedBy) => ipcRenderer.invoke(IPC.CHAIN_RUN_CONTROL, {
     id,
     action,
-    ...(action === "resume" ? { confirmedBy: "local-user" } : {}),
+    ...(confirmedBy ? { confirmedBy } : {}),
   }),
   respondChainRun: (id, nodeId, response) => ipcRenderer.invoke(IPC.CHAIN_RUN_RESPOND, { id, nodeId, response }),
   submitChainRunFeedback: (id, feedback) => ipcRenderer.invoke(IPC.CHAIN_RUN_FEEDBACK, { id, feedback }),

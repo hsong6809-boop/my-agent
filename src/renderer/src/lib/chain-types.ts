@@ -149,6 +149,7 @@ export interface ChainTestCase {
   minPassRate?: number;
   requiresHumanReview?: boolean;
   enabled?: boolean;
+  expectFailure?: boolean;
 }
 
 export interface ChainAcceptance {
@@ -310,6 +311,7 @@ export interface ChainRun {
   usage: ChainUsage;
   feedback?: Array<{ id: string; category: string; comment: string; createdAt: string }>;
   error: { code: string; message: string; details?: unknown } | null;
+  blockedReason?: { code: string; message: string } | null;
   projectId: string | null;
   startedAt: string;
   finishedAt?: string | null;
@@ -338,6 +340,8 @@ export interface ChainTestRunResult {
   score?: number;
   costUsd: number;
   durationMs: number;
+  timedOut?: boolean;
+  cancelled?: boolean;
   issues: ChainValidationIssue[];
   output?: unknown;
 }
@@ -382,11 +386,25 @@ export interface ChainTestReport {
   affectedNodeIds: string[];
 }
 
+export interface ChainMetrics {
+  totalRuns: number;
+  succeededRuns: number;
+  failedRuns: number;
+  activeRuns: number;
+  successRate: number | null;
+  totalCostUsd: number;
+  averageDurationMs: number | null;
+}
+
 export interface ChainLibrary {
   assets: ChainAsset[];
   drafts: ChainDraft[];
   versions: ChainVersion[];
   runs: ChainRun[];
+  runTotal?: number;
+  runsLimit?: number;
+  runsOffset?: number;
+  metrics?: ChainMetrics;
 }
 
 export interface ChainCreateInput {

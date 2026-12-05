@@ -153,11 +153,11 @@ export default function App() {
         event.preventDefault();
         void pickAndSwitchProject();
       }
-      if (event.key === "Escape" && sending) void handleAbort();
+      if (event.key === "Escape" && (busy || sending)) void handleAbort();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pickAndSwitchProject, sending, handleAbort]);
+  }, [pickAndSwitchProject, busy, sending, handleAbort]);
 
   useEffect(() => {
     registerMessageScroller((id) => listRef.current?.scrollToMessage(id) ?? false);

@@ -248,6 +248,28 @@ describe("ChainStore", () => {
     expect(fs.readFileSync(store.filePath, "utf8")).toBe("{broken");
   });
 
+  it("recovers a corrupt main file from the atomic backup", () => {
+    const store = tempStore();
+    store.createDraft({ name: "第一版", definition: serialDefinition() });
+    store.createDraft({ name: "第二版", definition: serialDefinition() });
+    expect(fs.existsSync(`${store.filePath}.bak.1`)).toBe(true);
+
+    fs.writeFileSync(store.filePath, "{broken", "utf8");
+    const recovered = new ChainStore({ filePath: store.filePath, logger: { error() {}, warn() {} } });
+
+    expect(recovered.listLibrary({})).toHaveLength(1);
+    expect(fs.readFileSync(store.filePath, "utf8")).toBe("{broken");
+  });
+
+  it("refuses unsupported storage versions without touching the file", () => {
+    const store = tempStore();
+    fs.writeFileSync(store.filePath, JSON.stringify({ schemaVersion: 1, assets: [], drafts: [], versions: [], runs: [], auditLog: [] }), "utf8");
+    const before = fs.readFileSync(store.filePath, "utf8");
+
+    expect(errorCode(() => new ChainStore({ filePath: store.filePath, logger: { error() {} } }))).toBe("CORRUPT_CHAIN_STORE");
+    expect(fs.readFileSync(store.filePath, "utf8")).toBe(before);
+  });
+
   it("rejects malformed writes and keeps the previous document", () => {
     const store = tempStore();
     const draft = store.createDraft({ definition: serialDefinition() });

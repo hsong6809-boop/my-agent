@@ -29,6 +29,29 @@ function getPath(value, path, fallback) {
   return current;
 }
 
+/**
+ * 模型生成的路径常带节点 id 或 result 包装（design_research.result.x）。
+ * 先精确匹配，再尝试去掉 .result / 节点前缀，避免合法数据因为路径写法不同取不到。
+ */
+function resolvePath(value, path, fallback) {
+  const direct = getPath(value, path, undefined);
+  if (direct !== undefined) return direct;
+  if (typeof path !== "string" || !path) return fallback;
+  const candidates = new Set();
+  if (path.includes(".result.")) candidates.add(path.replace(/\.result\./g, "."));
+  if (path.startsWith("result.")) candidates.add(path.slice("result.".length));
+  const first = path.split(".")[0];
+  if (value && typeof value === "object" && first && Object.prototype.hasOwnProperty.call(value, first)) {
+    candidates.add(path.slice(first.length + 1));
+  }
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const found = getPath(value, candidate, undefined);
+    if (found !== undefined) return found;
+  }
+  return fallback;
+}
+
 function setPath(target, path, value) {
   const parts = pathParts(path);
   if (!parts.length || parts.some((part) => UNSAFE_PATH_PARTS.has(part))) {
@@ -193,6 +216,7 @@ module.exports = {
   normalizeUsage,
   pathParts,
   positiveInteger,
+  resolvePath,
   resolveTemplate,
   setPath,
   throwIfAborted,

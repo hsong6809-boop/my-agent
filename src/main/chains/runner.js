@@ -471,6 +471,8 @@ class ChainRunner {
     if (!nodeRun || !WAITING_STATUSES.has(nodeRun.status)) {
       throw runnerError("NO_WAITING_NODE", `节点不在等待状态: ${nodeId}`, 409);
     }
+    const rejection = Object.assign(new Error(message), { code: "USER_REJECTED", nodeId });
+    this._abortActiveNodes(runId, rejection);
     return clone(this._persist(runId, (current) => {
       const target = current.nodeRuns[nodeId];
       const error = { code: "USER_REJECTED", message };
@@ -479,13 +481,36 @@ class ChainRunner {
       target.error = error;
       target.finishedAt = iso(this.now());
       target.updatedAt = target.finishedAt;
+      for (const nodeRun of Object.values(current.nodeRuns)) {
+        if (nodeRun.nodeId === nodeId) continue;
+        if (!["running", "waiting_input", "waiting_permission"].includes(nodeRun.status)) continue;
+        // 与 _failRun 保持一致：并行节点立即停止并交回可重试的 pending，避免终态后继续产生副作用。
+        nodeRun.status = "pending";
+        nodeRun.output = null;
+        nodeRun.waiting = null;
+        nodeRun.error = { code: "RUN_FAILED", message: "同批次节点因权限被拒绝而停止" };
+        nodeRun.startedAt = null;
+        nodeRun.finishedAt = null;
+        nodeRun.updatedAt = iso(this.now());
+      }
       current.status = "failed";
       current.waitingNodeId = null;
-      current.error = errorRecord(Object.assign(new Error(message), { code: "USER_REJECTED" }));
+      current.error = errorRecord(rejection);
       current.finishedAt = target.finishedAt;
       current.updatedAt = target.finishedAt;
       return current;
     }));
+  }
+
+  _abortActiveNodes(runId, error) {
+    const runtime = this.runtimes.get(runId);
+    if (!runtime) return;
+    const current = this.store.getRun(runId);
+    for (const [nodeId, controller] of runtime.nodeControllers.entries()) {
+      const nodeRun = current?.nodeRuns?.[nodeId];
+      if (!nodeRun || !["running", "waiting_input", "waiting_permission"].includes(nodeRun.status)) continue;
+      controller.abort(error);
+    }
   }
 
   /**
@@ -735,12 +760,7 @@ class ChainRunner {
   }
 
   _failRun(runId, error) {
-    const runtime = this.runtimes.get(runId);
-    const failure = abortError(null, "RUN_FAILED");
-    for (const [nodeId, controller] of runtime?.nodeControllers.entries() ?? []) {
-      const nodeRun = this.store.getRun(runId)?.nodeRuns[nodeId];
-      if (nodeRun?.status === "running") controller.abort(failure);
-    }
+    this._abortActiveNodes(runId, abortError(null, "RUN_FAILED"));
     return this._persist(runId, (current) => {
       if (TERMINAL_RUN_STATUSES.has(current.status) && current.status !== "failed") return current;
       current.status = "failed";
@@ -785,7 +805,10 @@ class ChainRunner {
     while (true) {
       let run = this.store.getRun(runId);
       const pending = run?.nodeRuns[nodeId];
-      if (!this._isCurrent(runtime) || run.status !== "running" || pending?.status !== "pending") return;
+      // 同批节点可能有一个先进入人工/权限等待；其余已就绪节点仍应执行，不能因此跳过。
+      const runnable = run.status === "running"
+        || (WAITING_STATUSES.has(run.status) && pending?.status === "pending");
+      if (!this._isCurrent(runtime) || !runnable || pending?.status !== "pending") return;
       const input = this._nodeInput(run, nodeId);
       run = this._persist(runId, (current) => {
         const nodeRun = current.nodeRuns[nodeId];
@@ -995,33 +1018,44 @@ class ChainRunner {
     while (true) {
       const run = this.store.getRun(runId);
       if (!this._isCurrent(runtime) || !run) return;
-      if (TERMINAL_RUN_STATUSES.has(run.status) || ["paused", "waiting_input", "waiting_permission", "blocked"].includes(run.status)) {
+      if (TERMINAL_RUN_STATUSES.has(run.status)) {
         if (runtime.active.size) await this._waitForWake(runtime);
         else return;
         continue;
       }
-      if (run.status !== "running") return;
-      const budgetError = this._budgetError(run);
-      if (budgetError) {
-        this._failRun(runId, Object.assign(new Error(budgetError.message), { code: budgetError.code }));
-        return;
-      }
-      if (this._applyLoops(run, runtime)) continue;
-      if (this._evaluateEdges(run)) {
-        this._persist(runId, (current) => {
-          this._evaluateEdges(current);
-          current.updatedAt = iso(this.now());
-          return current;
-        });
+      if (run.status === "paused" || run.status === "blocked") {
+        if (runtime.active.size) await this._waitForWake(runtime);
+        else return;
         continue;
       }
-      if (this._skipUnavailable(run)) {
-        this._persist(runId, (current) => {
-          this._skipUnavailable(current);
-          current.updatedAt = iso(this.now());
-          return current;
-        });
-        continue;
+      const schedulable = run.status === "running"
+        || WAITING_STATUSES.has(run.status)
+        || run.status === "waiting_input"
+        || run.status === "waiting_permission";
+      if (!schedulable) return;
+      if (run.status === "running") {
+        const budgetError = this._budgetError(run);
+        if (budgetError) {
+          this._failRun(runId, Object.assign(new Error(budgetError.message), { code: budgetError.code }));
+          return;
+        }
+        if (this._applyLoops(run, runtime)) continue;
+        if (this._evaluateEdges(run)) {
+          this._persist(runId, (current) => {
+            this._evaluateEdges(current);
+            current.updatedAt = iso(this.now());
+            return current;
+          });
+          continue;
+        }
+        if (this._skipUnavailable(run)) {
+          this._persist(runId, (current) => {
+            this._skipUnavailable(current);
+            current.updatedAt = iso(this.now());
+            return current;
+          });
+          continue;
+        }
       }
       const ready = (run.definitionSnapshot.nodes ?? [])
         .filter((node) => run.nodeRuns[node.id]?.status === "pending" && this._readiness(run, node.id).state === "ready")
@@ -1055,6 +1089,8 @@ class ChainRunner {
         this._finish(runId);
         continue;
       }
+      // 等待人为/权限响应时没有可启动节点是正常状态，不能把它误判成依赖阻塞。
+      if (run.status !== "running") return;
       this._persist(runId, (current) => {
         current.status = "blocked";
         current.blockedReason = { code: "DEPENDENCY_UNSATISFIED", message: "没有可执行节点，等待用户检查依赖" };

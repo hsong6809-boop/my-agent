@@ -46,7 +46,7 @@ const fieldClass = "w-full rounded-md border border-border bg-background px-3 py
 type InputField = {
   name: string;
   label: string;
-  type: "text" | "textarea" | "number" | "boolean" | "select";
+  type: "text" | "textarea" | "number" | "boolean" | "select" | "json";
   required: boolean;
   description?: string;
   defaultValue?: unknown;
@@ -59,21 +59,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function schemaFields(schema: Record<string, unknown>): InputField[] {
+export function schemaFields(schema: Record<string, unknown>): InputField[] {
   const properties = schema.properties;
   const required = Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === "string") : [];
   if (!isRecord(properties)) return [];
   return Object.entries(properties).map(([name, raw]) => {
     const definition = isRecord(raw) ? raw : {};
-    const type = definition.type;
+    const declared = typeof definition.type === "string" ? definition.type : "";
+    const type: InputField["type"] = Array.isArray(definition.enum)
+      ? "select"
+      : declared === "number" || declared === "integer"
+        ? "number"
+        : declared === "boolean"
+          ? "boolean"
+          : declared === "array" || declared === "object"
+            ? "json"
+            : declared === "textarea" || definition.format === "textarea"
+              ? "textarea"
+              : "text";
     return {
       name,
       label: typeof definition.title === "string" ? definition.title : name,
-      type: type === "textarea" || type === "number" || type === "boolean" || type === "select" ? type : "text",
+      type,
       required: required.includes(name),
       description: typeof definition.description === "string" ? definition.description : undefined,
       defaultValue: definition.default,
-      options: Array.isArray(definition.enum) ? definition.enum.map(String).map((value) => ({ label: value, value })) : undefined,
+      options: Array.isArray(definition.enum) ? definition.enum.map((value) => ({ label: String(value), value: String(value) })) : undefined,
     };
   });
 }
@@ -222,7 +233,25 @@ export function ChainCapabilityCard({
       for (const field of optionalFields) {
         const value = parameters[field.name] ?? fieldValue(field.defaultValue);
         if (value === undefined || value === "") continue;
-        input[field.name] = field.type === "number" ? Number(value) : value;
+        if (field.type === "number") {
+          const number = Number(value);
+          if (!Number.isFinite(number)) {
+            setActionError(`参数“${field.label}”必须是数字`);
+            setRunning(false);
+            return;
+          }
+          input[field.name] = number;
+        } else if (field.type === "json") {
+          try {
+            input[field.name] = JSON.parse(String(value));
+          } catch {
+            setActionError(`参数“${field.label}”必须是合法 JSON`);
+            setRunning(false);
+            return;
+          }
+        } else {
+          input[field.name] = value;
+        }
       }
       input[primaryName] = prompt.trim();
       await startRun(version.id, input);
@@ -233,7 +262,7 @@ export function ChainCapabilityCard({
   };
 
   const makeDraft = async () => {
-    if (!version || creatingDraft) return;
+    if (!version || creatingDraft || asset?.status === "archived") return;
     setCreatingDraft(true);
     setActionError(null);
     try {
@@ -276,8 +305,8 @@ export function ChainCapabilityCard({
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <button type="button" onClick={() => setVersionPanelOpen(true)} aria-label="查看版本历史" className={ghostButtonClass}><History aria-hidden="true" className="size-3.5" />版本历史</button>
-            <button type="button" onClick={() => void makeDraft()} disabled={creatingDraft} aria-label="创建链路修改草稿" className={ghostButtonClass}>
-              {creatingDraft ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <FlaskConical aria-hidden="true" className="size-3.5" />}创建修改草稿
+            <button type="button" onClick={() => void makeDraft()} disabled={creatingDraft || asset.status === "archived"} aria-label="创建链路修改草稿" className={ghostButtonClass}>
+              {creatingDraft ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <FlaskConical aria-hidden="true" className="size-3.5" />}{asset.status === "archived" ? "归档版本不可修改" : "创建修改草稿"}
             </button>
           </div>
         </header>
@@ -301,11 +330,11 @@ export function ChainCapabilityCard({
           </div>
         )}
 
-        <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="mt-5 grid gap-5 2xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="min-w-0 space-y-5">
             <section aria-labelledby="run-estimate-heading">
               <h2 id="run-estimate-heading" className="mb-2 text-[12px] font-semibold">运行预期</h2>
-              <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 2xl:grid-cols-4">
                 <div className="rounded-md border border-border p-3"><Clock3 aria-hidden="true" className="size-4 text-muted-foreground" /><p className="mt-2 text-[10.5px] text-muted-foreground">预计耗时</p><p className="mt-0.5 text-[12px] font-medium">{averageDuration !== null ? formatDuration(averageDuration) : version.definition.acceptance.maxDurationMs ? `≤ ${formatDuration(version.definition.acceptance.maxDurationMs)}` : "运行后可知"}</p></div>
                 <div className="rounded-md border border-border p-3"><Coins aria-hidden="true" className="size-4 text-muted-foreground" /><p className="mt-2 text-[10.5px] text-muted-foreground">预计成本</p><p className="mt-0.5 text-[12px] font-medium">{averageCost !== null ? formatCost(averageCost) : version.definition.acceptance.maxCostUsd != null ? `≤ ${formatCost(version.definition.acceptance.maxCostUsd)}` : "运行后可知"}</p></div>
                 <div className="rounded-md border border-border p-3"><UserRoundCheck aria-hidden="true" className="size-4 text-muted-foreground" /><p className="mt-2 text-[10.5px] text-muted-foreground">人工步骤</p><p className="mt-0.5 text-[12px] font-medium">{humanSteps > 0 ? `${humanSteps} 步确认` : "无需人工"}{inputSteps > 0 ? ` · ${inputSteps} 次补充输入` : ""}</p></div>
@@ -371,7 +400,7 @@ export function ChainCapabilityCard({
             </section>
           </div>
 
-          <aside className="xl:sticky xl:top-5 xl:self-start" aria-labelledby="start-run-heading">
+          <aside className="2xl:sticky 2xl:top-5 2xl:self-start" aria-labelledby="start-run-heading">
             <div className="rounded-lg border border-border bg-background p-4">
               <div className="flex items-center gap-2"><Sparkles aria-hidden="true" className="size-4 text-brand" /><h2 id="start-run-heading" className="text-[13px] font-semibold">输入本次需求</h2></div>
               <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">运行将固定使用 v{version.versionNo}，不会修改链路定义。</p>
@@ -402,6 +431,8 @@ export function ChainCapabilityCard({
                             <select id={id} value={String(value)} onChange={(event) => setParameters((previous) => ({ ...previous, [field.name]: event.target.value }))} className={cn(fieldClass, "mt-1.5 py-1.5")}><option value="">请选择</option>{(field.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                           ) : field.type === "textarea" ? (
                             <textarea id={id} value={String(value)} onChange={(event) => setParameters((previous) => ({ ...previous, [field.name]: event.target.value }))} rows={3} className={cn(fieldClass, "mt-1.5 resize-y")} />
+                          ) : field.type === "json" ? (
+                            <textarea id={id} value={String(value)} onChange={(event) => setParameters((previous) => ({ ...previous, [field.name]: event.target.value }))} rows={4} spellCheck={false} placeholder="JSON，例如 [] 或 {}" className={cn(fieldClass, "mt-1.5 resize-y font-mono text-[11px]")} />
                           ) : (
                             <input id={id} type={field.type === "number" ? "number" : "text"} value={String(value)} onChange={(event) => setParameters((previous) => ({ ...previous, [field.name]: event.target.value }))} className={cn(fieldClass, "mt-1.5 py-1.5")} />
                           )}

@@ -444,7 +444,7 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
         </div>
 
         {waiting ? (
-          <div className="px-3 pb-3"><HumanResponseForm runId={runId} node={node} nodeRun={nodeRun} /></div>
+          <div className="px-3 pb-3"><HumanResponseForm key={`${node.id}:${nodeRun.attempt}:${nodeRun.iteration}:${nodeRun.status}`} runId={runId} node={node} nodeRun={nodeRun} /></div>
         ) : null}
 
         <details className="group border-t border-border/70">

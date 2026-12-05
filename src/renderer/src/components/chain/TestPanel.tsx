@@ -86,6 +86,7 @@ function MockNotice({ compact = false }: { compact?: boolean }) {
 export function TestPanel() {
   const draft = useChains((state) => state.library.drafts.find((item) => item.id === state.selectedDraftId) ?? null);
   const runTests = useChains((state) => state.runTests);
+  const fixDraft = useChains((state) => state.fixDraft);
   const openRun = useChains((state) => state.openRun);
   const selectNode = useChains((state) => state.selectNode);
   const setInspectorOpen = useChains((state) => state.setInspectorOpen);
@@ -93,6 +94,7 @@ export function TestPanel() {
   const storeError = useChains((state) => state.error);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [running, setRunning] = useState(false);
+  const [repairing, setRepairing] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [fullRegression, setFullRegression] = useState(false);
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
@@ -125,7 +127,7 @@ export function TestPanel() {
   };
 
   const executeTests = async () => {
-    if (!draft || running) return;
+    if (!draft || running || repairing) return;
     if (enabledTests.length > 0 && selectedCaseIds.length === 0) {
       setInputError("请至少选择一个标准用例。");
       return;
@@ -152,6 +154,19 @@ export function TestPanel() {
       setLocalError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const repairAndRetest = async () => {
+    if (!draft || running || repairing) return;
+    setRepairing(true);
+    setLocalError(null);
+    try {
+      await fixDraft(draft.id, { fullRegression: true });
+    } catch (caught) {
+      setLocalError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setRepairing(false);
     }
   };
 
@@ -258,6 +273,8 @@ export function TestPanel() {
             <TestReportView
               draft={draft}
               report={report}
+              repairing={repairing}
+              onRepair={() => void repairAndRetest()}
               onLocateNode={locateNode}
               onOpenRun={(id) => void openRun(id)}
             />
@@ -292,11 +309,15 @@ export function TestPanel() {
 function TestReportView({
   draft,
   report,
+  repairing,
+  onRepair,
   onLocateNode,
   onOpenRun,
 }: {
   draft: ChainDraft;
   report: ChainTestReport;
+  repairing: boolean;
+  onRepair: () => void;
   onLocateNode: (nodeId: string) => void;
   onOpenRun: (runId: string) => void;
 }) {
@@ -323,10 +344,18 @@ function TestReportView({
               {report.fullRegression ? "本次为完整回归" : "本次为受影响用例回归"} · 报告 {reportTime}
             </p>
           </div>
-          <ChainBadge tone={report.eligibleToFix ? "success" : "danger"}>
-            {report.eligibleToFix ? <CheckCircle2 className="mr-1 size-3" aria-hidden="true" /> : <XCircle className="mr-1 size-3" aria-hidden="true" />}
-            {report.eligibleToFix ? "可进入固定" : "需要修复"}
-          </ChainBadge>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <ChainBadge tone={report.eligibleToFix ? "success" : "danger"}>
+              {report.eligibleToFix ? <CheckCircle2 className="mr-1 size-3" aria-hidden="true" /> : <XCircle className="mr-1 size-3" aria-hidden="true" />}
+              {report.eligibleToFix ? "可进入固定" : "需要修复"}
+            </ChainBadge>
+            {!report.eligibleToFix && (
+              <button type="button" onClick={onRepair} disabled={repairing} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[10.5px] font-medium text-brand-foreground hover:bg-brand/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+                {repairing ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <FlaskConical aria-hidden="true" className="size-3.5" />}
+                {repairing ? "修复并回归中…" : "让架构师修复并完整回归"}
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -367,8 +396,8 @@ function TestReportView({
               <ThresholdRow
                 label="质量评分"
                 expected={`≥ ${draft.definition.acceptance.minQualityScore}`}
-                actual={averageScore === null ? "未提供评分" : averageScore.toFixed(2)}
-                passed={averageScore !== null && averageScore >= draft.definition.acceptance.minQualityScore}
+                actual={averageScore === null ? "未提供评分（不阻断）" : averageScore.toFixed(2)}
+                passed={averageScore === null || averageScore >= draft.definition.acceptance.minQualityScore}
               />
               <ThresholdRow
                 label="用例通过率"

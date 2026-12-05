@@ -30,9 +30,9 @@ const STAGES: Array<{ id: ChainStage; label: string }> = [
 type MobilePanel = "architect" | "canvas" | "list";
 
 function useWideWorkspace() {
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1536px)").matches);
   useEffect(() => {
-    const query = window.matchMedia("(min-width: 1280px)");
+    const query = window.matchMedia("(min-width: 1536px)");
     const update = () => setWide(query.matches);
     update();
     query.addEventListener("change", update);
@@ -230,7 +230,7 @@ export function DesignWorkspace() {
         </div>
       )}
 
-      <div className="hidden min-h-0 flex-1 lg:flex">
+      <div className="hidden min-h-0 flex-1 2xl:flex">
         {stage === "design" && <ArchitectPanel />}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           {showEditor ? (
@@ -246,7 +246,7 @@ export function DesignWorkspace() {
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:hidden">
+      <div className="flex min-h-0 flex-1 flex-col 2xl:hidden">
         <nav aria-label="窄屏工作台视图" className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-card px-2">
           <button type="button" aria-pressed={mobilePanel === "architect"} onClick={() => setMobilePanel("architect")} className={cn("inline-flex h-7 items-center gap-1 rounded px-2 text-[10.5px] focus-visible:outline-2 focus-visible:outline-brand", mobilePanel === "architect" ? "bg-accent font-medium" : "text-muted-foreground")}>
             <MessageSquareText className="size-3" />架构师

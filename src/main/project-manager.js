@@ -10,6 +10,10 @@ const { Logger } = require("./lib/logger");
 const { AppError, normalizeError } = require("./lib/errors");
 const { Metrics, BudgetService, estimateTokens } = require("./metrics");
 const { sessionIdFromPath, validateEngineRequest } = require("./validation");
+const { SIDECAR_RESPONSE_MAX_BYTES } = require("../shared/constants");
+
+/** 这些路由要等模型把整轮跑完，必须走长任务超时（默认不限），不能被 60 秒切断 */
+const LONG_RUNNING_ROUTES = new Set(["message-create", "command-run", "summarize"]);
 
 function resolveConfig(config) {
   const defaults = createDefaultConfig();
@@ -341,8 +345,13 @@ class ProjectManager {
         requestId,
         projectId: project.id,
         sessionId,
-        timeoutMs: context.timeoutMs ?? this.config.sidecar.requestTimeoutMs,
-        responseMaxBytes: context.responseMaxBytes ?? this.config.sidecar.responseMaxBytes,
+        timeoutMs: context.timeoutMs ?? (LONG_RUNNING_ROUTES.has(validated.route.name)
+          ? this.config.sidecar.longRequestTimeoutMs
+          : this.config.sidecar.requestTimeoutMs),
+        responseMaxBytes: context.responseMaxBytes ?? (validated.route.name === "messages"
+          // 长会话的历史消息会很大，别让用户自己调配置才读得出来
+          ? Math.max(this.config.sidecar.responseMaxBytes ?? 0, SIDECAR_RESPONSE_MAX_BYTES)
+          : this.config.sidecar.responseMaxBytes),
         maxBodyBytes: context.maxBodyBytes ?? this.config.ipc.maxBodyBytes,
       });
       if (result.ok && result.data?.info) {

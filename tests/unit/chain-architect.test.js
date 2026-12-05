@@ -64,6 +64,41 @@ describe("ArchitectService construction", () => {
     expect(result.usage).toMatchObject({ costUsd: 0.05 });
   });
 
+  it("reuses the existing architect session and passes bounded history", async () => {
+    const engine = fakeEngine();
+    const service = new ArchitectService({ engine });
+
+    const result = await service.generate({
+      requirement: "把验收标准补充得更严格",
+      sessionId: "architect-session",
+      history: [
+        { role: "user", content: "先做一版漫剧链路" },
+        { role: "architect", content: "已拆成三个节点" },
+      ],
+    });
+
+    expect(engine.createSession).not.toHaveBeenCalled();
+    expect(engine.sendMessage).toHaveBeenCalledOnce();
+    const [, payload] = engine.sendMessage.mock.calls[0];
+    expect(payload.text).not.toContain("## 之前的对话");
+    expect(result.sessionId).toBe("architect-session");
+  });
+
+  it("includes bounded recent history when starting a fresh session", async () => {
+    const engine = fakeEngine();
+    const service = new ArchitectService({ engine });
+
+    await service.generate({
+      requirement: "继续修改",
+      history: [{ role: "user", content: "先做一版漫剧链路" }],
+    });
+
+    expect(engine.createSession).toHaveBeenCalledOnce();
+    const [, payload] = engine.sendMessage.mock.calls[0];
+    expect(payload.text).toContain("## 之前的对话");
+    expect(payload.text).toContain("先做一版漫剧链路");
+  });
+
   it("requires an engine or a generator", () => {
     expect(() => new ArchitectService()).toThrow(expect.objectContaining({ code: "ARCHITECT_ENGINE_REQUIRED" }));
   });
@@ -240,7 +275,7 @@ describe("permission and node compatibility with real model output", () => {
   it("accepts the boolean permission object the renderer sends back", async () => {
     // 前端把权限归一化成布尔对象；不接受会让"修改已有链路"直接失败。
     const result = await generateWith({ permissions: { fileRead: true, network: true } });
-    expect(result.definition.permissions).toEqual(expect.arrayContaining(["fileRead", "network"]));
+    expect(result.definition.permissions).toEqual(expect.arrayContaining(["fs.read", "network.fetch"]));
     const validation = validateDefinition(result.definition);
     expect(validation.errors.filter((e) => e.code.includes("PERMISSION"))).toEqual([]);
   });
@@ -271,12 +306,12 @@ describe("permission and node compatibility with real model output", () => {
     expect(result.definition.nodes[0].dependsOn).toEqual([]);
   });
 
-  it("rejects unknown permissions but lists the accepted values", async () => {
+  it("drops unknown permissions with an explicit repair warning instead of failing the whole chain", async () => {
     const result = await generateWith({ permissions: ["something_else"] });
+    expect(result.definition.permissions).toEqual([]);
+    expect(result.warnings.some((item) => item.code === "REPAIRED_PERMISSION_DROPPED")).toBe(true);
     const validation = validateDefinition(result.definition);
-    const unknown = validation.errors.find((e) => e.code === "UNKNOWN_PERMISSION");
-    expect(unknown).toBeTruthy();
-    expect(unknown.message).toContain("fs.read");
+    expect(validation.errors.filter((e) => e.code === "UNKNOWN_PERMISSION")).toEqual([]);
   });
 
   it("documents node configs and edges so the model does not have to guess", async () => {

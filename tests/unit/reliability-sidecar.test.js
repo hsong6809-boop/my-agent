@@ -180,6 +180,40 @@ describe("reliability sidecar supervision", () => {
     await sidecar.stop();
   });
 
+  /** 就绪探针要立刻回，只有业务请求才慢；否则 sidecar 还没起来就超时了 */
+  function slowFetch(delayMs) {
+    return async (url, options) => {
+      if (url.endsWith("/provider")) return okResponse();
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, delayMs);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+      return okResponse({ ok: true });
+    };
+  }
+
+  it("waits for long tasks indefinitely when timeoutMs is 0", async () => {
+    const { sidecar } = harness(slowFetch(400));
+    await sidecar.start();
+    // 配置里的短请求超时是 200ms，这里显式 0 必须压过它，否则长任务会被截断
+    const result = await sidecar.request("POST", "/session/ses_1/message", { parts: [] }, { timeoutMs: 0 });
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe(200);
+    await sidecar.stop();
+  });
+
+  it("still reports 408 when a short request exceeds its timeout", async () => {
+    const { sidecar } = harness(slowFetch(400));
+    await sidecar.start();
+    const result = await sidecar.request("GET", "/session", undefined, { timeoutMs: 100 });
+    expect(result.status).toBe(408);
+    expect(result.error.code).toBe("REQUEST_TIMEOUT");
+    await sidecar.stop();
+  });
+
   it("restarts a crashed process with a new generation and the pool hides it while unhealthy", async () => {
     const { sidecar, children } = harness(async () => okResponse());
     const pool = new SidecarPool({ max: 1, sidecarFactory: () => sidecar });

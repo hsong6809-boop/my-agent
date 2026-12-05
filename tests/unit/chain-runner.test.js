@@ -114,6 +114,43 @@ describe("ChainRunner scheduling", () => {
     expect(events.every((event) => event.type === "chain.run.updated" && event.run.id === run.id)).toBe(true);
   });
 
+  it("aborts parallel nodes when a waiting node is rejected", async () => {
+    const store = tempStore();
+    const draft = store.createDraft({ definition: definition([
+      node("root"),
+      node("wait", ["root"], { type: "human" }),
+      node("side", ["root"]),
+    ], [], { maxParallel: 2 }) });
+    let sideAborted = false;
+    let sideFinished = false;
+    const runner = new ChainRunner({ store, executors: registry(async (current, input, context, signal) => {
+      if (current.id === "wait") return { status: "waiting_input", waiting: { kind: "input", title: "确认" } };
+      if (current.id === "side") {
+        await new Promise((resolve) => {
+          if (signal.aborted) return resolve();
+          signal.addEventListener("abort", () => { sideAborted = true; resolve(); }, { once: true });
+        });
+        if (signal.aborted) throw Object.assign(new Error("已中止"), { code: "ABORTED" });
+        sideFinished = true;
+        return { output: { side: true } };
+      }
+      return { output: { ok: true } };
+    }) });
+    const run = runner.start({ draftId: draft.id, input: {} });
+    await waitFor(() => runner.getRun(run.id)?.nodeRuns.side?.status === "running");
+    await waitForStatus(runner, run.id, "waiting_input");
+
+    runner.rejectWaitingNode(run.id, "wait", "不需要这个结果");
+
+    await waitFor(() => sideAborted);
+    const finished = runner.getRun(run.id);
+    expect(finished.status).toBe("failed");
+    expect(finished.error.code).toBe("USER_REJECTED");
+    expect(finished.nodeRuns.wait.status).toBe("failed");
+    expect(finished.nodeRuns.side.status).toBe("pending");
+    expect(sideFinished).toBe(false);
+  });
+
   it("takes only matching structured condition branches", async () => {
     const store = tempStore();
     const draft = store.createDraft({ definition: definition([node("root"), node("yes"), node("no"), node("join")], [

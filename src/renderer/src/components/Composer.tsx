@@ -38,6 +38,10 @@ function formatSize(bytes: number): string {
 
 export function Composer() {
   const sending = useApp((s) => s.sending);
+  // 引擎还在跑（busy）就必须能终止：sending 只代表那一次 POST 还没返回，
+  // 长任务里它随时可能先于任务结束被清掉，终止按钮不能跟着消失
+  const busy = useApp((s) => (s.sessionId ? s.engine.status[s.sessionId] === "busy" : false));
+  const running = sending || busy;
   const projectId = useApp((s) => s.projectId);
   const createTask = useRuntime((s) => s.createTask);
   const send = useApp((s) => s.send);
@@ -175,7 +179,7 @@ export function Composer() {
     const el = ref.current;
     if (!el) return;
     const text = el.value;
-    if ((!text.trim() && !attachments.length) || sending) return;
+    if ((!text.trim() && !attachments.length) || running) return;
 
     const slash = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim());
     if (slash && !attachments.length && commands.some((c) => c.name === slash[1])) {
@@ -246,14 +250,14 @@ export function Composer() {
     }
 
     // 运行中按 Esc 中断
-    if (e.key === "Escape" && sending) {
+    if (e.key === "Escape" && running) {
       e.preventDefault();
       void abort();
       return;
     }
 
     // 空输入框按 ↑ 召回上一条自己发的话
-    if (e.key === "ArrowUp" && !e.currentTarget.value && !sending) {
+    if (e.key === "ArrowUp" && !e.currentTarget.value && !running) {
       const last = lastUserText;
       if (last) {
         e.preventDefault();
@@ -445,7 +449,7 @@ export function Composer() {
 
             <div className="flex-1" />
 
-            {sending ? (
+            {running ? (
               <button
                 onClick={() => void abort().catch((error) => flashHint(`终止失败：${error instanceof Error ? error.message : String(error)}`))}
                 title="终止当前任务（Esc）"

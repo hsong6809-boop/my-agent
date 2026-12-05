@@ -1,18 +1,18 @@
 # 版本、分支与发布规则
 
-## 当前快照（2026-11-30）
+## 当前快照（2026-12-05）
 
 | 层级 | 当前值 | 说明 |
 | --- | --- | --- |
-| 工作树桌面版本 | `1.2.0` | `package.json` 与 `package-lock.json` 已同步，但尚未提交 |
-| HEAD 桌面版本 | `1.1.0` | 当前提交 `6fd9a52` 的 `package.json` |
-| 最新 Git 标签 | `v1.0.0` | annotated tag，指向 `c887487` |
-| `origin/main` | `c887487` | 与 `v1.0.0` 一致，本地 remote-tracking 未更新 |
-| 当前分支 | `fix/full-review` | 相对 `origin/main` ahead 9，且有未提交改动 |
+| 工作树桌面版本 | `1.3.0` | `package.json` 与 `package-lock.json` 已同步；1.3.0 开发中（P0 修复 + 会话折叠） |
+| HEAD 桌面版本 | `1.2.0` | 当前提交 `afce1c9` 的 `package.json` |
+| 最新 Git 标签 | `v1.2.0` | annotated tag“1.2.0 全功能版”，指向 `4238f49` |
+| `origin/main` | `afce1c9` | 与本地 HEAD 一致；比 `v1.2.0` 多 3 个提交（ci/architect 修复） |
+| 当前分支 | `feat/chain-merge` | 与 `origin/main` 一致，工作树有未提交的 1.3.0 改动 |
 | Android | `versionName=1.0.0`、`versionCode=1` | 与桌面版本不一致，发布前必须处理 |
-| 本地安装包 | 只有 1.1.0 | 没有 1.2.0 安装包、APK 或 macOS/Linux 产物证据 |
+| 本地安装包 | 只有 1.1.0 本地演练 | 没有 1.2.0/1.3.0 安装包、APK 或 macOS/Linux 产物证据 |
 
-结论：现在不是“1.2 已发布但文档没更新”，而是 **1.2 实现已集成、版本号已提升，但发布提交、标签、产物和部分验收还没完成**。
+结论：**1.2.0 已经打了 annotated 标签并在 `origin/main` 上，属于已发布版本**；当前工作树是 1.2.0 之后的 1.3.0 开发线（包含链路 P0 修复与会话折叠），尚未打标签或出安装包。
 
 ## 为什么看起来混乱
 

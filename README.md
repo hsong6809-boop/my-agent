@@ -2,7 +2,7 @@
 
 自用的桌面通用 Agent：Electron 提供界面和可控 runtime，外部 `opencode serve` 负责模型推理与工具执行。应用自身提供项目与会话管理、自主任务、预算与恢复、长期记忆/RAG、MCP/Skills、子 Agent、Workflow、链路工作区、浏览器/文件预览、手机远程查看与审批。
 
-> 当前状态：工作树版本为 **1.2.0，尚未发布**；HEAD 中的桌面版本仍是 1.1.0，最新 Git 标签是 `v1.0.0`。版本、分支和产物现状见 [docs/versioning.md](docs/versioning.md)。
+> 当前状态：桌面 **1.2.0 已发布**（annotated 标签 `v1.2.0` 指向 `4238f49`，已在 `origin/main`）；工作树正在开发 **1.3.0**（P0 修复 + 会话折叠）。分支、标签和产物现状见 [docs/versioning.md](docs/versioning.md)。
 
 ## 快速开始
 
@@ -116,7 +116,7 @@ src/
   shared/               IPC 频道、限制与默认路径常量
 android/                Compose 手机客户端
 prototypes/
-  chain-workspace/      当前 Chain 页面的活跃实现与第一代原型共存
+  chain-workspace/      链路设计原型与交互参考，不参与生产构建
 tools/skill-market/     官方技能市场目录、签名工具配套资源
 tests/                   Vitest 与 Playwright 测试
 scripts/                 启动、评测、探针、签名与校验脚本
@@ -125,7 +125,7 @@ build/                   electron-builder 资源目录（图标，不是构建�
 release/                 当前本地打包输出，已被 Git 忽略
 ```
 
-注意：`prototypes/chain-workspace` 不能整体当废弃目录删除。当前 `ChainPage` 直接导入其中的 `chain-app`、`chain-engine` 和 `chain-registry`；同目录还保留了第一代独立原型和旧测试。
+注意：链路生产实现是 `src/renderer/src/components/chain`（接 `chains:*` IPC）与 `src/main/chains`；`ChainPage` 只转调 `ChainModePage`。`prototypes/chain-workspace` 仅保留设计原型、交互参考和旧测试，不能被当成当前实现的事实源。
 
 ## 当前能力
 
@@ -135,7 +135,7 @@ release/                 当前本地打包输出，已被 Git 忽略
 - **工具平台**：动态 ToolRegistry、原生 MCP、MCP/Skills/插件管理、HTTP 域名 allowlist 与 SSRF 防护。
 - **多 Agent**：独立子任务/子会话、委派、取消/重试、上下文与权限隔离、父子成本汇总。
 - **Workflow**：主进程静态 DAG、有界并行、依赖屏障、预算预占、重试/恢复、IPC 与页面；`runtime.workflows.enabled` 默认关闭。
-- **链路工作区**：renderer 内的链路设计、测试、固定与使用流程；当前实现位于 `prototypes/chain-workspace`。
+- **链路工作区**：与 Agent 并列的一级模式；链路库、设计/测试/固定三阶段、十类节点执行器、版本与运行时间线。前端在 `src/renderer/src/components/chain`，后端在 `src/main/chains`；`prototypes/chain-workspace` 仅为设计原型。
 - **技能市场**：单官方源、Ed25519 目录签名、纯 Markdown、安装后默认停用；`skills.market.enabled` 默认关闭，真实官方源尚未配置。
 - **启动反馈**：11 阶段 StartupCoordinator、状态 IPC、失败重试与 StartupPanel。
 - **浏览器与文件**：右侧任务/文件/浏览器面板，`preview://` 文件预览，webview 安全约束。

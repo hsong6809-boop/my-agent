@@ -429,16 +429,18 @@ export const useApp = create<AppState>()((set, get) => ({
       return;
     }
     if (event.type?.startsWith("chain.")) {
+      const projectId = event.properties?.projectId;
+      if (typeof projectId === "string" && projectId !== get().projectId) return;
       useChains.getState().handleEvent(event);
       return;
     }
     if (event.type === "runtime.event") {
       const payload = event.properties?.event as RuntimeEvent | undefined;
       if (payload?.type?.startsWith("chain.")) {
-        useChains.getState().handleEvent({
-          type: payload.type,
-          properties: (payload.properties ?? payload) as unknown as Record<string, unknown>,
-        });
+        const properties = (payload.properties ?? payload) as unknown as Record<string, unknown>;
+        const projectId = event.properties?.projectId ?? properties.projectId;
+        if (typeof projectId === "string" && projectId !== get().projectId) return;
+        useChains.getState().handleEvent({ type: payload.type, properties });
         return;
       }
       if (payload) useRuntime.getState().handleEvent(payload);
@@ -690,15 +692,31 @@ export const useApp = create<AppState>()((set, get) => ({
     ]);
 
     if (!messagesRes.ok) {
-      set({ notice: `历史加载失败（${messagesRes.status}）` });
+      // 只报错不修状态会留下永久的「思考中」：这里至少把能从错误里拿到的原因说清楚，
+      // 并把「本轮是否真的跑完」交给下面的快照推断；拿不到快照就不动 busy（宁可保留终止按钮）
+      const detail =
+        typeof messagesRes.data === "string" && messagesRes.data
+          ? messagesRes.data
+          : (messagesRes.data as any)?.message;
+      set({
+        notice: `历史加载失败（${messagesRes.status}）${detail ? `：${detail}` : ""}`,
+      });
       return;
     }
+
+    const snapshot = messagesRes.data ?? [];
+    // 快照能证明上一轮是否已经收尾：丢了 session.idle 时靠这里纠正，别让状态永远停在 busy
+    const last = snapshot[snapshot.length - 1];
+    const settled = Boolean(
+      last && last.info.role === "assistant" && (last.info.time?.completed || last.info.error),
+    );
 
     // 快照会覆盖整段消息，先把队列里还没落地的片段作废，避免重复追加
     dropPendingEngineEvents();
     set((s) => ({
       engine: {
-        ...replaceMessages(s.engine, id, messagesRes.data ?? []),
+        ...replaceMessages(s.engine, id, snapshot),
+        status: settled ? { ...s.engine.status, [id]: "idle" } : s.engine.status,
         todos: {
           ...s.engine.todos,
           [id]: todoRes.ok && Array.isArray(todoRes.data) ? todoRes.data : [],
@@ -883,6 +901,14 @@ export const useApp = create<AppState>()((set, get) => ({
         return;
       }
       set({ notice: "终止请求已发送，等待引擎确认停止…" });
+      // 引擎已受理：万一 idle 事件也跟着丢了，20 秒后兜底收尾，别让「思考中」永远转下去
+      setTimeout(() => {
+        if (get().engine.status[sessionId] !== "busy") return;
+        set((s) => ({
+          engine: { ...s.engine, status: { ...s.engine.status, [sessionId]: "idle" } },
+          notice: "任务已终止",
+        }));
+      }, 20000);
     } catch (error) {
       set({ notice: `终止失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;

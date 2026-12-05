@@ -32,8 +32,10 @@ import { ChainBadge, ChainDialog, ChainEmptyState, formatCost, formatDuration } 
 import { nodeRunsOf, retryCountOf, runDurationMs, stringifyValue } from "./NodeRunCard";
 
 type ArtifactKind = ChainArtifact["type"];
-type RuntimeArtifact = ChainArtifact & {
+type RuntimeArtifact = Omit<ChainArtifact, "type"> & {
+  type: ChainArtifact["type"] | "subchain-run";
   sessionId?: string;
+  runId?: string;
   nodeId?: string;
   data?: unknown;
   output?: unknown;
@@ -57,7 +59,8 @@ function numberValue(value: unknown): number | undefined {
 }
 
 function artifactKind(artifact: RuntimeArtifact): ArtifactKind {
-  return Object.hasOwn(ARTIFACT_META, artifact.type) ? artifact.type : artifact.url ? "link" : "file";
+  if (Object.hasOwn(ARTIFACT_META, artifact.type)) return artifact.type as ArtifactKind;
+  return artifact.url ? "link" : "file";
 }
 
 function artifactValue(artifact: RuntimeArtifact): string {
@@ -263,6 +266,7 @@ function ArtifactCard({
   onCopy,
   onDownload,
   onOpen,
+  onOpenRun,
 }: {
   artifact: RuntimeArtifact;
   run: ChainRun;
@@ -271,7 +275,9 @@ function ArtifactCard({
   onCopy: () => void;
   onDownload: () => void;
   onOpen: () => void;
+  onOpenRun?: (runId: string) => void;
 }) {
+  const subchainRunId = artifact.type === "subchain-run" ? artifact.runId : undefined;
   const kind = artifactKind(artifact);
   const meta = ARTIFACT_META[kind];
   const Icon = meta.icon;
@@ -291,7 +297,7 @@ function ArtifactCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="min-w-0 flex-1 truncate text-[12px] font-semibold">{artifact.name || "未命名产物"}</h4>
-            <ChainBadge>{isSession ? "Agent 会话" : meta.label}</ChainBadge>
+            <ChainBadge>{subchainRunId ? "子链路运行" : isSession ? "Agent 会话" : meta.label}</ChainBadge>
           </div>
           <p className="mt-1 text-[10px] text-muted-foreground">
             {source ? `来源：${source.name}` : "来源：运行产物"}
@@ -300,6 +306,7 @@ function ArtifactCard({
         </div>
       </div>
 
+      {subchainRunId && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">Run ID: {subchainRunId}</p>}
       {localPath && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">{localPath}</p>}
       {artifact.url && <p className={cn("mt-2 break-all font-mono text-[10px]", url ? "text-brand" : "text-destructive")}>{artifact.url}</p>}
       {isSession && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">Session ID: {artifact.sessionId}</p>}
@@ -317,7 +324,11 @@ function ArtifactCard({
         <button type="button" disabled={busy} onClick={onDownload} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
           <Download aria-hidden="true" className="size-3" />{kind === "directory" ? "导出记录" : "下载"}
         </button>
-        {url ? (
+        {subchainRunId && onOpenRun ? (
+          <button type="button" disabled={busy} onClick={() => onOpenRun(subchainRunId)} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+            <ExternalLink aria-hidden="true" className="size-3" />查看子运行
+          </button>
+        ) : url ? (
           <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
             <ExternalLink aria-hidden="true" className="size-3" />打开链接
           </a>
@@ -340,6 +351,7 @@ interface ArtifactPanelProps {
 
 export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: ArtifactPanelProps) {
   const createChain = useChains((state) => state.createChain);
+  const openRun = useChains((state) => state.openRun);
   const submitRunFeedback = useChains((state) => state.submitRunFeedback);
   const headingId = useId();
   const [message, setMessage] = useState<string | null>(null);
@@ -419,12 +431,8 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
     if (!artifact.path) return;
     setBusy(artifact.id);
     try {
-      const bridge = window.agent as typeof window.agent & {
-        openPath?: (path: string) => Promise<{ ok: boolean; error?: string }>;
-      };
-      if (!bridge.openPath) throw new Error("当前环境未提供文件打开接口，请复制路径后手动打开。");
-      const response = await bridge.openPath(artifact.path);
-      if (!response.ok) throw new Error(response.error || "打开失败");
+      const response = await window.agent.openFileExternal(artifact.path);
+      if (!response.ok) throw new Error("打开失败");
       notify(`已请求打开“${artifact.name || "产物"}”。`);
     } catch (cause) {
       fail(cause);
@@ -592,6 +600,7 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
               onCopy={() => void copyArtifact(artifact)}
               onDownload={() => void downloadArtifact(artifact)}
               onOpen={() => void openArtifact(artifact)}
+              onOpenRun={(runId) => void openRun(runId)}
             />
           ))}
         </div>

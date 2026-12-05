@@ -131,7 +131,7 @@ describe("reliability metrics and budgets", () => {
     expect(metrics.snapshot().usage.all.tokens).toBe(100);
   });
 
-  it("blocks concurrency, rate and token budget before engine access", () => {
+  it("never blocks requests, even after budgets, concurrency and rate are all exceeded", () => {
     const metrics = new Metrics();
     const budget = new BudgetService({
       taskTokens: 100,
@@ -143,14 +143,15 @@ describe("reliability metrics and budgets", () => {
       maxConcurrent: 1,
       requestsPerMinute: 2,
     }, { metrics });
-    const first = budget.acquire({ projectId: "prj_test", sessionId: "ses_1", requestId: "r1" });
-    expect(() => budget.acquire({ projectId: "prj_test", requestId: "r2" })).toThrow(/并发/);
-    first.release();
-    const second = budget.acquire({ projectId: "prj_test", requestId: "r2" });
-    second.release();
-    expect(() => budget.acquire({ projectId: "prj_test", requestId: "r3" })).toThrow(/速率/);
-    metrics.recordUsage({ messageId: "msg_1", sessionId: "ses_1", tokens: { input: 100, output: 0 }, cost: 0 });
-    expect(() => budget.acquire({ projectId: "prj_test", sessionId: "ses_1", requestId: "r4", estimatedTokens: 1 })).toThrow(/budget|预算/);
+    metrics.recordUsage({ messageId: "msg_1", sessionId: "ses_1", tokens: { input: 100000, output: 0 }, cost: 500 });
+    const held = budget.acquire({ projectId: "prj_test", sessionId: "ses_1", requestId: "r1" });
+    // 个人 agent 不设配额：并发、速率、token 全超了也必须放行
+    for (let i = 0; i < 10; i += 1) {
+      const lease = budget.acquire({ projectId: "prj_test", sessionId: "ses_1", requestId: `r${i}`, estimatedTokens: 1e6 });
+      expect(typeof lease.release).toBe("function");
+      lease.release();
+    }
+    held.release();
   });
 
   it("estimates textual tokens without counting attachment payloads", () => {

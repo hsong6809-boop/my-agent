@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createChainNode } from "../../src/renderer/src/components/chain/NodePalette";
+import { schemaFields } from "../../src/renderer/src/components/chain/ChainCapabilityCard";
 import { CHAIN_NODE_LABELS, type ChainDraft, type ChainNodeType } from "../../src/renderer/src/lib/chain-types";
 import { createDefinition } from "../../src/main/chains/models";
 import { validateDefinition } from "../../src/main/chains/validation";
@@ -35,6 +36,30 @@ const draft = {
   createdAt: "2026-11-29T00:00:00.000Z",
   updatedAt: "2026-11-29T00:00:00.000Z",
 } as ChainDraft;
+
+describe("chain input schema to form fields", () => {
+  it("maps integer, enum, array and object fields to typed controls", () => {
+    const fields = schemaFields({
+      type: "object",
+      required: ["count", "items"],
+      properties: {
+        count: { type: "integer", description: "数量" },
+        mode: { type: "string", enum: ["fast", "safe"] },
+        items: { type: "array", items: { type: "string" } },
+        options: { type: "object" },
+        note: { type: "string", format: "textarea" },
+      },
+    });
+    const byName = Object.fromEntries(fields.map((field) => [field.name, field.type]));
+    expect(byName.count).toBe("number");
+    expect(byName.mode).toBe("select");
+    expect(byName.items).toBe("json");
+    expect(byName.options).toBe("json");
+    expect(byName.note).toBe("textarea");
+    expect(fields.find((field) => field.name === "count")?.required).toBe(true);
+    expect(fields.find((field) => field.name === "count")?.description).toBe("数量");
+  });
+});
 
 describe("renderer node defaults match main-process validation", () => {
   for (const [type, label] of Object.entries(CHAIN_NODE_LABELS)) {

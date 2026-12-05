@@ -103,6 +103,25 @@ function stubArchitect(repairedDefinition, { changedNodeIds = ["work"], repairBu
   };
 }
 
+describe("TestService expectFailure cases", () => {
+  it("passes only when the run actually fails", async () => {
+    const store = tempStore();
+    const draft = store.createDraft({
+      definition: definition([testCase("bad", { expectFailure: true, expected: undefined, input: {} })]),
+    });
+
+    const failing = new TestService({ store, runner: runnerFor((options) => failed(options)) });
+    const failedReport = await failing.runTests(draft.id);
+    expect(failedReport.cases[0].passed).toBe(true);
+    expect(failedReport.cases[0].passRate).toBe(1);
+
+    const passing = new TestService({ store, runner: runnerFor((options) => succeeded(options)) });
+    const passedReport = await passing.runTests(draft.id);
+    expect(passedReport.cases[0].passed).toBe(false);
+    expect(issueCodes(passedReport.cases[0].issues)).toContain("EXPECTED_FAILURE_NOT_OBSERVED");
+  });
+});
+
 describe("TestService.runTests report", () => {
   it("keeps the legacy blocks and adds gates, cases, passRate and cost/duration metrics", async () => {
     const store = tempStore();

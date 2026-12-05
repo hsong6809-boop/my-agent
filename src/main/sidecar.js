@@ -458,7 +458,7 @@ class Sidecar {
     if (signal?.aborted) throw new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 });
     if (this.healthy) return;
     const remaining = deadline - Date.now();
-    if (remaining <= 0) {
+    if (Number.isFinite(remaining) && remaining <= 0) {
       throw new AppError("REQUEST_TIMEOUT", `sidecar 请求超时（${Math.round(timeoutMs / 1000)} 秒）`, { status: 408, details: { timeoutMs } });
     }
     let timer;
@@ -468,11 +468,14 @@ class Sidecar {
         this.ensureRunning(),
         new Promise((_, reject) => {
           onAbort = () => reject(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }));
-          timer = setTimeout(() => reject(new AppError("REQUEST_TIMEOUT", "等待 sidecar 就绪超时", {
-            status: 408,
-            details: { timeoutMs },
-          })), remaining);
-          timer.unref?.();
+          // 不限时（remaining 非有限）就不装定时器，否则 setTimeout(Infinity) 会被压成 1ms 立刻超时
+          if (Number.isFinite(remaining)) {
+            timer = setTimeout(() => reject(new AppError("REQUEST_TIMEOUT", "等待 sidecar 就绪超时", {
+              status: 408,
+              details: { timeoutMs },
+            })), remaining);
+            timer.unref?.();
+          }
           signal?.addEventListener("abort", onAbort, { once: true });
         }),
       ]);
@@ -503,7 +506,9 @@ class Sidecar {
       }
       const maxRetries = normalizedMethod === "GET" ? (this.config.getMaxRetries ?? SIDECAR_GET_MAX_RETRIES) : 0;
       const timeoutMs = options.timeoutMs ?? this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
-      const deadline = startedAt + timeoutMs;
+      // timeoutMs <= 0：不限时。长任务要等模型自己跑完，任何超时截断都会让界面状态错乱
+      const unlimited = !(timeoutMs > 0);
+      const deadline = unlimited ? Number.POSITIVE_INFINITY : startedAt + timeoutMs;
       await this.#ensureWithinDeadline(deadline, timeoutMs, options.signal);
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const remainingMs = deadline - Date.now();
@@ -518,7 +523,7 @@ class Sidecar {
         let responseStatus = 0;
         const controller = new AbortController();
         let timedOut = false;
-        const timer = setTimeout(() => {
+        const timer = unlimited ? null : setTimeout(() => {
           timedOut = true;
           controller.abort();
         }, Math.max(1, deadline - Date.now()));

@@ -447,4 +447,4 @@ function validateSchemaValue(schema, value, { field = "value", code = "SCHEMA_VA
   };
 }
 
-module.exports = { validateDefinition, validateSchemaValue };
+module.exports = { validateDefinition, validateSchemaValue, permissionTokens, normalizePermissionToken };

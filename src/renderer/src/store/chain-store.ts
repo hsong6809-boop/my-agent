@@ -18,7 +18,7 @@ import type {
 } from "@/lib/chain-types";
 
 interface ChainApi {
-  listChains(): Promise<ChainLibrary>;
+  listChains(options?: { runsLimit?: number; runsOffset?: number }): Promise<ChainLibrary>;
   getChainDraft(id: string): Promise<ChainDraft>;
   createChain(input: ChainCreateInput): Promise<ChainDraft>;
   updateChainDraft(id: string, patch: ChainDraftPatch): Promise<ChainDraft>;
@@ -31,7 +31,7 @@ interface ChainApi {
   confirmChainFix(id: string): Promise<ChainVersion>;
   startChainRun(versionId: string, input: Record<string, unknown>): Promise<ChainRun>;
   getChainRun(id: string): Promise<ChainRun>;
-  controlChainRun(id: string, action: "pause" | "resume" | "cancel" | "retry"): Promise<ChainRun>;
+  controlChainRun(id: string, action: "pause" | "resume" | "cancel" | "retry", confirmedBy?: string): Promise<ChainRun>;
   respondChainRun(id: string, nodeId: string, response: unknown): Promise<ChainRun>;
   submitChainRunFeedback(id: string, feedback: { category: string; comment: string }): Promise<unknown>;
   createChainDraftFromVersion(versionId: string): Promise<ChainDraft>;
@@ -44,6 +44,7 @@ interface ChainApi {
 
 interface ChainState {
   library: ChainLibrary;
+  runsLimit: number;
   loading: boolean;
   error: string | null;
   notice: string | null;
@@ -60,6 +61,7 @@ interface ChainState {
   requestAsset(assetId: string): void;
   clearRequestedAsset(): void;
   loadLibrary(): Promise<void>;
+  loadMoreRuns(): Promise<void>;
   createChain(input: ChainCreateInput): Promise<ChainDraft>;
   openDraft(id: string): Promise<void>;
   openRun(id: string): Promise<void>;
@@ -78,7 +80,7 @@ interface ChainState {
   fixDraft(id: string, input?: ChainRunTestInput): Promise<ChainFixResult>;
   confirmFix(id: string): Promise<ChainVersion>;
   startRun(versionId: string, input: Record<string, unknown>): Promise<ChainRun>;
-  controlRun(id: string, action: "pause" | "resume" | "cancel" | "retry"): Promise<void>;
+  controlRun(id: string, action: "pause" | "resume" | "cancel" | "retry", confirmedBy?: string): Promise<void>;
   respondRun(id: string, nodeId: string, response: unknown): Promise<void>;
   submitRunFeedback(id: string, feedback: { category: string; comment: string }): Promise<void>;
   createDraftFromVersion(versionId: string): Promise<ChainDraft>;
@@ -92,6 +94,8 @@ interface ChainState {
 }
 
 const EMPTY_LIBRARY: ChainLibrary = { assets: [], drafts: [], versions: [], runs: [] };
+const DEFAULT_RUNS_LIMIT = 100;
+let libraryLoadSequence = 0;
 const api = () => window.agent as unknown as ChainApi;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -107,6 +111,7 @@ function mergeDraft(drafts: ChainDraft[], draft: ChainDraft): ChainDraft[] {
 
 export const useChains = create<ChainState>()((set, get) => ({
   library: EMPTY_LIBRARY,
+  runsLimit: DEFAULT_RUNS_LIMIT,
   loading: false,
   error: null,
   notice: null,
@@ -136,13 +141,21 @@ export const useChains = create<ChainState>()((set, get) => ({
   },
 
   async loadLibrary() {
+    const requestId = ++libraryLoadSequence;
     set({ loading: true, error: null });
     try {
-      const library = await api().listChains();
+      const library = await api().listChains({ runsLimit: get().runsLimit });
+      if (requestId !== libraryLoadSequence) return;
       set({ library, loading: false });
     } catch (error) {
+      if (requestId !== libraryLoadSequence) return;
       set({ loading: false, error: messageOf(error) });
     }
+  },
+
+  async loadMoreRuns() {
+    set((state) => ({ runsLimit: state.runsLimit + DEFAULT_RUNS_LIMIT }));
+    await get().loadLibrary();
   },
 
   async createChain(input) {
@@ -160,6 +173,8 @@ export const useChains = create<ChainState>()((set, get) => ({
       }));
       return draft;
     } catch (error) {
+      // 生成可能在中途失败，但草稿已经落库；重新拉一次库，让用户能继续设计而不是只看到错误。
+      await get().loadLibrary();
       set({ error: messageOf(error) });
       throw error;
     }
@@ -352,9 +367,9 @@ export const useChains = create<ChainState>()((set, get) => ({
     }
   },
 
-  async controlRun(id, action) {
+  async controlRun(id, action, confirmedBy) {
     try {
-      const run = await api().controlChainRun(id, action);
+      const run = await api().controlChainRun(id, action, confirmedBy);
       set((state) => ({ library: { ...state.library, runs: mergeRun(state.library.runs, run) } }));
     } catch (error) {
       set({ error: messageOf(error) });
@@ -438,6 +453,10 @@ export const useChains = create<ChainState>()((set, get) => ({
       event?: { type?: string; run?: ChainRun; draft?: ChainDraft };
     };
     const type = event.type ?? payload.type ?? payload.event?.type;
+    if (type?.startsWith("chain.")) {
+      libraryLoadSequence += 1;
+      set({ loading: false });
+    }
     if (type === "chain.run.updated") {
       const run = payload.run ?? payload.event?.run;
       if (run) set((state) => ({ library: { ...state.library, runs: mergeRun(state.library.runs, run) } }));

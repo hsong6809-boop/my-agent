@@ -56,7 +56,7 @@ import { ChainCapabilityCard } from "./ChainCapabilityCard";
 import { VersionPanel } from "./VersionPanel";
 
 const ONBOARDING_KEY = "chain-library-onboarding-v1";
-type AssetFilter = "all" | "fixed" | "testing" | "draft" | "archived";
+type AssetFilter = "all" | "fixed" | "testing" | "ready" | "draft" | "archived";
 type Confirmation = { type: "archive" | "delete"; asset: ChainAsset };
 
 const buttonClass = "inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[12px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45";
@@ -237,11 +237,11 @@ export function ChainLibraryView() {
   const loading = useChains((state) => state.loading);
   const error = useChains((state) => state.error);
   const notice = useChains((state) => state.notice);
+  const loadLibrary = useChains((state) => state.loadLibrary);
   const newChainOpen = useChains((state) => state.newChainOpen);
   const requestedAssetId = useChains((state) => state.requestedAssetId);
   const requestAsset = useChains((state) => state.requestAsset);
   const clearRequestedAsset = useChains((state) => state.clearRequestedAsset);
-  const loadLibrary = useChains((state) => state.loadLibrary);
   const openNewChain = useChains((state) => state.openNewChain);
   const openDraft = useChains((state) => state.openDraft);
   const createDraftFromVersion = useChains((state) => state.createDraftFromVersion);
@@ -265,7 +265,6 @@ export function ChainLibraryView() {
   });
   const importRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { void loadLibrary(); }, [loadLibrary]);
   useEffect(() => {
     if (newChainOpen) {
       setSelectedChainId(null);
@@ -316,8 +315,10 @@ export function ChainLibraryView() {
 
   const visibleDrafts = useMemo(() => drafts.filter((draft) => {
     if (filter === "fixed" || filter === "archived") return false;
-    if (filter === "draft" && draft.testReports.length > 0) return false;
-    if (filter === "testing" && draft.testReports.length === 0) return false;
+    if (assetMap.get(draft.chainId)?.status === "archived") return false;
+    const latestReport = draft.testReports[0];
+    const stage = latestReport ? (latestReport.eligibleToFix ? "ready" : "testing") : "draft";
+    if (filter !== "all" && filter !== stage) return false;
     if (!keyword) return true;
     const asset = assetMap.get(draft.chainId);
     return [draft.definition.name, draft.definition.description, asset?.name ?? "", ...asset?.tags ?? [], summarizeNodeTypes(draft.definition.nodes)].join(" ").toLocaleLowerCase().includes(keyword);
@@ -401,23 +402,23 @@ export function ChainLibraryView() {
 
             <div className="mt-5 flex flex-col gap-2 lg:flex-row lg:items-center">
               <label className="relative min-w-0 flex-1"><span className="sr-only">搜索链路</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、描述、标签或节点类型…" className="w-full rounded-md border border-border bg-background py-2 pl-9 pr-3 text-[11.5px] placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand" /></label>
-              <div className="flex items-center gap-2"><Filter aria-hidden="true" className="size-3.5 text-muted-foreground" /><label><span className="sr-only">筛选链路</span><select value={filter} onChange={(event) => setFilter(event.target.value as AssetFilter)} className={selectClass}><option value="all">全部状态</option><option value="fixed">已固定</option><option value="testing">测试中</option><option value="draft">草稿</option><option value="archived">已归档</option></select></label>{(query || filter !== "all") && <button type="button" onClick={clearFilters} aria-label="清除链路筛选" className="rounded-md px-2 py-1.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">清除筛选</button>}</div>
+              <div className="flex items-center gap-2"><Filter aria-hidden="true" className="size-3.5 text-muted-foreground" /><label><span className="sr-only">筛选链路</span><select value={filter} onChange={(event) => setFilter(event.target.value as AssetFilter)} className={selectClass}><option value="all">全部状态</option><option value="fixed">已固定</option><option value="ready">待固定</option><option value="testing">测试中</option><option value="draft">草稿</option><option value="archived">已归档</option></select></label>{(query || filter !== "all") && <button type="button" onClick={clearFilters} aria-label="清除链路筛选" className="rounded-md px-2 py-1.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">清除筛选</button>}</div>
             </div>
 
             {firstVisit && <div className="mt-5"><FirstRunGuide onCreate={openNewChain} onRuns={showRuns} onDismiss={dismissGuide} /></div>}
 
             {loading && assets.length === 0 && drafts.length === 0 ? (
-              <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="正在加载链路库"><LoaderCircle aria-hidden="true" className="size-5 animate-spin text-brand" />{[0, 1, 2].map((item) => <div key={item} className="h-56 animate-pulse rounded-lg border border-border bg-muted/25" />)}</div>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2 2xl:grid-cols-3" role="status" aria-label="正在加载链路库"><LoaderCircle aria-hidden="true" className="size-5 animate-spin text-brand" />{[0, 1, 2].map((item) => <div key={item} className="h-56 animate-pulse rounded-lg border border-border bg-muted/25" />)}</div>
             ) : (
               <div className="mt-6 space-y-7">
                 <section aria-labelledby="fixed-chains-heading">
                   <div className="mb-3 flex items-end justify-between gap-3"><div><h2 id="fixed-chains-heading" className="text-[13px] font-semibold">固定链路</h2><p className="mt-0.5 text-[10.5px] text-muted-foreground">已通过测试，可直接用于具体任务。</p></div><span className="text-[10.5px] text-muted-foreground">{visibleAssets.length} 条</span></div>
-                  {visibleAssets.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visibleAssets.map((asset) => <AssetCard key={asset.id} asset={asset} version={versionFor(asset, versionsByChain)} busy={busyId === asset.id} onUse={() => setSelectedChainId(asset.id)} onVersions={() => setVersionPanelId(asset.id)} onEdit={() => void handleEdit(asset)} onExport={() => void handleExport(asset)} onArchive={() => setConfirmation({ type: "archive", asset })} onDelete={() => setConfirmation({ type: "delete", asset })} />)}</div> : <ChainEmptyState icon={Workflow} title={assets.length === 0 ? "还没有固定链路" : "没有符合条件的固定链路"} description={assets.length === 0 ? "从需求、Agent 会话或 Skill 创建临时链路，测试通过并确认后即可固定。" : "试试清除搜索词或切换状态筛选。"} action={assets.length === 0 ? <button type="button" onClick={openNewChain} className={primaryButtonClass}><Plus aria-hidden="true" className="size-3.5" />新建链路</button> : <button type="button" onClick={clearFilters} className={ghostButtonClass}>清除筛选</button>} />}
+                  {visibleAssets.length ? <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">{visibleAssets.map((asset) => <AssetCard key={asset.id} asset={asset} version={versionFor(asset, versionsByChain)} busy={busyId === asset.id} onUse={() => setSelectedChainId(asset.id)} onVersions={() => setVersionPanelId(asset.id)} onEdit={() => void handleEdit(asset)} onExport={() => void handleExport(asset)} onArchive={() => setConfirmation({ type: "archive", asset })} onDelete={() => setConfirmation({ type: "delete", asset })} />)}</div> : <ChainEmptyState icon={Workflow} title={assets.length === 0 ? "还没有固定链路" : "没有符合条件的固定链路"} description={assets.length === 0 ? "从需求、Agent 会话或 Skill 创建临时链路，测试通过并确认后即可固定。" : "试试清除搜索词或切换状态筛选。"} action={assets.length === 0 ? <button type="button" onClick={openNewChain} className={primaryButtonClass}><Plus aria-hidden="true" className="size-3.5" />新建链路</button> : <button type="button" onClick={clearFilters} className={ghostButtonClass}>清除筛选</button>} />}
                 </section>
 
                 <section aria-labelledby="draft-chains-heading">
                   <div className="mb-3 flex items-end justify-between gap-3"><div><div className="flex items-center gap-2"><h2 id="draft-chains-heading" className="text-[13px] font-semibold">临时草稿</h2><ChainBadge tone="draft"><FilePenLine aria-hidden="true" className="mr-1 size-3" />设计区</ChainBadge></div><p className="mt-0.5 text-[10.5px] text-muted-foreground">虚线卡片尚未固定，修改不会影响正式版本。</p></div><span className="text-[10.5px] text-muted-foreground">{visibleDrafts.length} 个</span></div>
-                  {visibleDrafts.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visibleDrafts.map((draft) => <DraftCard key={draft.id} draft={draft} asset={assetMap.get(draft.chainId)} parentVersion={draft.parentVersionId ? versionById.get(draft.parentVersionId) : undefined} onOpen={() => void openDraft(draft.id)} />)}</div> : <ChainEmptyState icon={FilePenLine} title={drafts.length === 0 ? "还没有临时草稿" : "没有符合条件的草稿"} description={drafts.length === 0 ? "新建链路、修改固定链路，或从 Agent 会话与 Skill 沉淀，都会先进入设计区。" : "试试清除搜索词或切换状态筛选。"} action={drafts.length === 0 ? <button type="button" onClick={openNewChain} className={ghostButtonClass}><Plus aria-hidden="true" className="size-3.5" />新建链路</button> : <button type="button" onClick={clearFilters} className={ghostButtonClass}>清除筛选</button>} />}
+                  {visibleDrafts.length ? <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">{visibleDrafts.map((draft) => <DraftCard key={draft.id} draft={draft} asset={assetMap.get(draft.chainId)} parentVersion={draft.parentVersionId ? versionById.get(draft.parentVersionId) : undefined} onOpen={() => void openDraft(draft.id)} />)}</div> : <ChainEmptyState icon={FilePenLine} title={drafts.length === 0 ? "还没有临时草稿" : "没有符合条件的草稿"} description={drafts.length === 0 ? "新建链路、修改固定链路，或从 Agent 会话与 Skill 沉淀，都会先进入设计区。" : "试试清除搜索词或切换状态筛选。"} action={drafts.length === 0 ? <button type="button" onClick={openNewChain} className={ghostButtonClass}><Plus aria-hidden="true" className="size-3.5" />新建链路</button> : <button type="button" onClick={clearFilters} className={ghostButtonClass}>清除筛选</button>} />}
                 </section>
               </div>
             )}
@@ -452,9 +453,11 @@ function NewChainDialog({ onCreated }: { onCreated: () => void }) {
     setSourceError(null);
     try {
       if (mode === "session") {
-        const result = await window.agent.listAllSessions();
+        const [result, meta] = await Promise.all([window.agent.listAllSessions(), window.agent.meta()]);
         if (!result.ok) throw new Error("无法读取 Agent 会话列表");
-        setSessions([...(result.sessions ?? [])].sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0)));
+        const projectDir = typeof meta?.projectDir === "string" ? meta.projectDir.trim() : "";
+        const sessions = (result.sessions ?? []).filter((session) => !projectDir || session.directory === projectDir);
+        setSessions(sessions.sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0)));
       } else {
         setSkills([...(await window.agent.listSkills())].sort((a, b) => b.updatedAt - a.updatedAt));
       }
@@ -553,7 +556,7 @@ function NewChainDialog({ onCreated }: { onCreated: () => void }) {
         <div>
           <button type="button" onClick={() => { setMode("requirement"); setSource(null); setSourceQuery(""); }} aria-label="返回需求输入" className="mb-3 inline-flex items-center gap-1 rounded-md text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"><ArrowRight aria-hidden="true" className="size-3 rotate-180" />返回需求输入</button>
           <h3 className="text-[13px] font-semibold">{mode === "session" ? "选择一个 Agent 会话" : "选择一个 Skill"}</h3>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{mode === "session" ? "架构师会读取会话过程与产物，识别重复步骤、人工决策和验证动作。" : "架构师会把 Skill 的指导内容拆成节点、依赖、输入输出和测试用例。"}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{mode === "session" ? "仅列出当前项目会话；架构师会读取会话过程与产物，识别重复步骤、人工决策和验证动作。" : "架构师会把 Skill 的指导内容拆成节点、依赖、输入输出和测试用例。"}</p>
           <label className="relative mt-3 block"><span className="sr-only">搜索{mode === "session" ? "会话" : "Skill"}</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><input data-autofocus type="search" value={sourceQuery} onChange={(event) => setSourceQuery(event.target.value)} placeholder={mode === "session" ? "搜索标题、项目路径或会话 ID…" : "搜索名称、描述或位置…"} className={cn(fieldClass, "pl-9")} /></label>
 
           {source && <div className="mt-3 flex items-center gap-2 rounded-md border border-brand/40 bg-brand-soft/30 px-3 py-2 text-[11px]" role="status"><Check aria-hidden="true" className="size-3.5 shrink-0 text-brand" /><span className="min-w-0 flex-1 truncate">已选择：{selectedSourceName}</span><button type="button" onClick={() => setSource(null)} aria-label="取消选择来源" className="rounded p-0.5 text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"><X aria-hidden="true" className="size-3.5" /></button></div>}
