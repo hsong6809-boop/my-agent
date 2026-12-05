@@ -12,10 +12,12 @@ import {
   Paperclip,
 } from "lucide-react";
 import type { Message, Part, ToolPart } from "@/lib/types";
+import { describeActivity, formatElapsed, type Activity } from "@/lib/activity";
 import { ToolCard } from "@/components/tools";
 import { useApp } from "@/store/app-store";
 import { useInspector } from "@/store/inspector";
 import { cn } from "@/lib/utils";
+import { splitAssistantParts } from "@/lib/message-fold";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   const Icon = open ? ChevronDown : ChevronRight;
@@ -149,6 +151,63 @@ function PatchPartView({ part }: { part: Part & { files?: string[] } }) {
   );
 }
 
+function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
+  switch (part.type) {
+    case "text":
+      return <TextPartView part={part} streaming={streaming} />;
+    case "reasoning":
+      return <ReasoningPartView part={part} defaultOpen={streaming} />;
+    case "tool":
+      return <ToolCard part={part as ToolPart} />;
+    case "file":
+      return <FilePartView part={part} />;
+    case "subtask":
+      return <SubtaskPartView part={part} />;
+    case "agent":
+      return <AgentPartView part={part} />;
+    case "patch":
+      return <PatchPartView part={part} />;
+    default:
+      return null;
+  }
+}
+
+/**
+ * 一回合结束后的「过程」折叠块：把本回合所有思考、工具调用、子会话等合并成一层，
+ * 默认整体折叠到最紧凑，而不是让每个思考/工具各自折叠。
+ */
+function ProcessGroup({ parts }: { parts: Part[] }) {
+  const [open, setOpen] = useState(false);
+  const reasoning = parts.filter((part) => part.type === "reasoning").length;
+  const tools = parts.filter((part) => part.type === "tool").length;
+  const summary = [
+    reasoning ? `${reasoning} 段思考` : null,
+    tools ? `${tools} 次工具调用` : null,
+  ].filter(Boolean).join(" · ") || `${parts.length} 个步骤`;
+
+  return (
+    <div className="relative pl-3.5">
+      <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/70" />
+      <button
+        onClick={() => setOpen((value) => !value)}
+        className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <Chevron open={open} className="size-3" />
+        <span className="font-medium">过程</span>
+        <span className="text-muted-foreground/70">· {summary}</span>
+        {!open && <span className="text-muted-foreground/60">· 已折叠</span>}
+      </button>
+      {open && (
+        <div className="mt-2 flex flex-col gap-2.5">
+          {parts.map((part) => (
+            <PartView key={part.id} part={part} streaming={false} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -190,6 +249,8 @@ const MessageItem = memo(function MessageItem({
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(plainText);
+  // 本轮结束后把过程合并成一个折叠块；流式期间保持展开
+  const fold = !isUser && !streaming ? splitAssistantParts(parts) : null;
 
   return (
     <div id={`msg-${info.id}`} className="group flex gap-3">
@@ -299,26 +360,18 @@ const MessageItem = memo(function MessageItem({
               "w-fit max-w-full self-start rounded-lg border-l-[3px] border-brand bg-brand-soft/60 py-2.5 pr-4 pl-3 dark:border-brand dark:bg-muted/40",
           )}
         >
-        {parts.map((part) => {
-          switch (part.type) {
-            case "text":
-              return <TextPartView key={part.id} part={part} streaming={streaming} />;
-            case "reasoning":
-              return <ReasoningPartView key={part.id} part={part} defaultOpen={streaming} />;
-            case "tool":
-              return <ToolCard key={part.id} part={part as ToolPart} />;
-            case "file":
-              return <FilePartView key={part.id} part={part} />;
-            case "subtask":
-              return <SubtaskPartView key={part.id} part={part} />;
-            case "agent":
-              return <AgentPartView key={part.id} part={part} />;
-            case "patch":
-              return <PatchPartView key={part.id} part={part} />;
-            default:
-              return null;
-          }
-        })}
+        {fold?.folding ? (
+          <>
+            <ProcessGroup parts={fold.processParts} />
+            {fold.visibleParts.map((part) => (
+              <PartView key={part.id} part={part} streaming={streaming} />
+            ))}
+          </>
+        ) : (
+          parts.map((part) => (
+            <PartView key={part.id} part={part} streaming={streaming} />
+          ))
+        )}
         {parts.length === 0 && <div className="text-[13px] text-muted-foreground">…</div>}
         </div>
       )}
@@ -346,27 +399,56 @@ const MessageItem = memo(function MessageItem({
   );
 });
 
-/** 运行中的三点头 + 已等待秒数：模型首个片段可能要等很久，没有计时会像卡死 */
-function ThinkingRow({ startedAt }: { startedAt: number | null }) {
-  const [seconds, setSeconds] = useState(0);
+/**
+ * 运行状态行：显示引擎此刻真正在做的事。
+ * 计时只算当前阶段（since 由活动 part 自己的 start 决定），「本轮」总时长另外弱化显示——
+ * 之前只有一行写死的「思考中」+ 整轮累计秒数，600 秒看着像卡死，其实早就换了好几个阶段。
+ */
+function ActivityRow({ activity }: { activity: Activity | null }) {
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!startedAt) return;
-    const tick = () => setSeconds(Math.max(0, Math.round((Date.now() - startedAt) / 1000)));
-    tick();
-    const timer = setInterval(tick, 1000);
+    if (!activity) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [startedAt]);
+  }, [activity]);
+
+  if (!activity) return null;
+
+  const stageSeconds = Math.max(0, (now - activity.since) / 1000);
+  const turnSeconds = Math.max(0, (now - activity.turnStartedAt) / 1000);
+  const label = describeActivity(activity);
+  const waiting = activity.kind === "approval";
+  const stopping = activity.kind === "stopping";
+  // 引擎静默超过 2 分钟：明确说出来，别让人以为「还在思考」。
+  // 起点取「最近一次事件」和「本轮开始」里更晚的那个，避免新一轮刚开始就误报静默。
+  const lastBeat = Math.max(activity.lastEventAt ?? 0, activity.turnStartedAt);
+  const silentSeconds = Math.max(0, (now - lastBeat) / 1000);
 
   return (
-    <div className="flex items-center gap-1.5 py-3 pl-9 text-[13px] text-muted-foreground">
-      <span className="inline-flex items-center gap-1">
-        <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/50 [animation-delay:-300ms]" />
-        <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/50 [animation-delay:-150ms]" />
-        <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/50" />
-      </span>
-      思考中…
-      {seconds > 0 && <span className="ml-1 font-mono text-[12px] tabular-nums opacity-60">{seconds}s</span>}
+    <div className="flex flex-col gap-1 py-3 pl-9 text-[13px] text-muted-foreground">
+      <div className="flex items-baseline gap-1.5">
+        <span className="inline-flex translate-y-[-1px] items-center gap-1">
+          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-300ms]", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-150ms]", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+          <span className={cn("size-1.5 animate-bounce rounded-full", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+        </span>
+        <span className={cn(waiting && "text-amber-700 dark:text-amber-300", stopping && "text-destructive/90")}>{label}</span>
+        <span className="font-mono text-[12px] tabular-nums opacity-60">{formatElapsed(stageSeconds)}</span>
+        {turnSeconds - stageSeconds > 15 && (
+          <span className="text-[11.5px] opacity-40">· 本轮 {formatElapsed(turnSeconds)}</span>
+        )}
+        {silentSeconds > 120 && (
+          <span className="text-[11.5px] text-amber-700/80 dark:text-amber-300/80">
+            · 已 {formatElapsed(silentSeconds)} 没有引擎输出
+          </span>
+        )}
+      </div>
+      {activity.kind === "thinking" && activity.preview && (
+        <div className="max-w-[820px] truncate pl-[18px] text-[12px] leading-relaxed text-muted-foreground/70">
+          {activity.preview}
+        </div>
+      )}
     </div>
   );
 }
@@ -374,6 +456,8 @@ function ThinkingRow({ startedAt }: { startedAt: number | null }) {
 export interface MessageListProps {
   messages: Message[];
   busy?: boolean;
+  /** 当前阶段；busy 时由 App 推导后传进来 */
+  activity?: Activity | null;
 }
 
 /**
@@ -393,14 +477,14 @@ export interface MessageListHandle {
   scrollToBottom: () => void;
 }
 
-const THINKING_KEY = "__thinking__";
+const ACTIVITY_KEY = "__activity__";
 const AT_BOTTOM_SLOP = 40;
 /** 用户没动过指针/滚轮时，离底部不到这个距离的偏差只当成行高测量漂移 */
 const DRIFT_TOLERANCE = 160;
 const USER_INTENT_MS = 3000;
 
 export const MessageList = forwardRef<MessageListHandle, MessageListProps>(function MessageList(
-  { messages, busy = false },
+  { messages, busy = false, activity = null },
   ref,
 ) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -416,12 +500,6 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 只有最后一条助手消息处于“正在生成”状态，其余消息一律走正式 markdown 渲染
   const streaming = busy;
-  // 本轮开始等待的时刻，用来在空窗期给出计时反馈
-  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
-
-  useEffect(() => {
-    setStreamStartedAt((prev) => (busy ? (prev ?? Date.now()) : null));
-  }, [busy]);
 
   const count = messages.length + (busy ? 1 : 0);
 
@@ -433,7 +511,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       if (i >= messages.length) return 48;
       return messages[i].info.role === "user" ? 72 : 168;
     },
-    getItemKey: (i) => (i < messages.length ? messages[i].info.id : THINKING_KEY),
+    getItemKey: (i) => (i < messages.length ? messages[i].info.id : ACTIVITY_KEY),
     overscan: 6,
   });
 
@@ -637,7 +715,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
                     }
                   />
                 ) : (
-                  <ThinkingRow startedAt={streamStartedAt} />
+                  <ActivityRow activity={activity} />
                 )}
               </div>
             ))}
