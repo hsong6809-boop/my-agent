@@ -59,10 +59,11 @@ function setup() {
     acquire: vi.fn(() => vi.fn()),
   });
   const metrics = new Metrics();
-  const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: () => true });
+  const events = [];
+  const manager = new ProjectManager({ store, pool, logger, metrics, sendToRenderer: (payload) => { events.push(payload); return true; } });
   manager.startEventStream = vi.fn();
   manager.ensureEventStream = vi.fn(() => ({ stop: vi.fn(), start: vi.fn() }));
-  return { manager, sidecar, sidecarB, pool, calls, metrics };
+  return { manager, sidecar, sidecarB, pool, calls, events, metrics };
 }
 
 describe("reliability project request governance", () => {
@@ -150,6 +151,17 @@ describe("reliability project request governance", () => {
     pool.emit("stopped", projectB.id);
     expect(stream.stop).toHaveBeenCalledOnce();
     expect(manager.eventStreams.has(projectB.id)).toBe(false);
+  });
+
+  it("broadcasts engine restarts so the renderer can drop stale running state", () => {
+    const { pool, events } = setup();
+    events.length = 0;
+    pool.emit("lifecycle", { type: "started", projectId: project.id, generation: 1 });
+    expect(events).toHaveLength(0);
+    pool.emit("lifecycle", { type: "restarted", projectId: project.id, generation: 2 });
+    const restarted = events.find((item) => item.type === "engine.restarted");
+    expect(restarted).toBeTruthy();
+    expect(restarted.properties).toEqual({ projectId: project.id, generation: 2 });
   });
 
   it("never blocks requests by budget, even after usage blows past every limit", async () => {

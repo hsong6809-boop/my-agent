@@ -60,6 +60,7 @@ class Sidecar {
    * @param {typeof fetch} [options.fetchImpl]
    * @param {(ms: number) => Promise<void>} [options.sleepImpl]
    * @param {((child: import("child_process").ChildProcess) => void) | null} [options.killImpl]
+   * @param {((info: { type: string, generation: number }) => void) | null} [options.onLifecycle]
    */
   constructor({
     exe = DEFAULT_OPENCODE_CLI,
@@ -73,6 +74,7 @@ class Sidecar {
     fetchImpl = globalThis.fetch,
     sleepImpl = sleep,
     killImpl = null,
+    onLifecycle = null,
   } = {}) {
     this.exe = exe;
     this.cwd = cwd;
@@ -85,6 +87,7 @@ class Sidecar {
     this.fetchImpl = fetchImpl;
     this.sleepImpl = sleepImpl;
     this.killImpl = killImpl;
+    this.onLifecycle = onLifecycle;
     this.port = 0;
     this.child = null;
     this.childGeneration = 0;
@@ -275,6 +278,9 @@ class Sidecar {
             port: this.port,
           });
           this.#updateHealth();
+          // generation > 1 = 这是一次重启：上一轮在跑的任务已经不存在了，
+          // 上层必须据此清掉「运行中」状态，否则界面永远停在思考中
+          this.onLifecycle?.({ type: generation > 1 ? "restarted" : "started", generation });
           return this.port;
         }
       } catch {}

@@ -41,6 +41,7 @@ export function Composer() {
   // 引擎还在跑（busy）就必须能终止：sending 只代表那一次 POST 还没返回，
   // 长任务里它随时可能先于任务结束被清掉，终止按钮不能跟着消失
   const busy = useApp((s) => (s.sessionId ? s.engine.status[s.sessionId] === "busy" : false));
+  const stopping = useApp((s) => (s.sessionId ? s.stopping[s.sessionId] : undefined));
   const running = sending || busy;
   const projectId = useApp((s) => s.projectId);
   const createTask = useRuntime((s) => s.createTask);
@@ -250,7 +251,7 @@ export function Composer() {
     }
 
     // 运行中按 Esc 中断
-    if (e.key === "Escape" && running) {
+    if (e.key === "Escape" && running && !stopping) {
       e.preventDefault();
       void abort();
       return;
@@ -451,12 +452,17 @@ export function Composer() {
 
             {running ? (
               <button
-                onClick={() => void abort().catch((error) => flashHint(`终止失败：${error instanceof Error ? error.message : String(error)}`))}
-                title="终止当前任务（Esc）"
-                className="flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-1 text-[12.5px] text-destructive transition-colors hover:bg-destructive/10"
+                onClick={() =>
+                  stopping
+                    ? undefined
+                    : void abort().catch((error) => flashHint(`终止失败：${error instanceof Error ? error.message : String(error)}`))
+                }
+                disabled={Boolean(stopping)}
+                title={stopping ? "已发出终止请求，正在等引擎结束当前步骤" : "终止当前任务（Esc）"}
+                className="flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-1 text-[12.5px] text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-60"
               >
                 <Square className="size-3" />
-                终止
+                {stopping ? "正在停止…" : "终止"}
               </button>
             ) : (
               <>

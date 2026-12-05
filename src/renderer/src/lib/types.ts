@@ -160,6 +160,8 @@ export interface PermissionRequest {
   always?: string[];
   metadata?: Record<string, unknown>;
   tool?: { messageID?: string; callID?: string };
+  /** 渲染层收到请求的时间，用于「等待你确认」的独立计时 */
+  receivedAt?: number;
 }
 
 export interface TodoItem {

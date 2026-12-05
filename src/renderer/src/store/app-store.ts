@@ -66,6 +66,8 @@ export interface AppState {
   engine: EngineState;
   sending: boolean;
   sessionBusy: Record<string, boolean>;
+  /** 已发出终止请求、等引擎真正停下的会话：值=请求时间戳 */
+  stopping: Record<string, number>;
   notice: string | null;
   /** 每个会话各自记住最后一条待重发内容，切换会话互不影响 */
   lastRequests: Record<string, { text: string; attachments?: PendingAttachment[] }>;
@@ -128,6 +130,12 @@ const MAX_EVENT_BATCH = 400;
 
 let pendingEngineEvents: EngineEvent[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 每个会话最近一次收到引擎事件的时间。放在 store 外面：流式期间事件密集，
+ * 每次 set 一遍会让整棵树重渲染，而它只用来算「多久没动静」。
+ */
+export const lastEngineEventAt: Record<string, number> = {};
 
 function flushEngineEvents() {
   if (!pendingEngineEvents.length) return;
@@ -197,6 +205,7 @@ export const useApp = create<AppState>()((set, get) => ({
   engine: initialEngineState,
   sending: false,
   sessionBusy: {},
+  stopping: {},
   notice: null,
   lastRequests: {},
   theme:(localStorage.getItem("myAgent.theme") as ThemeMode) || "system",
@@ -476,11 +485,54 @@ export const useApp = create<AppState>()((set, get) => ({
       return;
     }
 
+    if (event.type === "engine.restarted") {
+      const projectId = event.properties?.projectId as string | undefined;
+      if (projectId && projectId !== get().projectId) return;
+      // 引擎进程整个换了一个：上一轮确实已经不存在了，运行态必须整体作废。
+      // 不这么做就永远等不到 session.idle，界面会一直显示「思考中」。
+      set((s) => ({
+        engine: { ...s.engine, status: {} },
+        stopping: {},
+        notice: "引擎进程已重启，上一轮被中断，可以重新发送",
+      }));
+      void get().resync();
+      return;
+    }
+
     if (event.type === "engine.event") {
       const projectId = event.properties?.projectId as string | undefined;
       if (projectId && projectId !== get().projectId) return;
       const payload = event.properties?.event as EngineEvent | undefined;
       if (!payload) return;
+      const eventSessionId = payload.properties?.sessionID as string | undefined;
+      if (eventSessionId) lastEngineEventAt[eventSessionId] = Date.now();
+      // 引擎已经报错：这一轮就不会再继续了，运行态立刻收掉，别让它挂在「思考中」
+      if (payload.type === "session.error" || payload.type === "message.error") {
+        const sid = payload.properties?.sessionID as string | undefined;
+        if (sid) {
+          set((s) => {
+            const stopping = { ...s.stopping };
+            delete stopping[sid];
+            return {
+              engine: { ...s.engine, status: { ...s.engine.status, [sid]: "idle" } },
+              stopping,
+            };
+          });
+        }
+      }
+      // 引擎确认这一轮结束了：终止态就地收掉，别让「正在停止」一直挂着
+      if (payload.type === "session.idle" || payload.type === "session.status") {
+        const sid = payload.properties?.sessionID as string | undefined;
+        const statusType = (payload.properties?.status as { type?: string } | undefined)?.type;
+        const idle = payload.type === "session.idle" || statusType !== "busy";
+        if (idle && sid && get().stopping[sid]) {
+          set((s) => {
+            const stopping = { ...s.stopping };
+            delete stopping[sid];
+            return { stopping };
+          });
+        }
+      }
       // 流式片段先入队，由合并窗口一次写入，减少渲染次数
       pendingEngineEvents.push(payload);
       scheduleEngineFlush();
@@ -680,7 +732,12 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   async selectSession(id) {
-    set((s) => ({ sessionId: id, sending: Boolean(s.sessionBusy[id]), notice: null }));
+    // 只在真的换会话时清提示：重连/重拉是同一个会话，把错误信息清掉会让用户错过原因
+    set((s) => ({
+      sessionId: id,
+      sending: Boolean(s.sessionBusy[id]),
+      notice: s.sessionId === id ? s.notice : null,
+    }));
     const projectId = get().projectId;
     if (projectId) void window.agent.markProjectSession(projectId, id);
 
@@ -713,20 +770,25 @@ export const useApp = create<AppState>()((set, get) => ({
 
     // 快照会覆盖整段消息，先把队列里还没落地的片段作废，避免重复追加
     dropPendingEngineEvents();
-    set((s) => ({
-      engine: {
-        ...replaceMessages(s.engine, id, snapshot),
-        status: settled ? { ...s.engine.status, [id]: "idle" } : s.engine.status,
-        todos: {
-          ...s.engine.todos,
-          [id]: todoRes.ok && Array.isArray(todoRes.data) ? todoRes.data : [],
+    set((s) => {
+      const stopping = { ...s.stopping };
+      if (settled) delete stopping[id];
+      return {
+        engine: {
+          ...replaceMessages(s.engine, id, snapshot),
+          status: settled ? { ...s.engine.status, [id]: "idle" } : s.engine.status,
+          todos: {
+            ...s.engine.todos,
+            [id]: todoRes.ok && Array.isArray(todoRes.data) ? todoRes.data : [],
+          },
+          diffs: {
+            ...s.engine.diffs,
+            [id]: diffRes.ok && Array.isArray(diffRes.data) ? diffRes.data : [],
+          },
         },
-        diffs: {
-          ...s.engine.diffs,
-          [id]: diffRes.ok && Array.isArray(diffRes.data) ? diffRes.data : [],
-        },
-      },
-    }));
+        ...(settled ? { stopping } : {}),
+      };
+    });
   },
 
   newSession() {
@@ -836,12 +898,17 @@ export const useApp = create<AppState>()((set, get) => ({
     }
     if (!sessionId || get().sessionBusy[sessionId]) return;
 
-    set((s) => ({
-      sessionBusy: { ...s.sessionBusy, [sessionId]: true },
-      sending: s.sessionId === sessionId ? true : s.sending,
-      notice: null,
-      lastRequests: { ...s.lastRequests, [sessionId]: { text: trimmed, attachments: files } },
-    }));
+    set((s) => {
+      const stopping = { ...s.stopping };
+      delete stopping[sessionId!];
+      return {
+        sessionBusy: { ...s.sessionBusy, [sessionId!]: true },
+        sending: s.sessionId === sessionId ? true : s.sending,
+        notice: null,
+        stopping,
+        lastRequests: { ...s.lastRequests, [sessionId!]: { text: trimmed, attachments: files } },
+      };
+    });
     try {
       const res = await window.agent.post<Message>(
         `/session/${sessionId}/message`,
@@ -889,27 +956,46 @@ export const useApp = create<AppState>()((set, get) => ({
   async abort() {
     const sessionId = get().sessionId;
     if (!sessionId) return;
+    // 先就地进入「正在停止」：用户点下去必须马上有反馈，不能等引擎回话
     set((s) => ({
       sessionBusy: { ...s.sessionBusy, [sessionId]: true },
       sending: true,
-      notice: "正在终止当前任务…",
+      stopping: { ...s.stopping, [sessionId]: Date.now() },
+      notice: null,
     }));
+
+    const clearStopping = () =>
+      set((s) => {
+        if (!s.stopping[sessionId]) return s;
+        const stopping = { ...s.stopping };
+        delete stopping[sessionId];
+        return { stopping };
+      });
+
     try {
       const res = await window.agent.post(`/session/${sessionId}/abort`, {});
       if (!res.ok) {
+        clearStopping();
         set({ notice: `终止失败（${res.status}）：${typeof res.data === "string" ? res.data : "引擎未接受终止请求"}` });
         return;
       }
-      set({ notice: "终止请求已发送，等待引擎确认停止…" });
-      // 引擎已受理：万一 idle 事件也跟着丢了，20 秒后兜底收尾，别让「思考中」永远转下去
-      setTimeout(() => {
-        if (get().engine.status[sessionId] !== "busy") return;
-        set((s) => ({
-          engine: { ...s.engine, status: { ...s.engine.status, [sessionId]: "idle" } },
-          notice: "任务已终止",
-        }));
-      }, 20000);
+      // 引擎已受理。剩下的是等它把当前步骤收尾（可能在跑命令，快不了），
+      // 这段过程由消息区状态行展示；这里只兜住「idle 事件丢了」的情况。
+      const requestedAt = Date.now();
+      const timer = setInterval(() => {
+        const stillBusy = get().engine.status[sessionId] === "busy";
+        if (!stillBusy) {
+          clearInterval(timer);
+          clearStopping();
+          return;
+        }
+        if (Date.now() - requestedAt < 12000) return;
+        clearInterval(timer);
+        clearStopping();
+        set({ notice: "引擎仍在收尾（可能正在执行工具），稍后可再点一次终止" });
+      }, 1000);
     } catch (error) {
+      clearStopping();
       set({ notice: `终止失败：${error instanceof Error ? error.message : String(error)}` });
       throw error;
     } finally {

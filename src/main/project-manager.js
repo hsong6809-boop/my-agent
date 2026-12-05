@@ -94,6 +94,21 @@ class ProjectManager {
       this.eventStreams.get(projectId)?.stop();
       this.eventStreams.delete(projectId);
     });
+    // 引擎进程重启：在跑的那一轮已经随进程一起没了，必须让渲染层清掉运行态，
+    // 否则它永远等不到 session.idle，界面就永久停在「思考中」
+    this.pool.on?.("lifecycle", (info) => {
+      if (info?.type !== "restarted") return;
+      this.logger.warn("engine process restarted", {
+        event: "engine.restarted",
+        projectId: info.projectId,
+        generation: info.generation,
+        status: 200,
+      });
+      this.sendToRenderer({
+        type: "engine.restarted",
+        properties: { projectId: info.projectId ?? null, generation: info.generation ?? 0 },
+      });
+    });
     this.sessionOwnership = new Map();
     this.permissionReplyHandler = null;
     this.readyPromise = null;

@@ -206,7 +206,7 @@ export function applyEvent(state: EngineState, event: EngineEvent): EngineState 
       // 实测 properties 本身就是请求体，permission 字段是字符串（如 "bash"）
       const req = p as unknown as PermissionRequest;
       if (!req?.id) return state;
-      return { ...state, permissions: { ...state.permissions, [req.id]: req } };
+      return { ...state, permissions: { ...state.permissions, [req.id]: { ...req, receivedAt: Date.now() } } };
     }
 
     case "permission.replied": {

@@ -1,4 +1,4 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+﻿import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -69,6 +69,7 @@ function ToolShell({
   summary,
   status,
   elapsed,
+  startedAt,
   accessory,
   defaultOpen = false,
   collapsible = true,
@@ -79,12 +80,30 @@ function ToolShell({
   summary?: string;
   status: ToolStatus;
   elapsed?: string;
+  /** 工具开始执行的时刻：running 时用它实时走秒，而不是干等一个静态时长 */
+  startedAt?: number;
   accessory?: ReactNode;
   defaultOpen?: boolean;
   collapsible?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (status !== "running" || !startedAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [status, startedAt]);
+
+  const liveElapsed =
+    status === "running" && startedAt
+      ? (() => {
+          const ms = Math.max(0, now - startedAt);
+          return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+        })()
+      : elapsed;
 
   return (
     <div className="flex overflow-hidden rounded-lg border border-border/40 bg-muted/60 dark:border-transparent dark:bg-muted/25">
@@ -117,9 +136,9 @@ function ToolShell({
             </span>
           )}
           {accessory}
-          {elapsed && (
+          {liveElapsed && (
             <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-              {elapsed}
+              {liveElapsed}
             </span>
           )}
           <span
@@ -132,7 +151,14 @@ function ToolShell({
           </span>
         </button>
 
-        {open && <div className="space-y-1.5 px-2.5 pb-2">{children}</div>}
+        {open && (
+          <div className="space-y-1.5 px-2.5 pb-2">
+            {status === "pending" && (
+              <div className="px-0.5 text-[12px] text-muted-foreground">正在生成调用参数…</div>
+            )}
+            {children}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -175,6 +201,7 @@ function BashTool({ part }: { part: ToolPart }) {
       summary={input?.description || firstLine(input?.command ?? "")}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       defaultOpen={failed}
       accessory={
         typeof exit === "number" && exit !== 0 ? (
@@ -239,6 +266,7 @@ function PatchTool({ part }: { part: ToolPart }) {
       summary={summary}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       defaultOpen
       accessory={
         totals.a || totals.d ? (
@@ -290,6 +318,7 @@ function ReadTool({ part }: { part: ToolPart }) {
       summary={meta?.preview ? `${path} · ${firstLine(meta.preview, 60)}` : path}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
     >
       <Pre>{part.state.output ?? part.state.error ?? ""}</Pre>
     </ToolShell>
@@ -351,6 +380,7 @@ function TodoTool({ part }: { part: ToolPart }) {
       summary={`${done}/${todos.length} 完成`}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       defaultOpen
       collapsible={false}
     >
@@ -376,6 +406,7 @@ function SearchTool({ part, icon }: { part: ToolPart; icon: LucideIcon }) {
       summary={summary}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       defaultOpen={part.state.status === "error"}
     >
       {part.state.error ? (
@@ -397,6 +428,7 @@ function WebfetchTool({ part }: { part: ToolPart }) {
       summary={meta?.title || input.url || part.state.title || ""}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       defaultOpen={part.state.status === "error"}
     >
       {part.state.error ? (
@@ -423,6 +455,7 @@ function TaskTool({ part }: { part: ToolPart }) {
       summary={input.description || firstLine(output) || "子任务"}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
       accessory={
         input.subagent_type ? (
           <span className="shrink-0 rounded bg-muted px-1 text-[11px] text-muted-foreground">
@@ -458,6 +491,7 @@ function GenericTool({ part }: { part: ToolPart }) {
       summary={summary}
       status={part.state.status}
       elapsed={duration(part)}
+      startedAt={part.state.time?.start}
     >
       {input && Object.keys(input).length > 0 && (
         <Pre>{JSON.stringify(input, null, 2)}</Pre>

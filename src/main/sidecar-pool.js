@@ -123,6 +123,7 @@ class SidecarPool extends EventEmitter {
             metrics: this.metrics,
             projectId: project.id,
             environment: this.environmentProvider?.(project) ?? {},
+            onLifecycle: (info) => this.emit("lifecycle", { ...info, projectId: project.id }),
           });
       await sidecar.start();
       this.entries.set(project.id, { project, sidecar, lastUsed: Date.now() });

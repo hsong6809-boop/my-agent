@@ -1,5 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp, type PendingAttachment, type ThemeMode } from "@/store/app-store";
+import { lastEngineEventAt } from "@/store/app-store";
+import { deriveActivity } from "@/lib/activity";
 import { useInspector } from "@/store/inspector";
 import { Sidebar } from "@/components/Sidebar";
 const MessageList = lazy(() => import("@/components/Messages").then((module) => ({ default: module.MessageList })));
@@ -91,6 +93,28 @@ export default function App() {
   );
   const busy = useApp((s) => (s.sessionId ? s.engine.status[s.sessionId] === "busy" : false));
   const sending = useApp((s) => s.sending);
+  const stoppingAt = useApp((s) => (s.sessionId ? s.stopping[s.sessionId] : undefined));
+  const approvalSince = useApp((s) => {
+    const id = s.sessionId;
+    if (!id) return 0;
+    let since = 0;
+    for (const request of Object.values(s.engine.permissions)) {
+      if (request.sessionID === id) since = Math.max(since, request.receivedAt ?? 0);
+    }
+    return since;
+  });
+  // 运行状态细化到「在思考 / 在输出 / 在生成参数 / 在执行工具 / 等审批」，不再是笼统的思考中
+  const activity = useMemo(
+    () =>
+      deriveActivity({
+        messages,
+        busy: busy || sending,
+        stoppingAt,
+        approvalSince,
+        lastEventAt: sessionId ? lastEngineEventAt[sessionId] : undefined,
+      }),
+    [messages, busy, sending, stoppingAt, approvalSince, sessionId],
+  );
   const sessionError = useApp((s) =>
     s.sessionId ? s.engine.errors[s.sessionId] : undefined,
   );
@@ -139,7 +163,7 @@ export default function App() {
     setActionError(null);
     try {
       await abort();
-      useApp.setState({ notice: "已发送终止请求，正在等待引擎停止…" });
+      // 停止过程由消息区的状态行反馈，不再往顶部塞一条常驻提示
     } catch (error) {
       setActionError(`终止失败：${errorText(error)}`);
     } finally {
@@ -153,11 +177,11 @@ export default function App() {
         event.preventDefault();
         void pickAndSwitchProject();
       }
-      if (event.key === "Escape" && (busy || sending)) void handleAbort();
+      if (event.key === "Escape" && (busy || sending) && !stoppingAt) void handleAbort();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pickAndSwitchProject, busy, sending, handleAbort]);
+  }, [pickAndSwitchProject, busy, sending, stoppingAt, handleAbort]);
 
   useEffect(() => {
     registerMessageScroller((id) => listRef.current?.scrollToMessage(id) ?? false);
@@ -317,8 +341,8 @@ export default function App() {
                   <span className="min-w-0 flex-1 basis-40 break-words">{actionError ?? bootError ?? sessionError}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {(busy || sending) && (
-                      <button disabled={actionPending} onClick={() => void handleAbort()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
-                        <Square className="size-3" />终止
+                      <button disabled={actionPending || Boolean(stoppingAt)} onClick={() => void handleAbort()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                        <Square className="size-3" />{stoppingAt ? "停止中" : "终止"}
                       </button>
                     )}
                     <button disabled={actionPending || busy || !model || !sessionId} onClick={() => void handleRetry()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
@@ -337,7 +361,7 @@ export default function App() {
               <Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-muted-foreground">正在加载视图…</div>}>
                 {view === "chat" ? (
                   <>
-                    <MessageList ref={listRef} messages={messages} busy={busy || sending} />
+                    <MessageList ref={listRef} messages={messages} busy={busy || sending} activity={activity} />
                     <PermissionPrompts />
                     <Composer />
                   </>
