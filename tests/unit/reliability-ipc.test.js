@@ -162,4 +162,22 @@ describe("reliability IPC boundary", () => {
     const canceled = await invoke(IPC.EXPORT, { filename: "session.json", content: "{\n}\n" });
     expect(canceled).toEqual({ ok: false, canceled: true });
   });
+
+  it("returns structured error envelopes for chain channels instead of throwing", async () => {
+    const { AppError } = require("../../src/main/lib/errors");
+    const chainService = {
+      listLibrary: vi.fn(() => {
+        throw new AppError("CHAIN_PROJECT_MISMATCH", "链路不属于当前项目", { status: 403, details: { projectId: "other" } });
+      }),
+    };
+    const { invoke } = setup({ chainService });
+    const result = await invoke(IPC.CHAIN_LIST, {});
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({
+      code: "CHAIN_PROJECT_MISMATCH",
+      status: 403,
+      details: { projectId: "other" },
+    });
+    expect(chainService.listLibrary).toHaveBeenCalledOnce();
+  });
 });

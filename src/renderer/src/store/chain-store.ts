@@ -96,7 +96,68 @@ interface ChainState {
 const EMPTY_LIBRARY: ChainLibrary = { assets: [], drafts: [], versions: [], runs: [] };
 const DEFAULT_RUNS_LIMIT = 100;
 let libraryLoadSequence = 0;
-const api = () => window.agent as unknown as ChainApi;
+
+interface ChainErrorPayload {
+  message?: string;
+  code?: string;
+  status?: number;
+  details?: unknown;
+  requestId?: string;
+}
+
+/** 链路错误：保留主进程返回的 code/status/details，供 UI 精确分支 */
+export class ChainRequestError extends Error {
+  code?: string;
+  status?: number;
+  details?: unknown;
+  requestId?: string;
+
+  constructor(payload: ChainErrorPayload) {
+    super(payload?.message ?? "链路请求失败");
+    this.name = "ChainRequestError";
+    this.code = payload?.code;
+    this.status = payload?.status;
+    this.details = payload?.details;
+    this.requestId = payload?.requestId;
+  }
+}
+
+const isErrorEnvelope = (value: unknown): value is { ok: false; error: ChainErrorPayload } =>
+  Boolean(value)
+  && typeof value === "object"
+  && (value as { ok?: unknown }).ok === false
+  && Boolean((value as { error?: unknown }).error);
+
+const rawApi = () => window.agent as unknown as ChainApi;
+const unwrap = async (promise: Promise<unknown>): Promise<any> => {
+  const result = await promise;
+  if (isErrorEnvelope(result)) throw new ChainRequestError(result.error);
+  return result;
+};
+const api = (): ChainApi => ({
+  listChains: (options) => unwrap(rawApi().listChains(options)),
+  getChainDraft: (id) => unwrap(rawApi().getChainDraft(id)),
+  createChain: (input) => unwrap(rawApi().createChain(input)),
+  updateChainDraft: (id, patch) => unwrap(rawApi().updateChainDraft(id, patch)),
+  validateChainDraft: (id) => unwrap(rawApi().validateChainDraft(id)),
+  sendChainArchitectMessage: (id, message) => unwrap(rawApi().sendChainArchitectMessage(id, message)),
+  confirmChainChange: (id, approved) => unwrap(rawApi().confirmChainChange(id, approved)),
+  runChainTests: (id, input) => unwrap(rawApi().runChainTests(id, input)),
+  reviewChainTest: (id, testCaseId, approved) => unwrap(rawApi().reviewChainTest(id, testCaseId, approved)),
+  fixChainDraft: (id, input) => unwrap(rawApi().fixChainDraft(id, input)),
+  confirmChainFix: (id) => unwrap(rawApi().confirmChainFix(id)),
+  startChainRun: (versionId, input) => unwrap(rawApi().startChainRun(versionId, input)),
+  getChainRun: (id) => unwrap(rawApi().getChainRun(id)),
+  controlChainRun: (id, action, confirmedBy) => unwrap(rawApi().controlChainRun(id, action, confirmedBy)),
+  respondChainRun: (id, nodeId, response) => unwrap(rawApi().respondChainRun(id, nodeId, response)),
+  submitChainRunFeedback: (id, feedback) => unwrap(rawApi().submitChainRunFeedback(id, feedback)),
+  createChainDraftFromVersion: (versionId) => unwrap(rawApi().createChainDraftFromVersion(versionId)),
+  setDefaultChainVersion: (chainId, versionId) => unwrap(rawApi().setDefaultChainVersion(chainId, versionId)),
+  archiveChain: (chainId) => unwrap(rawApi().archiveChain(chainId)),
+  deleteChain: (chainId) => unwrap(rawApi().deleteChain(chainId)),
+  importChain: (json) => unwrap(rawApi().importChain(json)),
+  exportChain: (chainId) => unwrap(rawApi().exportChain(chainId)),
+});
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function mergeRun(runs: ChainRun[], run: ChainRun): ChainRun[] {

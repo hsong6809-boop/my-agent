@@ -316,10 +316,18 @@ class ChainService {
     return { ...validateDefinition(definition, { executors: this.executorRegistry.list() }), checkedAt: iso() };
   }
 
+  assertProject(entity, label = "链路") {
+    const current = this.currentProjectId;
+    if (current && entity?.projectId && entity.projectId !== current) {
+      throw serviceError("CHAIN_PROJECT_MISMATCH", `${label}不属于当前项目`, 403, { projectId: current });
+    }
+    return entity;
+  }
+
   requireDraft(draftId) {
     const draft = this.store.getDraft(draftId);
     if (!draft) throw serviceError("DRAFT_NOT_FOUND", `草稿不存在: ${draftId}`, 404);
-    return draft;
+    return this.assertProject(draft, "草稿");
   }
 
   requireVersion(versionId) {
@@ -328,7 +336,7 @@ class ChainService {
       if (this.store.getDraft(versionId)) throw serviceError("CHAIN_VERSION_REQUIRED", "只能运行已固定版本，不能运行草稿", 409);
       throw serviceError("VERSION_NOT_FOUND", `版本不存在: ${versionId}`, 404);
     }
-    return version;
+    return this.assertProject(version, "版本");
   }
 
   saveDraft(draftId, patch) {
@@ -402,12 +410,18 @@ class ChainService {
   }
 
   listLibrary(filters = {}) {
-    const assets = this.store.listLibrary(filters);
     const options = isRecord(filters) ? filters : {};
+    const projectId = this.currentProjectId;
+    const assets = this.store.listLibrary(projectId ? { ...options, projectId } : options)
+      .filter((asset) => !projectId || !asset.projectId || asset.projectId === projectId);
     const visibleChainIds = options.chainId || options.status ? new Set(assets.map((asset) => asset.id)) : null;
     const document = this.store._load();
-    const inScope = (item) => !visibleChainIds || visibleChainIds.has(item.chainId);
-    const allRuns = this.store.listRuns(options.chainId ? { chainId: options.chainId } : {})
+    const inScope = (item) => (!visibleChainIds || visibleChainIds.has(item.chainId))
+      && (!projectId || !item.projectId || item.projectId === projectId);
+    const allRuns = this.store.listRuns({
+      ...(options.chainId ? { chainId: options.chainId } : {}),
+      ...(projectId ? { projectId } : {}),
+    })
       .sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)));
     const runsLimit = Number.isInteger(options.runsLimit) ? Math.min(Math.max(options.runsLimit, 1), 500) : 100;
     const runsOffset = Number.isInteger(options.runsOffset) ? Math.max(options.runsOffset, 0) : 0;
@@ -456,12 +470,17 @@ class ChainService {
       throw serviceError("CHAIN_REQUIREMENT_REQUIRED", "创建链路需要需求描述");
     }
     const requirement = input.requirement.trim();
+    const currentProjectId = this.currentProjectId;
+    if (input.projectId && currentProjectId && input.projectId !== currentProjectId) {
+      throw serviceError("CHAIN_PROJECT_MISMATCH", "不能为其他项目创建链路", 403, { projectId: currentProjectId });
+    }
+    const projectId = currentProjectId ?? input.projectId ?? null;
     const asset = createAsset({
       name: input.name?.trim() || requirement.slice(0, 80),
       description: input.description ?? "",
       tags: input.tags ?? [],
       status: "active",
-      projectId: input.projectId ?? this.currentProjectId,
+      projectId,
     });
     const draft = createDraft({
       chainId: asset.id,
@@ -581,7 +600,18 @@ class ChainService {
     if (!isRecord(patch)) throw serviceError("INVALID_DRAFT_UPDATE", "草稿更新必须是对象");
     const allowed = new Set(["definition", "messages", "architect", "validationReport", "testReports", "conversationId", "changedNodeIds", "changeSummary", "humanReview", "humanReviews", "humanReviewApprovals", "requirement", "source", "projectId"]);
     const next = Object.fromEntries(Object.entries(patch).filter(([key]) => allowed.has(key)));
-    if (next.definition !== undefined) next.definition = this.prepareDefinition(next.definition);
+    if (next.definition !== undefined) {
+      next.definition = this.prepareDefinition(next.definition);
+      const report = this.validationReport(next.definition);
+      if (!report.valid) {
+        throw serviceError(
+          "CHAIN_DEFINITION_INVALID",
+          `草稿定义未通过校验：${report.errors.slice(0, 3).map((item) => item.message).join("；")}`,
+          400,
+          { errors: report.errors, warnings: report.warnings },
+        );
+      }
+    }
     if (next.messages !== undefined && !Array.isArray(next.messages)) throw serviceError("INVALID_DRAFT_UPDATE", "messages 必须是数组");
     if (next.testReports !== undefined && !Array.isArray(next.testReports)) throw serviceError("INVALID_DRAFT_UPDATE", "testReports 必须是数组");
     const updated = this.saveDraft(draftId, { ...next, actor: patch.actor });
@@ -839,7 +869,7 @@ class ChainService {
   getRun(runId) {
     const run = this.store.getRun(runId);
     if (!run) throw serviceError("RUN_NOT_FOUND", `运行不存在: ${runId}`, 404);
-    return clone(run);
+    return clone(this.assertProject(run, "运行"));
   }
 
   findRunBySession(sessionId) {

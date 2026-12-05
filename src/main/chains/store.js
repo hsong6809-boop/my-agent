@@ -195,7 +195,10 @@ class ChainStore {
   listLibrary(filters = {}) {
     const options = typeof filters === "string" ? { status: filters } : filters;
     return this._load().assets
-      .filter((asset) => (!options.status || asset.status === options.status) && (!options.chainId || asset.id === options.chainId))
+      .filter((asset) =>
+        (!options.status || asset.status === options.status)
+        && (!options.chainId || asset.id === options.chainId)
+        && (!options.projectId || !asset.projectId || asset.projectId === options.projectId))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(clone);
   }
@@ -436,7 +439,7 @@ class ChainStore {
         && (!options.status || run.status === options.status)
         && (!statuses || statuses.has(run.status))
         && (!options.mode || run.mode === options.mode)
-        && (!options.projectId || run.projectId === options.projectId))
+        && (!options.projectId || !run.projectId || run.projectId === options.projectId))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map(clone);
   }

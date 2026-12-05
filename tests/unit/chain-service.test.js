@@ -623,3 +623,60 @@ describe("ChainService", () => {
     await expect(f.service.importChain({ ...exported, schemaVersion: 99 })).rejects.toMatchObject({ code: "INVALID_CHAIN_IMPORT" });
   });
 });
+
+describe("ChainService P0 boundaries", () => {
+  const thrownError = (fn) => {
+    try {
+      fn();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+
+  it("lists only assets, drafts, versions and runs of the active project", () => {
+    const f = fixture();
+    const mine = f.store.createDraft({ definition: testDefinition(), projectId: "project-1" });
+    const other = f.store.createDraft({ definition: testDefinition(), projectId: "project-2" });
+    f.store.createRun({ draftId: mine.id, projectId: "project-1", mode: "test", status: "succeeded" });
+    f.store.createRun({ draftId: other.id, projectId: "project-2", mode: "test", status: "succeeded" });
+
+    const library = f.service.listLibrary();
+
+    expect(library.assets.map((asset) => asset.id)).toEqual([mine.chainId]);
+    expect(library.drafts.map((draft) => draft.id)).toEqual([mine.id]);
+    expect(library.versions).toEqual([]);
+    expect(library.runs).toHaveLength(1);
+    expect(library.runs[0].projectId).toBe("project-1");
+  });
+
+  it("rejects creating a chain for a project other than the active one", async () => {
+    const f = fixture();
+    await expect(f.service.createChain({ requirement: "跨项目建链", projectId: "project-2" }))
+      .rejects.toMatchObject({ code: "CHAIN_PROJECT_MISMATCH", status: 403 });
+    expect(f.store.listLibrary()).toHaveLength(0);
+  });
+
+  it("rejects reading or updating another project's draft and run", () => {
+    const f = fixture();
+    const other = f.store.createDraft({ definition: testDefinition(), projectId: "project-2" });
+    expect(thrownError(() => f.service.getDraft(other.id))).toMatchObject({ code: "CHAIN_PROJECT_MISMATCH", status: 403 });
+    expect(thrownError(() => f.service.updateDraft(other.id, { messages: [] }))).toMatchObject({ code: "CHAIN_PROJECT_MISMATCH" });
+    const run = f.store.createRun({ draftId: other.id, projectId: "project-2", mode: "test" });
+    expect(thrownError(() => f.service.getRun(run.id))).toMatchObject({ code: "CHAIN_PROJECT_MISMATCH" });
+  });
+
+  it("refuses to persist an invalid draft definition", async () => {
+    const f = fixture();
+    const draft = await f.service.createChain({ name: "待校验链路", requirement: "生成一个链路" });
+    const invalid = {
+      ...draft.definition,
+      nodes: draft.definition.nodes.map((node) => ({ ...node, permissions: ["not.a.real.permission"] })),
+    };
+    const before = JSON.stringify(f.store.getDraft(draft.id).definition);
+
+    const error = thrownError(() => f.service.updateDraft(draft.id, { definition: invalid }));
+    expect(error).toMatchObject({ code: "CHAIN_DEFINITION_INVALID" });
+    expect(JSON.stringify(f.store.getDraft(draft.id).definition)).toBe(before);
+  });
+});
