@@ -167,3 +167,15 @@
 ## 8. 建议的下一步
 
 先按 `docs/chain-transformation-report.md` 的 Phase 0 修 P0（项目边界、错误信封、写入队列、事件节流、取消/超时、恢复幂等），再进入角色化编排与统一工作区改造。在真实模型生成拿到成功证据前，不应对外宣称"发需求即建链"已完整可用。
+
+---
+
+## 附录：1.3.0 复核与收敛（2026-12-05）
+
+本报告第 4 节的 10 项 P0 在 1.3.0 开始时重新逐条核对，确认其中三项并未在 1.2.0 后真正修复，已于 1.3.0 修复：
+
+- **#1 跨项目链路泄露**：`listLibrary` 无项目过滤、按 id 取用不校验归属。已按 `currentProjectId` 过滤列表，并对草稿/版本/运行按 id 取用做项目校验。
+- **#2 错误码跨 IPC 丢失**：链路通道仍用 `rejectErrors` 抛错，Electron 只留 message。已改为结构化错误信封并保留 `code/status/details/requestId`。
+- **#3 草稿定义写入不校验**：`updateDraft` 仍只做 shape 断言。已在落盘前 `validateDefinition`，非法定义抛 `CHAIN_DEFINITION_INVALID` 且不写入。
+
+其余 P0（写入队列、事件风暴、取消/超时、恢复幂等、生成/测试进度、真实模型端到端）仍按原报告结论处理。另：已删除 `tests/unit/chain-mode.test.js` 的 21 项原型测试，避免其被计入生产覆盖。

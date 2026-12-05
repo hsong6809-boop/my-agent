@@ -228,3 +228,13 @@ flowchart TD
 - 真实执行兼容层：Agent 节点遇到不存在的 `config.agent` 时自动退回默认 Agent 并在日志标记；Validator 在没有 score 时跳过 minScore 阻断；Map 的 `itemsFrom` 支持节点输出前缀与 `.result` 路径回退，Map/Retrieval 子流程把 `{{item.x}}` 注入作用域；Processor 合并路径同样支持路径回退。现有旧草稿在读取和测试时对测试用例做归一，不必重建。
 
 本轮验证（最终）：`npm run check` 通过（typecheck、lint、51 个测试文件 / 555 项、生产 build）；`npm run test:e2e -- tests/e2e/chain-workspace.spec.ts` 使用系统 Edge 7/7 通过；`npx playwright test -c playwright.electron.config.ts tests/e2e-electron/ui-flows.spec.ts` 真实 Electron + preload + IPC 3/3 通过（含链路库打开与 `listChains` 空库断言）。构建仍有既有大 chunk 警告（主 chunk 约 1.1 MB，部分语言/图表 chunk 超过 500 KiB），不属于本次链路功能回归。真实模型成功生成仍未取得完整路径，不能宣称端到端模型生成成功。
+
+## 11. 1.3.0 校准（2026-12-05）
+
+对 1.2.0 之后的代码复核发现，本文件第 9 节“完成”表述中有三项并未真正落到代码，1.3.0 已修复：
+
+- **P0 跨项目读取隔离**：当时 `ChainStore.listLibrary` 只按 status/chainId 过滤，`ChainService.listLibrary` 的 `inScope` 也不含 projectId，`CHAIN_LIST` 不传项目，导致其他项目的资产/草稿/版本/运行可见。1.3.0 改为按 `currentProjectId` 过滤资产/草稿/版本/运行，并对 `getDraft`/`getRun`/`requireVersion`/`createChain`/`updateDraft` 做项目归属校验。
+- **P0 链路 IPC 错误信封**：22 个链路通道当时仍走 `rejectErrors: true`，Electron 只保留 message，`code/status/details` 丢失。1.3.0 新增 `envelopeHandle`，链路通道返回 `{ok:false,error:{code,status,details,requestId}}`；renderer 侧 `ChainRequestError` 保留这些字段。
+- **P0 草稿写入校验**：`updateDraft` 当时只做 normalize + shape 断言。1.3.0 在落盘前调用 `validateDefinition`，非法定义（未知权限、环等）抛 `CHAIN_DEFINITION_INVALID` 且不写入。
+
+**证据水分清理**：删除 `tests/unit/chain-mode.test.js`（21 项，直接测 `prototypes/chain-workspace`，契约与生产实现不同，不能算生产覆盖）。此后单测基线以最新 `npm run test:unit` 实际输出为准，不再引用历史 528/535/555 等数字。
