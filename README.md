@@ -1,8 +1,8 @@
-# lian code（链）
+﻿# lian code（链）
 
 自用的桌面通用 Agent：Electron 提供界面和可控 runtime，外部 `opencode serve` 负责模型推理与工具执行。应用自身提供项目与会话管理、自主任务、预算与恢复、长期记忆/RAG、MCP/Skills、子 Agent、Workflow、链路工作区、浏览器/文件预览、手机远程查看与审批。
 
-> 当前状态：桌面 **1.2.0 已发布**（annotated 标签 `v1.2.0` 指向 `4238f49`，已在 `origin/main`）；工作树正在开发 **1.3.0**（P0 修复 + 会话折叠）。分支、标签和产物现状见 [docs/versioning.md](docs/versioning.md)。
+> 当前状态：桌面 **1.3.0 已发布**（annotated 标签 `v1.3.0`）。1.3.0 的内容：会话折叠、运行状态细化、右侧子代理面板，以及引擎与请求链路的可靠性修复（取消请求配额、长任务不再被超时截断、引擎重启后不再留在僵尸运行态）。分支、标签和产物现状见 [docs/versioning.md](docs/versioning.md)。
 
 ## 快速开始
 

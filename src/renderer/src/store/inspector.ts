@@ -1,6 +1,6 @@
-import { create } from "zustand";
+﻿import { create } from "zustand";
 
-export type InspectorTab = "tasks" | "files" | "browser";
+export type InspectorTab = "tasks" | "subagents" | "files" | "browser";
 
 export interface BrowserState {
   url: string;

@@ -1,18 +1,17 @@
-# 版本、分支与发布规则
+﻿# 版本、分支与发布规则
 
-## 当前快照（2026-12-05）
+## 当前快照（2026-12-06）
 
 | 层级 | 当前值 | 说明 |
 | --- | --- | --- |
-| 工作树桌面版本 | `1.3.0` | `package.json` 与 `package-lock.json` 已同步；1.3.0 开发中（P0 修复 + 会话折叠） |
-| HEAD 桌面版本 | `1.2.0` | 当前提交 `afce1c9` 的 `package.json` |
-| 最新 Git 标签 | `v1.2.0` | annotated tag“1.2.0 全功能版”，指向 `4238f49` |
-| `origin/main` | `afce1c9` | 与本地 HEAD 一致；比 `v1.2.0` 多 3 个提交（ci/architect 修复） |
-| 当前分支 | `feat/chain-merge` | 与 `origin/main` 一致，工作树有未提交的 1.3.0 改动 |
-| Android | `versionName=1.0.0`、`versionCode=1` | 与桌面版本不一致，发布前必须处理 |
-| 本地安装包 | 只有 1.1.0 本地演练 | 没有 1.2.0/1.3.0 安装包、APK 或 macOS/Linux 产物证据 |
+| 桌面版本 | `1.3.0` | `package.json` 与 `package-lock.json` 已同步 |
+| 最新 Git 标签 | `v1.3.0` | annotated tag，内容：会话折叠、运行状态细化、子代理面板、引擎可靠性修复 |
+| `origin/main` | 待确认 | 本机到 github.com 的连接被阻断时以代理标签为准；分支事实见 `git log` |
+| 当前分支 | `feat/chain-merge` | 1.3.0 交付分支 |
+| Android | `versionName=1.0.0`、`versionCode=1` | 仍未与桌面版本同步，Android 发布前必须处理 |
+| 本地安装包 | `release/Lian code Setup 1.3.0.exe` | Windows NSIS，本地安装验证过；无 APK 或 macOS/Linux 产物 |
 
-结论：**1.2.0 已经打了 annotated 标签并在 `origin/main` 上，属于已发布版本**；当前工作树是 1.2.0 之后的 1.3.0 开发线（包含链路 P0 修复与会话折叠），尚未打标签或出安装包。
+结论：**1.3.0 已定版并打 annotated 标签**。Android 版本仍停在 1.0.0，与桌面不一致，属于已知未收敛项。
 
 ## 为什么看起来混乱
 

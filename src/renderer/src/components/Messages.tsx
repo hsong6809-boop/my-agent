@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Streamdown } from "streamdown";
 import {
@@ -18,6 +18,7 @@ import { useApp } from "@/store/app-store";
 import { useInspector } from "@/store/inspector";
 import { cn } from "@/lib/utils";
 import { splitAssistantParts } from "@/lib/message-fold";
+import { foldMessages, summarizeProcessParts, type MessageRow } from "@/lib/message-fold";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   const Icon = open ? ChevronDown : ChevronRight;
@@ -178,12 +179,7 @@ function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
  */
 function ProcessGroup({ parts }: { parts: Part[] }) {
   const [open, setOpen] = useState(false);
-  const reasoning = parts.filter((part) => part.type === "reasoning").length;
-  const tools = parts.filter((part) => part.type === "tool").length;
-  const summary = [
-    reasoning ? `${reasoning} 段思考` : null,
-    tools ? `${tools} 次工具调用` : null,
-  ].filter(Boolean).join(" · ") || `${parts.length} 个步骤`;
+  const summary = summarizeProcessParts(parts).label;
 
   return (
     <div className="relative pl-3.5">
@@ -231,11 +227,18 @@ function CopyButton({ text }: { text: string }) {
 const MessageItem = memo(function MessageItem({
   message,
   streaming,
+  processParts,
+  visibleParts,
 }: {
   message: Message;
   streaming: boolean;
+  /** 跨消息折叠时，本轮全部过程 parts（来自前面几条助手消息） */
+  processParts?: Part[];
+  /** 跨消息折叠时，本条消息里需要显示的回答 parts */
+  visibleParts?: Part[];
 }) {
-  const { info, parts } = message;
+  const { info } = message;
+  const parts = visibleParts ?? message.parts;
   const isUser = info.role === "user";
   const send = useApp((s) => s.send);
   const sending = useApp((s) => s.sending);
@@ -250,7 +253,11 @@ const MessageItem = memo(function MessageItem({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(plainText);
   // 本轮结束后把过程合并成一个折叠块；流式期间保持展开
-  const fold = !isUser && !streaming ? splitAssistantParts(parts) : null;
+  const fold = processParts
+    ? { processParts, visibleParts: parts, folding: true }
+    : !isUser && !streaming
+      ? splitAssistantParts(parts)
+      : null;
 
   return (
     <div id={`msg-${info.id}`} className="group flex gap-3">
@@ -399,6 +406,26 @@ const MessageItem = memo(function MessageItem({
   );
 });
 
+/** 列表里的一行：单条消息，或一整个已经折叠好的回合 */
+function RowView({ row, streaming }: { row: MessageRow; streaming: boolean }) {
+  if (row.kind === "folded") {
+    return (
+      <MessageItem
+        message={row.answer}
+        streaming={false}
+        processParts={row.processParts}
+        visibleParts={row.answerParts}
+      />
+    );
+  }
+  return (
+    <MessageItem
+      message={row.message}
+      streaming={streaming && row.message.info.role === "assistant"}
+    />
+  );
+}
+
 /**
  * 运行状态行：显示引擎此刻真正在做的事。
  * 计时只算当前阶段（since 由活动 part 自己的 start 决定），「本轮」总时长另外弱化显示——
@@ -501,17 +528,29 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   // 只有最后一条助手消息处于“正在生成”状态，其余消息一律走正式 markdown 渲染
   const streaming = busy;
 
-  const count = messages.length + (busy ? 1 : 0);
+  /**
+   * 渲染行：一回合里引擎会产出好几条助手消息，必须按回合合并后再折，
+   * 否则只有最后一条能折，前面的思考和工具调用仍然全部展开。
+   */
+  const rows = useMemo(() => foldMessages(messages, { foldingDisabled: busy }), [messages, busy]);
+
+  const count = rows.length + (busy ? 1 : 0);
 
   // 行高不定（markdown / 折叠的思考块 / 工具卡片 / diff），全部靠挂载后实测
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count,
     getScrollElement: () => boxRef.current,
     estimateSize: (i) => {
-      if (i >= messages.length) return 48;
-      return messages[i].info.role === "user" ? 72 : 168;
+      if (i >= rows.length) return 48;
+      const row = rows[i];
+      if (row.kind === "folded") return 240;
+      return row.message.info.role === "user" ? 72 : 168;
     },
-    getItemKey: (i) => (i < messages.length ? messages[i].info.id : ACTIVITY_KEY),
+    getItemKey: (i) => {
+      if (i >= rows.length) return ACTIVITY_KEY;
+      const row = rows[i];
+      return row.kind === "folded" ? `fold:${row.id}` : row.message.info.id;
+    },
     overscan: 6,
   });
 
@@ -631,7 +670,11 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     ref,
     () => ({
       scrollToMessage: (messageId: string) => {
-        const index = messages.findIndex((m) => m.info.id === messageId);
+        const index = rows.findIndex((row) =>
+          row.kind === "message"
+            ? row.message.info.id === messageId
+            : row.answer.info.id === messageId || row.hiddenIds.includes(messageId),
+        );
         if (index < 0) return false;
         pinnedRef.current = false;
         // 目标行未挂载时只能按已测量 + 估算的偏移先滚进虚拟窗口
@@ -655,8 +698,8 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       },
       scrollToBottom,
     }),
-    // 句柄里要按 id 找下标，messages 变了就得换新的闭包
-    [messages],
+    // 句柄里要按 id 找下标，rows 变了就得换新的闭包
+    [rows],
   );
 
   const items = virtualizer.getVirtualItems();
@@ -705,14 +748,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
                   transform: `translateY(${item.start}px)`,
                 }}
               >
-                {item.index < messages.length ? (
-                  <MessageItem
-                    message={messages[item.index]}
-                    streaming={
-                      streaming &&
-                      item.index === messages.length - 1 &&
-                      messages[item.index].info.role === "assistant"
-                    }
+                {item.index < rows.length ? (
+                  <RowView
+                    row={rows[item.index]}
+                    streaming={streaming && item.index === rows.length - 1}
                   />
                 ) : (
                   <ActivityRow activity={activity} />

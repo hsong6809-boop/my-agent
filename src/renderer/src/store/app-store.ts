@@ -94,6 +94,8 @@ export interface AppState {
   resync(): Promise<void>;
   handleEvent(event: EngineEvent): void;
   selectSession(id: string): Promise<void>;
+  /** 只把某个会话的历史装进 store，不切换当前会话（右侧子代理面板用） */
+  loadSessionMessages(id: string, options?: { force?: boolean }): Promise<void>;
   newSession(): void;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
@@ -795,6 +797,17 @@ export const useApp = create<AppState>()((set, get) => ({
     set({ sessionId: null, sending: false, notice: null });
     const projectId = get().projectId;
     if (projectId) void window.agent.markProjectSession(projectId, null);
+  },
+
+  async loadSessionMessages(id, options) {
+    if (!id) return;
+    // 有缓存就不重复拉；force 留给「刷新」按钮
+    if (!options?.force && get().engine.messages[id]?.length) return;
+    const res = await window.agent.get<Message[]>(`/session/${id}/message`);
+    if (!res.ok || !Array.isArray(res.data)) return;
+    const snapshot = res.data;
+    dropPendingEngineEvents();
+    set((s) => ({ engine: replaceMessages(s.engine, id, snapshot) }));
   },
 
   selectModel(key) {
