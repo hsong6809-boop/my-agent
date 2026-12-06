@@ -54,8 +54,9 @@ describe("memory schema and migrations", () => {
     db.prepare("INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?)")
       .run("legacy-1", actor.ownerId, actor.tenantId, "legacy memory", 50, 60);
 
-    expect(migrateSchema(db, { now: 1000 })).toEqual({ version: SCHEMA_VERSION, fts: true });
-    expect(migrateSchema(db, { now: 1001 })).toEqual({ version: SCHEMA_VERSION, fts: true });
+    expect(migrateSchema(db, { now: 1000 })).toEqual({ version: SCHEMA_VERSION, fts: true, migrated: true });
+    // 已迁移过的库再次打开不得整表 rebuild FTS
+    expect(migrateSchema(db, { now: 1001 })).toEqual({ version: SCHEMA_VERSION, fts: true, migrated: false });
     expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
     const row = db.prepare("SELECT * FROM memories WHERE id = 'legacy-1'").get();
     expect(row.content).toBe("legacy memory");

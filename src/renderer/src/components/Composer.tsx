@@ -3,6 +3,7 @@ import { FileText, Image as ImageIcon, ListTodo, Paperclip, RotateCcw, Square, X
 import { useApp, modelKey, type PendingAttachment } from "@/store/app-store";
 import { useRuntime } from "@/store/runtime-store";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 import type { Message } from "@/lib/types";
 
 type MenuItem = { label: string; hint?: string; value: string };
@@ -94,6 +95,16 @@ export function Composer() {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
+
+  // 补全菜单打开时占住 Esc：只关菜单，不中断任务
+  const menuOpen = menu !== null;
+  useEffect(() => {
+    if (!menuOpen) return;
+    return pushEscapeHandler(() => {
+      setMenu(null);
+      return true;
+    });
+  }, [menuOpen]);
 
   const flashHint = (text: string) => {
     setHint(text);
@@ -237,11 +248,6 @@ export function Composer() {
         if (choice) applyMenu(e.currentTarget, choice);
         return;
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setMenu(null);
-        return;
-      }
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -250,12 +256,7 @@ export function Composer() {
       return;
     }
 
-    // 运行中按 Esc 中断
-    if (e.key === "Escape" && running && !stopping) {
-      e.preventDefault();
-      void abort();
-      return;
-    }
+    // 运行中按 Esc 中断统一由 lib/escape-stack 的最低优先级 fallback 处理
 
     // 空输入框按 ↑ 召回上一条自己发的话
     if (e.key === "ArrowUp" && !e.currentTarget.value && !running) {

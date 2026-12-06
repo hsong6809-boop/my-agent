@@ -1,8 +1,10 @@
 const { AppError } = require("../lib/errors");
 const { SCOPES } = require("./constants");
 const { hashContent, hashScope } = require("./hash");
+const { tokenizeForFts } = require("./tokenize-cjk");
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const TOKEN_BACKFILL_BATCH = 500;
 
 const TABLE_DEFINITIONS = {
   sources: `
@@ -56,6 +58,7 @@ const TABLE_DEFINITIONS = {
       source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
       ordinal INTEGER NOT NULL,
       content TEXT NOT NULL,
+      content_tokens TEXT NOT NULL DEFAULT '',
       start_offset INTEGER NOT NULL,
       end_offset INTEGER NOT NULL,
       content_hash TEXT NOT NULL,
@@ -138,6 +141,7 @@ const LEGACY_COLUMNS = {
   },
   chunks: {
     source_id: "TEXT",
+    content_tokens: "TEXT NOT NULL DEFAULT ''",
     start_offset: "INTEGER NOT NULL DEFAULT 0",
     end_offset: "INTEGER NOT NULL DEFAULT 0",
     content_hash: "TEXT",
@@ -227,37 +231,84 @@ function backfillTimestamps(db, table, now) {
   }
 }
 
+// 外部内容表的索引值必须能由 chunks 列还原，rebuild 才能和触发器写出的索引一致。
+// content_tokens 为空说明该行不是经 MemoryStore 写入的（历史 raw SQL），退回 content 索引，
+// 保证这类行仍然可被英文检索，并在下次打开时由 backfillChunkTokens 补齐 tokens。
+function indexedTokens(alias) {
+  return `CASE WHEN ${alias}.content_tokens = '' THEN ${alias}.content ELSE ${alias}.content_tokens END`;
+}
+
+const FTS_TABLE_DEFINITION = `
+  CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    content_tokens,
+    memory_id UNINDEXED,
+    source_id UNINDEXED,
+    content='chunks',
+    tokenize='unicode61'
+  )
+`;
+
+const FTS_TRIGGER_DEFINITION = `
+  CREATE TRIGGER IF NOT EXISTS chunks_fts_ai AFTER INSERT ON chunks BEGIN
+    INSERT INTO chunks_fts(rowid, content_tokens, memory_id, source_id)
+    VALUES (new.rowid, ${indexedTokens("new")}, new.memory_id, new.source_id);
+  END;
+  CREATE TRIGGER IF NOT EXISTS chunks_fts_ad AFTER DELETE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, content_tokens)
+    VALUES ('delete', old.rowid, ${indexedTokens("old")});
+  END;
+  CREATE TRIGGER IF NOT EXISTS chunks_fts_au AFTER UPDATE ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, content_tokens)
+    VALUES ('delete', old.rowid, ${indexedTokens("old")});
+    INSERT INTO chunks_fts(rowid, content_tokens, memory_id, source_id)
+    VALUES (new.rowid, ${indexedTokens("new")}, new.memory_id, new.source_id);
+  END;
+`;
+
+function dropFtsTriggers(db) {
+  db.exec(`
+    DROP TRIGGER IF EXISTS chunks_fts_ai;
+    DROP TRIGGER IF EXISTS chunks_fts_ad;
+    DROP TRIGGER IF EXISTS chunks_fts_au;
+  `);
+}
+
+function dropFts(db) {
+  dropFtsTriggers(db);
+  db.exec("DROP TABLE IF EXISTS chunks_fts");
+}
+
+/**
+ * 回填 content_tokens：迁移时补齐全部历史行，日常打开时只补 raw SQL 漏掉的行。
+ * 分批的意义在于不把整表内容一次性读进内存。
+ */
+function backfillChunkTokens(db, { onlyMissing = true } = {}) {
+  const where = onlyMissing ? "rowid > ? AND content_tokens = ''" : "rowid > ?";
+  const select = db.prepare(`SELECT rowid, content FROM chunks WHERE ${where} ORDER BY rowid LIMIT ?`);
+  const update = db.prepare("UPDATE chunks SET content_tokens = ? WHERE rowid = ?");
+  let cursor = 0;
+  let updated = 0;
+  for (;;) {
+    const rows = select.all(cursor, TOKEN_BACKFILL_BATCH);
+    if (!rows.length) break;
+    for (const row of rows) {
+      cursor = row.rowid;
+      const tokens = tokenizeForFts(row.content);
+      update.run(tokens, row.rowid);
+      if (tokens) updated += 1;
+    }
+    if (rows.length < TOKEN_BACKFILL_BATCH) break;
+  }
+  return updated;
+}
+
 function setupFts(db) {
   try {
-    db.exec(`
-      CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-        content,
-        memory_id UNINDEXED,
-        source_id UNINDEXED,
-        content='chunks',
-        tokenize='unicode61'
-      )
-    `);
+    db.exec(FTS_TABLE_DEFINITION);
   } catch (error) {
     throw new AppError("MEMORY_FTS_UNAVAILABLE", "SQLite FTS5 不可用", { status: 503, details: error });
   }
-
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS chunks_fts_ai AFTER INSERT ON chunks BEGIN
-      INSERT INTO chunks_fts(rowid, content, memory_id, source_id)
-      VALUES (new.rowid, new.content, new.memory_id, new.source_id);
-    END;
-    CREATE TRIGGER IF NOT EXISTS chunks_fts_ad AFTER DELETE ON chunks BEGIN
-      INSERT INTO chunks_fts(chunks_fts, rowid, content)
-      VALUES ('delete', old.rowid, old.content);
-    END;
-    CREATE TRIGGER IF NOT EXISTS chunks_fts_au AFTER UPDATE ON chunks BEGIN
-      INSERT INTO chunks_fts(chunks_fts, rowid, content)
-      VALUES ('delete', old.rowid, old.content);
-      INSERT INTO chunks_fts(rowid, content, memory_id, source_id)
-      VALUES (new.rowid, new.content, new.memory_id, new.source_id);
-    END;
-  `);
+  db.exec(FTS_TRIGGER_DEFINITION);
 }
 
 function migrateSchema(db, { now = Date.now() } = {}) {
@@ -266,6 +317,7 @@ function migrateSchema(db, { now = Date.now() } = {}) {
   if (existingVersion > SCHEMA_VERSION) {
     throw new AppError("MEMORY_SCHEMA_TOO_NEW", `数据库 schema 版本 ${existingVersion} 高于支持的 ${SCHEMA_VERSION}`, { status: 500 });
   }
+  const needsTokenRebuild = existingVersion < 2;
 
   db.transaction(() => {
     db.exec(`
@@ -281,13 +333,22 @@ function migrateSchema(db, { now = Date.now() } = {}) {
     for (const table of ["sources", "chunks", "relations", "memory_revisions"]) backfillTimestamps(db, table, now);
     for (const definition of INDEX_DEFINITIONS) db.exec(definition);
 
-    setupFts(db);
-    db.prepare("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')").run();
+    // v1 的 chunks_fts 索引的是未分词的 content，必须整表重建才能换成 tokens。
+    // v2 库里只补漏 tokens 的行（触发器会增量维护索引），不再每次启动整表 rebuild。
+    if (needsTokenRebuild) {
+      dropFts(db);
+      backfillChunkTokens(db, { onlyMissing: false });
+      setupFts(db);
+      db.prepare("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')").run();
+    } else {
+      backfillChunkTokens(db);
+      setupFts(db);
+    }
     db.prepare("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(SCHEMA_VERSION, now);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   })();
 
-  return { version: SCHEMA_VERSION, fts: true };
+  return { version: SCHEMA_VERSION, fts: true, migrated: needsTokenRebuild };
 }
 
 module.exports = {
@@ -297,3 +358,4 @@ module.exports = {
   initializeSchema: migrateSchema,
   setupFts,
 };
+

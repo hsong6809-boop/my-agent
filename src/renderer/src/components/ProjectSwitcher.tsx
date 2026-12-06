@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, FolderOpen, Pin, PinOff, Search, Trash2 } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 
 const EMPTY_PROJECTS_MESSAGE = "还没有项目，打开一个目录开始";
 
@@ -76,13 +77,10 @@ export function ProjectSwitcher() {
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
+    return pushEscapeHandler(() => {
       closeProjectSwitcher();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+      return true;
+    });
   }, [open, closeProjectSwitcher]);
 
   // 键盘移动后把选中项滚回可见区域

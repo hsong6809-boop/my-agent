@@ -1,5 +1,6 @@
 const { AppError } = require("../lib/errors");
 const { DEFAULT_RETRIEVAL, SCOPES } = require("./constants");
+const { tokenizeForFts } = require("./tokenize-cjk");
 const { normalizeActor } = require("./scope");
 const {
   buildAccessFilter,
@@ -12,9 +13,10 @@ function invalid(message) {
   return new AppError("MEMORY_INVALID_INPUT", message, { status: 400 });
 }
 
+/** CJK 走 tokenizeForFts 产出的 2-gram，英文仍按词切分后 OR，行为与改造前一致。 */
 function toFtsQuery(query) {
-  const terms = String(query ?? "").match(/[\p{L}\p{N}_]+/gu) ?? [];
-  return [...new Set(terms)].slice(0, 32).map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ");
+  const terms = tokenizeForFts(query).split(/[^\p{L}\p{N}_]+/u).filter((term) => /[\p{L}\p{N}]/u.test(term));
+  return [...new Set(terms)].slice(0, 64).map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ");
 }
 
 function makeSnippet(content, query, limit = 280) {
@@ -110,7 +112,6 @@ class MemoryRetrieval {
     if (!ftsQuery) return new Map();
     const rows = this.store.db.prepare(`
       SELECT c.id AS chunk_id, c.memory_id, c.content AS chunk_content,
-        snippet(chunks_fts, 0, '[', ']', '…', 24) AS fts_snippet,
         bm25(chunks_fts) AS fts_rank,
         m.*, ${sourceSelect("s")}
       FROM chunks_fts
@@ -126,7 +127,7 @@ class MemoryRetrieval {
       const rank = Number(row.fts_rank) || 0;
       addCandidate(candidates, {
         memory: rowToMemory(row),
-        snippet: row.fts_snippet || makeSnippet(row.chunk_content, query),
+        snippet: makeSnippet(row.chunk_content, query),
         source: sourceFromJoinedRow(row),
         lexical: Math.max(0, -rank),
         vector: 0,

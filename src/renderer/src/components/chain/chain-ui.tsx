@@ -37,6 +37,7 @@ import {
   type ChainRunStatus,
 } from "@/lib/chain-types";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 
 type BadgeTone = "fixed" | "draft" | "testing" | "brand" | "success" | "warning" | "danger" | "neutral";
 type DisplayStatus = ChainRunStatus | ChainNodeStatus | ChainAssetStatus;
@@ -165,11 +166,6 @@ export function ChainDialog({
     (dialogRef.current?.querySelector<HTMLElement>("[data-autofocus]") ?? focusable()[0])?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeRef.current();
-        return;
-      }
       if (event.key !== "Tab") return;
       const items = focusable();
       const first = items[0];
@@ -188,7 +184,13 @@ export function ChainDialog({
     };
 
     document.addEventListener("keydown", handleKeyDown);
+    // Esc 走统一的浮层消费栈，避免同时触发「中断任务」
+    const releaseEscape = pushEscapeHandler(() => {
+      closeRef.current();
+      return true;
+    });
     return () => {
+      releaseEscape();
       document.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
       previousFocus?.focus();

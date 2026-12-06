@@ -3,6 +3,7 @@ const Database = require("better-sqlite3");
 const { AppError } = require("../lib/errors");
 const { DEFAULT_RETRIEVAL, SCOPES, SENSITIVITIES, SOURCE_TYPES } = require("./constants");
 const { normalizeText, hashContent, hashScope, chunkText } = require("./hash");
+const { tokenizeForFts } = require("./tokenize-cjk");
 const { migrateSchema } = require("./schema");
 const {
   normalizeActor,
@@ -540,13 +541,13 @@ class MemoryStore {
 
   _insertChunks(memory, chunks, now) {
     const insert = this.db.prepare(`
-      INSERT INTO chunks(id, memory_id, source_id, ordinal, content, start_offset, end_offset, content_hash,
+      INSERT INTO chunks(id, memory_id, source_id, ordinal, content, content_tokens, start_offset, end_offset, content_hash,
         embedding_model, embedding_dimensions, embedding, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const chunk of chunks) {
-      insert.run(chunk.id, memory.id, memory.source_id, chunk.ordinal, chunk.content, chunk.startOffset,
-        chunk.endOffset, chunk.contentHash, chunk.embeddingModel, chunk.embeddingDimensions,
+      insert.run(chunk.id, memory.id, memory.source_id, chunk.ordinal, chunk.content, tokenizeForFts(chunk.content),
+        chunk.startOffset, chunk.endOffset, chunk.contentHash, chunk.embeddingModel, chunk.embeddingDimensions,
         chunk.embedding ? vectorBlob(chunk.embedding) : null, now, now);
     }
     this._insertVectors(memory, chunks);
@@ -966,6 +967,7 @@ class MemoryStore {
       dimensions: this.vector.dimensions,
       memories,
       sources,
+      lexicalCjk: true,
       error: this.vector.error ?? this.embeddingError,
     };
   }

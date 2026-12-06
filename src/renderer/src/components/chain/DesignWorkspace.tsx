@@ -14,6 +14,7 @@ import {
 import { selectSelectedDraft, useChains } from "@/store/chain-store";
 import { normalizeChainTestReport, type ChainDraft, type ChainStage } from "@/lib/chain-types";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 import { ArchitectPanel } from "./ArchitectPanel";
 import { ChainCanvas } from "./ChainCanvas";
 import { NodeInspector } from "./NodeInspector";
@@ -94,11 +95,6 @@ function InspectorDrawer({ draft, onClose }: { draft: ChainDraft; onClose: () =>
     ) ?? []);
     focusable()[0]?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeRef.current();
-        return;
-      }
       if (event.key !== "Tab") return;
       const items = focusable();
       const first = items[0];
@@ -113,7 +109,13 @@ function InspectorDrawer({ draft, onClose }: { draft: ChainDraft; onClose: () =>
       }
     };
     document.addEventListener("keydown", onKeyDown);
+    // Esc 走统一的浮层消费栈，避免同时触发「中断任务」
+    const releaseEscape = pushEscapeHandler(() => {
+      closeRef.current();
+      return true;
+    });
     return () => {
+      releaseEscape();
       document.removeEventListener("keydown", onKeyDown);
       previousFocus?.focus();
     };

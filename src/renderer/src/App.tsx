@@ -27,6 +27,7 @@ const SettingsPage = lazy(() => import("@/components/SettingsPage").then((module
 import { ViewRail, type MainView } from "@/components/ViewRail";
 import { cn } from "@/lib/utils";
 import { registerMessageScroller } from "@/lib/message-scroll";
+import { setEscapeFallback } from "@/lib/escape-stack";
 import { Monitor, Moon, Sun, FolderOpen, AlertCircle, RotateCcw, Square, Bell, X, PanelRightClose, PanelRightOpen } from "lucide-react";
 import type { Message } from "@/lib/types";
 
@@ -171,17 +172,30 @@ export default function App() {
     }
   }, [abort, actionPending]);
 
+  // Esc 只作为最低优先级：命令面板 / 补全菜单等浮层先消费，全都没消费才中断任务
+  const escapeFallbackRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    escapeFallbackRef.current = () => {
+      if ((busy || sending) && !stoppingAt) void handleAbort();
+    };
+  }, [busy, sending, stoppingAt, handleAbort]);
+
+  useEffect(() => {
+    // 只注册一次并始终转发到最新闭包，避免 busy 变化时把 fallback 摘掉留下空窗
+    setEscapeFallback(() => escapeFallbackRef.current());
+    return () => setEscapeFallback(null);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
         event.preventDefault();
         void pickAndSwitchProject();
       }
-      if (event.key === "Escape" && (busy || sending) && !stoppingAt) void handleAbort();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pickAndSwitchProject, busy, sending, stoppingAt, handleAbort]);
+  }, [pickAndSwitchProject]);
 
   useEffect(() => {
     registerMessageScroller((id) => listRef.current?.scrollToMessage(id) ?? false);

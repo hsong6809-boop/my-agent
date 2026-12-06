@@ -14,6 +14,7 @@ import {
 import { modelKey, useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { requestScrollToMessage } from "@/lib/message-scroll";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 import type { Message } from "@/lib/types";
 import type { ProjectAgentsPreview } from "@/lib/agent";
 
@@ -91,11 +92,27 @@ export function CommandPalette() {
         setQuery("");
         setIndex(0);
       }
-      if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // 打开期间占住 Esc：先关面板，绝不落到「中断任务」
+  useEffect(() => {
+    if (!open) return;
+    return pushEscapeHandler(() => {
+      setOpen(false);
+      return true;
+    });
+  }, [open]);
+
+  useEffect(() => {
+    if (!agentsPreview) return;
+    return pushEscapeHandler(() => {
+      setAgentsPreview(null);
+      return true;
+    });
+  }, [agentsPreview]);
 
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 0);

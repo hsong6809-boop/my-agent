@@ -88,11 +88,16 @@ describe("reliability versioned atomic config", () => {
     expect(() => store.update({ remoteAccess: { token: "access-secret-value" } })).toThrowError(expect.objectContaining({ code: "CONFIG_SECRET_UNAVAILABLE" }));
   });
 
-  it("keeps the previous config readable when rename fails", () => {
+  it("keeps the previous config readable when the commit rename fails", () => {
     const file = path.join(tempDir(), "config.json");
     const store = new ConfigStore(file);
     store.update({ sidecar: { poolSize: 2 } });
-    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => { throw new Error("interrupted"); });
+    // 轮转步的 rename 失败会被跳过（见 atomic-json 多代备份），这里只让提交步失败
+    const originalRenameSync = fs.renameSync;
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file && String(from).endsWith(".tmp")) throw new Error("interrupted");
+      return originalRenameSync(from, to);
+    });
     expect(() => store.update({ sidecar: { poolSize: 3 } })).toThrow("interrupted");
     expect(JSON.parse(fs.readFileSync(file, "utf8")).sidecar.poolSize).toBe(2);
     expect(fs.readdirSync(path.dirname(file)).some((name) => name.endsWith(".tmp"))).toBe(false);

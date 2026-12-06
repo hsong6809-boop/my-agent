@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { AppError } = require("./lib/errors");
+const { AtomicJsonStore } = require("./lib/atomic-json");
 const { hasControlCharacters } = require("./validation");
 const { assertNoSymlinks } = require("./tools/safe-path");
 const { TaskStore } = require("./runtime/task-store");
@@ -197,6 +198,7 @@ class AppServices {
     /** 注册主进程事件出口监听（engine.event / runtime.event / engine.connection 等），返回退订函数 */
     this.registerEventListener = registerEventListener;
     this.logger = manager.logger;
+    AtomicJsonStore.setLogger(this.logger);
     this.config = manager.config;
     this.configStore = manager.configStore ?? new ConfigStore(path.join(userData, "config.json"));
     this.engineEvents = manager.engineEvents ?? new EventEmitter();
