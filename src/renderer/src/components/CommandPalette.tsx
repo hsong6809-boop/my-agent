@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import { modelKey, useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { requestScrollToMessage } from "@/lib/message-scroll";
 import type { Message } from "@/lib/types";
+import type { ProjectAgentsPreview } from "@/lib/agent";
 
 const EMPTY_MESSAGES: Message[] = [];
 
@@ -64,6 +65,8 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [agentsPreview, setAgentsPreview] = useState<ProjectAgentsPreview | null>(null);
+  const [agentsBusy, setAgentsBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -98,6 +101,40 @@ export function CommandPalette() {
     if (open) setTimeout(() => inputRef.current?.focus(), 0);
   }, [open]);
 
+  const openAgentsPreview = useCallback(async () => {
+    try {
+      const preview = await window.agent.previewProjectAgents(
+        useApp.getState().projectId ?? undefined,
+      );
+      setAgentsPreview(preview);
+    } catch (error) {
+      useApp.setState({
+        notice: `生成 AGENTS.md 预览失败：${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }, []);
+
+  const writeAgents = useCallback(async () => {
+    if (!agentsPreview) return;
+    setAgentsBusy(true);
+    try {
+      const result = await window.agent.saveProjectAgents(
+        useApp.getState().projectId ?? undefined,
+        agentsPreview.draft,
+      );
+      useApp.setState({
+        notice: `已写入 AGENTS.md（${result.bytes} 字节${result.backup ? "，旧文件已备份" : ""}）`,
+      });
+      setAgentsPreview(null);
+    } catch (error) {
+      useApp.setState({
+        notice: `写入 AGENTS.md 失败：${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      setAgentsBusy(false);
+    }
+  }, [agentsPreview]);
+
   const entries = useMemo<Entry[]>(() => {
     const list: Entry[] = [];
 
@@ -107,6 +144,16 @@ export function CommandPalette() {
       label: "新建会话",
       hint: "从空白开始",
       run: () => newSession(),
+    });
+
+    list.push({
+      id: "agents-md",
+      group: "操作",
+      label: "生成 / 更新 AGENTS.md",
+      hint: "先预览，确认后写入项目根目录",
+      run: () => {
+        void openAgentsPreview();
+      },
     });
 
     for (const c of commands) {
@@ -180,7 +227,7 @@ export function CommandPalette() {
     }
 
     return list;
-  }, [sessions, models, agents, commands, engine.status, currentMessages, selectSession, selectModel, selectAgent, newSession]);
+  }, [sessions, models, agents, commands, engine.status, currentMessages, selectSession, selectModel, selectAgent, newSession, openAgentsPreview]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -211,8 +258,6 @@ export function CommandPalette() {
       ?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
-  if (!open) return null;
-
   const choose = (entry: Entry | undefined) => {
     if (!entry) return;
     entry.run();
@@ -220,6 +265,8 @@ export function CommandPalette() {
   };
 
   return (
+    <>
+      {open && (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[12vh] backdrop-blur-[2px]"
       onMouseDown={() => setOpen(false)}
@@ -335,5 +382,61 @@ export function CommandPalette() {
         </div>
       </div>
     </div>
+      )}
+      {agentsPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onMouseDown={() => setAgentsPreview(null)}
+        >
+          <div
+            role="dialog"
+            aria-label="AGENTS.md 预览"
+            className="flex max-h-[80vh] w-[760px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[14px] font-semibold">
+                  {agentsPreview.exists ? "更新 AGENTS.md" : "生成 AGENTS.md"}
+                </div>
+                <div className="truncate text-[11.5px] text-muted-foreground">
+                  {agentsPreview.path}
+                </div>
+              </div>
+              <button
+                onClick={() => setAgentsPreview(null)}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                aria-label="关闭"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 text-[12.5px] leading-relaxed">
+              {agentsPreview.draft}
+            </pre>
+            <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
+              <span className="text-[11.5px] text-muted-foreground">
+                {agentsPreview.exists ? "已存在，写入前会备份为 AGENTS.md.bak" : "将写入项目根目录"}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setAgentsPreview(null)}
+                  className="rounded-lg border border-border px-3 py-1.5 text-[12.5px] transition-colors hover:bg-accent"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={() => void writeAgents()}
+                  disabled={agentsBusy}
+                  className="rounded-lg bg-foreground px-3 py-1.5 text-[12.5px] font-medium text-background transition-opacity disabled:opacity-60"
+                >
+                  {agentsBusy ? "写入中…" : agentsPreview.exists ? "覆盖并备份" : "写入"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

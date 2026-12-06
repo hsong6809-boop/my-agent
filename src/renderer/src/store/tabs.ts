@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { useApp } from "./app-store";
 
-const STORAGE_KEY = "myAgent.tabs.v1";
+const STORAGE_KEY = "lian.tabs.v1";
+const LEGACY_STORAGE_KEY = "myAgent.tabs.v1";
 
 function load(): Record<string, string[]> {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const stored = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY) ?? "{}";
+    const raw = JSON.parse(stored);
     return raw && typeof raw === "object" ? raw : {};
   } catch {
     return {};

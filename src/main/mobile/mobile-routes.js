@@ -92,6 +92,7 @@ function assertSessionId(value) {
  *     decideTask: (id: string, action: string, body: *) => Promise<*>,
  *     getEndpoint: () => { host: string, port: number, name: string, version?: string, scheme?: string, certificateSha256?: string | null },
  *     sendMessageAckWaitMs?: number,
+ *     enrichMessage?: (body: *, options: { projectId?: string }) => Promise<*>,
  *   },
  *   logger?: *,
  * }} options
@@ -399,7 +400,15 @@ function createMobileExtension({ gateway, hub, services, logger = silentLogger }
           parts: [{ type: "text", text }],
         };
         if (typeof body.agent === "string" && body.agent) payload.agent = body.agent;
-        await engine(res, "POST", `/session/${sessionId}/message`, payload, {
+        let enriched = payload;
+        if (typeof services.enrichMessage === "function") {
+          try {
+            enriched = await services.enrichMessage(payload, { projectId });
+          } catch {
+            enriched = payload;
+          }
+        }
+        await engine(res, "POST", `/session/${sessionId}/message`, enriched, {
           projectId,
           requestId,
           waitMs: services.sendMessageAckWaitMs ?? SEND_MESSAGE_ACK_WAIT_MS,

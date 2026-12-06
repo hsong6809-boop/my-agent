@@ -117,7 +117,16 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
 
   secureHandle(IPC.REQUEST, async (_event, payload, { requestId, win }) => {
     const request = validateEngineRequest(payload, limits);
-    return manager.request(request.method, request.path, request.body, {
+    let body = request.body;
+    // 发消息前自动补画像 + 相关长期记忆；失败时退回原始消息，不阻断发送。
+    if (request.route.name === "message-create" && services?.enrichMessage) {
+      try {
+        body = await services.enrichMessage(body, { projectId: manager.activeProject?.id });
+      } catch {
+        body = request.body;
+      }
+    }
+    return manager.request(request.method, request.path, body, {
       requestId,
       traceId: requestId,
       windowId: win.id,
@@ -303,6 +312,20 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     if (!["directory", "url"].includes(value.type)) throw new AppError("INVALID_SCHEMA", "type 必须是 directory 或 url");
     if (value.type === "url") requireString(value.url, "url");
     return services.indexMemorySource(value);
+  });
+
+  serviceHandle(IPC.PROFILE_GET, () => services.getProfile());
+  serviceHandle(IPC.PROFILE_SAVE, (_event, patch) => services.saveProfile(requireObject(patch, "profile")));
+  serviceHandle(IPC.PROJECT_AGENTS_PREVIEW, (_event, payload) => {
+    const value = payload === undefined ? {} : requireObject(payload);
+    if (value.projectId !== undefined) requireString(value.projectId, "projectId");
+    return services.previewProjectAgents(value.projectId);
+  });
+  serviceHandle(IPC.PROJECT_AGENTS_SAVE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.content, "content");
+    if (value.projectId !== undefined) requireString(value.projectId, "projectId");
+    return services.saveProjectAgents(value.projectId, value.content);
   });
 
   serviceHandle(IPC.MCP_LIST, () => services.listMcpServers());

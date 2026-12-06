@@ -122,7 +122,23 @@ export interface AppState {
   replyPermission(id: string, reply: PermissionReply): Promise<void>;
 }
 
-const MODEL_KEY = "myAgent.model";
+const MODEL_KEY = "lian.model";
+const LEGACY_MODEL_KEY = "myAgent.model";
+
+function readPref(key: string, legacyKey: string): string | null {
+  try {
+    return localStorage.getItem(key) ?? localStorage.getItem(legacyKey);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
 const modelKey = (m: ModelChoice) => `${m.providerID}/${m.modelID}`;
 
 /** 流式事件合并窗口：把一个窗口内的 delta 合成一次 set，避免每个片段都重渲染整棵树 */
@@ -210,11 +226,11 @@ export const useApp = create<AppState>()((set, get) => ({
   stopping: {},
   notice: null,
   lastRequests: {},
-  theme:(localStorage.getItem("myAgent.theme") as ThemeMode) || "system",
-  mode: (localStorage.getItem("myAgent.mode") as AppMode) || "agent",
+  theme: (readPref("lian.theme", "myAgent.theme") as ThemeMode) || "system",
+  mode: (readPref("lian.mode", "myAgent.mode") as AppMode) || "agent",
 
   setMode(mode) {
-    localStorage.setItem("myAgent.mode", mode);
+    writePref("lian.mode", mode);
     set({ mode });
   },
 
@@ -365,7 +381,7 @@ export const useApp = create<AppState>()((set, get) => ({
           });
         }
       }
-      const saved = localStorage.getItem(MODEL_KEY);
+      const saved = readPref(MODEL_KEY, LEGACY_MODEL_KEY);
       const fallbackKey = defaults["opencode-go"]
         ? `opencode-go/${defaults["opencode-go"]}`
         : null;
@@ -386,7 +402,10 @@ export const useApp = create<AppState>()((set, get) => ({
       const usable = (agentRes.data ?? []).filter(
         (a) => a.mode !== "subagent" && !INTERNAL_AGENTS.has(a.name),
       );
-      set({ agents: usable, agent: usable.find((a) => a.name === "build")?.name ?? usable[0]?.name ?? null });
+      const preferred = ["lian", "build"]
+        .map((name) => usable.find((a) => a.name === name))
+        .find(Boolean);
+      set({ agents: usable, agent: preferred?.name ?? usable[0]?.name ?? null });
     }
 
     const commandRes = await window.agent.get<CommandDefinition[]>("/command");
@@ -813,7 +832,7 @@ export const useApp = create<AppState>()((set, get) => ({
   selectModel(key) {
     const next = get().models.find((m) => modelKey(m) === key);
     if (!next) return;
-    localStorage.setItem(MODEL_KEY, key);
+    writePref(MODEL_KEY, key);
     set({ model: next });
   },
 
@@ -822,7 +841,7 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   setTheme(mode) {
-    localStorage.setItem("myAgent.theme", mode);
+    writePref("lian.theme", mode);
     set({ theme: mode });
     const dark =
       mode === "dark" ||

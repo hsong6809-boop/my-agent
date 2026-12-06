@@ -253,7 +253,7 @@ function serverToOpencode(server) {
 }
 
 /**
- * @param {{ mcpServers?: Array<*>, nativeMcp?: *, plugins?: Array<*>, permission?: *, compaction?: *, agents?: Record<string, *>, existingConfig?: string | Record<string, *>, skillsDir?: string }} [options]
+ * @param {{ mcpServers?: Array<*>, nativeMcp?: *, plugins?: Array<*>, permission?: *, compaction?: *, agents?: Record<string, *>, instructions?: string[], existingConfig?: string | Record<string, *>, skillsDir?: string }} [options]
  */
 function buildOpencodeConfig({
   mcpServers = [],
@@ -262,6 +262,7 @@ function buildOpencodeConfig({
   agents,
   permission,
   compaction,
+  instructions,
   existingConfig,
 } = {}) {
   /** @type {Record<string, *>} */
@@ -288,6 +289,7 @@ function buildOpencodeConfig({
   if (agents !== undefined) config = deepMerge(config, { agent: agents });
   if (permission !== undefined) config = deepMerge(config, { permission });
   if (compaction !== undefined) config = deepMerge(config, { compaction });
+  if (Array.isArray(instructions) && instructions.length) config = deepMerge(config, { instructions });
   const enabledPlugins = plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.opencodeSpec ?? `${plugin.packageName}@${plugin.version}`);
   if (enabledPlugins.length) config = deepMerge(config, { plugin: enabledPlugins });
   return config;

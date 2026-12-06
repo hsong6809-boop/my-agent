@@ -18,6 +18,8 @@ const {
   transitionStep,
   transitionTask,
 } = require("./models");
+const { LIAN_AGENT_NAME } = require("../prompts/registry");
+const { mergeSystem } = require("./context-injection");
 
 const ACTIVE_STATUSES = new Set(["planning", "running", "waiting_permission"]);
 const RUNNABLE_STATUSES = new Set(["queued", "planning", "running"]);
@@ -222,6 +224,8 @@ class TaskRunner extends EventEmitter {
     }
     this.store = store;
     this.engine = engine;
+    /** @type {((text: string, options?: { projectId?: string }) => Promise<string> | string) | null} */
+    this.contextProvider = null;
     this.budgetManager = budgetManager;
     this.logger = logger.child ? logger.child({ component: "task-runner" }) : logger;
     this.sleep = sleep;
@@ -473,15 +477,23 @@ class TaskRunner extends EventEmitter {
       this._route(task.id, { ...route, outcome: "started" });
       const release = this.budgetManager.enter(latest, "tool");
       try {
+        let injected = "";
+        if (typeof this.contextProvider === "function") {
+          try {
+            injected = await this.contextProvider(text, { projectId: latest.projectId });
+          } catch {
+            injected = "";
+          }
+        }
         const result = await this.engine.sendMessage(
           sessionId ?? latest.sessionId,
           {
             text,
             model,
-            agent: latest.agent,
+            agent: latest.agent ?? LIAN_AGENT_NAME,
             idempotencyKey: step?.idempotencyKey,
             readOnly: READ_ONLY_PURPOSES.has(purpose) || step?.readOnly === true || step?.sideEffect === false,
-            system,
+            system: mergeSystem(system, injected),
           },
           { signal: controller.signal, timeoutMs: latest.stepTimeoutMs, projectId: latest.projectId },
         );
@@ -553,7 +565,7 @@ class TaskRunner extends EventEmitter {
       session = await this.engine.createSession({
         title: task.title,
         model: task.model ?? this.defaultModel,
-        agent: task.agent,
+        agent: task.agent ?? LIAN_AGENT_NAME,
         projectId: task.projectId,
         signal: controller.signal,
         timeoutMs: task.stepTimeoutMs,
@@ -905,7 +917,7 @@ class TaskRunner extends EventEmitter {
       session = await this.engine.createSession({
         title: `Verify: ${task.title}`.slice(0, 200),
         model: task.model ?? this.defaultModel,
-        agent: task.agent,
+        agent: task.agent ?? LIAN_AGENT_NAME,
         projectId: task.projectId,
         signal: controller.signal,
         timeoutMs: task.stepTimeoutMs,

@@ -46,6 +46,40 @@ export interface ProjectListResult {
   connected?: boolean;
 }
 
+export interface UserProfile {
+  version: number;
+  name: string;
+  preferredName: string;
+  language: string;
+  tone: string;
+  timezone: string;
+  os: string;
+  shell: string;
+  preferredModels: string[];
+  conventions: string[];
+  commonProjects: string[];
+  notes: string[];
+  updatedAt: string | null;
+}
+
+export interface ProjectAgentsPreview {
+  path: string;
+  filename: string;
+  exists: boolean;
+  current: string | null;
+  draft: string;
+  facts: {
+    name: string;
+    languages: string[];
+    frameworks: string[];
+    topDirs: string[];
+    scripts: string[];
+    packageManager: string;
+    hasAgents: boolean;
+    hasReadme: boolean;
+  };
+}
+
 export interface AgentMeta {
   projectDir: string;
   projectId?: string | null;
@@ -315,6 +349,14 @@ export interface AgentBridge {
   reindexMemories(): Promise<{ ok: boolean; indexed: number }>;
   listMemorySources(): Promise<Array<{ id: string; uri: string; title: string; sourceType: string; updatedAt: number }>>;
   indexMemorySource(input: { type: "directory" | "url"; path?: string; url?: string }): Promise<{ ok: boolean; indexed: number; skipped: number }>;
+
+  getProfile(): Promise<UserProfile>;
+  saveProfile(patch: Partial<UserProfile>): Promise<UserProfile>;
+  previewProjectAgents(projectId?: string): Promise<ProjectAgentsPreview>;
+  saveProjectAgents(
+    projectId: string | undefined,
+    content: string,
+  ): Promise<{ path: string; written: boolean; bytes: number; backup: string | null }>;
 
   listMcpServers(): Promise<McpServerStatus[]>;
   saveMcpServer(config: McpServerConfig): Promise<McpServerStatus[]>;

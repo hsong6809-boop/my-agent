@@ -232,7 +232,7 @@ export default function App() {
 
   const actionableError = Boolean(sessionError || bootError || actionError);
   const saveReminder = useCallback(() => {
-    const key = `myAgent.reminder.${projectId ?? "none"}.${sessionId ?? "none"}`;
+    const key = `lian.reminder.${projectId ?? "none"}.${sessionId ?? "none"}`;
     let reminders: Array<{ message: string; createdAt: number }> = [];
     try {
       reminders = JSON.parse(localStorage.getItem(key) ?? "[]") as Array<{ message: string; createdAt: number }>;

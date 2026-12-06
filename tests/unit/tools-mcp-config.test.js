@@ -167,4 +167,10 @@ describe("MCP config and opencode inline config", () => {
     expect(env.OPENCODE_CONFIG_DIR).toBe("C:\\userData\\skills");
     expect(() => buildOpencodeConfig({ existingConfig: "not-json" })).toThrow(/JSON/);
   });
+
+  it("injects instruction files when provided", () => {
+    const config = buildOpencodeConfig({ instructions: ["C:\\userData\\prompts\\project-rules.md"] });
+    expect(config.instructions).toEqual(["C:\\userData\\prompts\\project-rules.md"]);
+    expect(buildOpencodeConfig({ instructions: [] }).instructions).toBeUndefined();
+  });
 });

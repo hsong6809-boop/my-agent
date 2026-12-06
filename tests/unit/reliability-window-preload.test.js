@@ -189,6 +189,7 @@ describe("reliability sandboxed preload bridge", () => {
       "request", "get", "post", "del",
       "listTasks", "createTask", "pauseTask", "resumeTask", "cancelTask", "decideTask", "deleteTask",
       "memoryStatus", "listMemories", "searchMemories", "createMemory", "updateMemory", "deleteMemory", "reindexMemories", "listMemorySources", "indexMemorySource",
+      "getProfile", "saveProfile", "previewProjectAgents", "saveProjectAgents",
       "listMcpServers", "saveMcpServer", "deleteMcpServer", "toggleMcpServer", "reconnectMcpServer",
       "listSkills", "saveSkill", "deleteSkill", "runSkill",
       "listSkillMarketSources", "listSkillMarketCatalog", "getSkillMarketContent", "installMarketSkill", "updateMarketSkill", "getSkillMarketOperation", "rollbackSkill", "uninstallSkill",

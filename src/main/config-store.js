@@ -83,6 +83,13 @@ function createDefaultConfig() {
       // 全功能模式：Workflow 与链路同为一等能力，默认开启
       workflows: { enabled: true },
     },
+    memory: {
+      // 每轮自动把画像和相关长期记忆注入 system
+      autoInject: true,
+      autoInjectMemories: true,
+      injectTopK: 5,
+      injectMinScore: 0.15,
+    },
     skills: {
       // 技能市场默认开启；官方源（URL + 公钥）仍需配置后才可用
       market: { enabled: true, sources: [] },

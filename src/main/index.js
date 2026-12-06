@@ -41,7 +41,13 @@ function resolveUserDataDir() {
   }
 }
 
-if (smoke) {
+// 开发/调试时用独立 userData，避免读写已安装实例的数据。默认不设 = 正常行为。
+const userDataOverride = process.env.LIAN_USER_DATA_DIR;
+if (userDataOverride) {
+  const dir = path.resolve(userDataOverride);
+  fs.mkdirSync(dir, { recursive: true });
+  app.setPath("userData", dir);
+} else if (smoke) {
   const smokeDir = process.env.MY_AGENT_SMOKE_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "lian-code-smoke-"));
   app.setPath("userData", smokeDir);
 } else {

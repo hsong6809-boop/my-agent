@@ -42,8 +42,12 @@ const { SubagentStore } = require("./agents/subagent-store");
 const { Orchestrator } = require("./agents/orchestrator");
 const { BrowserController } = require("./browser/browser-controller");
 const { READ_ONLY_AGENT_NAME, READ_ONLY_AGENT_CONFIG } = require("./runtime/read-only-policy");
+const { LIAN_AGENT_NAME, loadPrompts } = require("./prompts/registry");
 const { registerBrowserTools } = require("./browser/browser-tools");
 const { ChainService } = require("./chains/service");
+const { ProfileStore } = require("./profile/store");
+const { extractTextParts, formatMemories, mergeSystem } = require("./runtime/context-injection");
+const projectAgents = require("./project-agents");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
 
@@ -199,6 +203,8 @@ class AppServices {
     this.readyPromise = null;
     this.closed = false;
     this.remoteGateway = null;
+    /** @type {ReturnType<typeof loadPrompts> | null} */
+    this._promptBundle = null;
     // 手机端（Lian code mobile）桥接：事件扇出 / 配对码 / mDNS 广播
     this.mobileHub = null;
     this.mobileMdns = new MdnsAdvertiser({ logger: this.logger });
@@ -276,6 +282,9 @@ class AppServices {
       embeddingModel: this.config.memory?.modelId,
       logger: this.logger,
     });
+    this.profile = new ProfileStore(path.join(userData, "profile.json"), { logger: this.logger });
+    // 自主任务的每步也自动带上画像与相关记忆
+    this.runner.contextProvider = (text, options) => this.buildAutoContext(text, options);
     this.mcpConfig = new McpConfigStore({
       filePath: path.join(userData, "tools", "mcp.json"),
       logger: this.logger,
@@ -615,20 +624,137 @@ class AppServices {
     }
   }
 
+  /** 重新加载提示词（人格/行为/项目规则），下次 sidecar 注入时生效。 */
+  reloadPrompts() {
+    this._promptBundle = loadPrompts({ userDataDir: this.userData });
+    return this._promptBundle;
+  }
+
+  /** 当前生效的提示词版本与哈希，供 UI/评测读取。 */
+  promptInfo() {
+    this._promptBundle ??= loadPrompts({ userDataDir: this.userData });
+    const bundle = this._promptBundle;
+    return {
+      name: bundle.name,
+      version: bundle.version,
+      dir: bundle.dir,
+      hashes: bundle.hashes,
+    };
+  }
+
   projectEnvironment(_projectId) {
     const native = this.mcpServer?.url
       ? { url: this.mcpServer.url, headers: { Authorization: `Bearer ${this.mcpServer.token}` } }
       : null;
+    this._promptBundle ??= loadPrompts({ userDataDir: this.userData });
+    const prompts = this._promptBundle;
     const inline = new OpencodeInlineConfig({
       mcpServers: this.mcpConfig.list(),
       nativeMcp: native,
       plugins: this.plugins.enabledSpecs(),
-      agents: { [READ_ONLY_AGENT_NAME]: READ_ONLY_AGENT_CONFIG },
+      agents: {
+        [READ_ONLY_AGENT_NAME]: READ_ONLY_AGENT_CONFIG,
+        [LIAN_AGENT_NAME]: prompts.agentConfig,
+      },
       permission: this.config.engine?.permission,
       compaction: this.config.engine?.compaction ?? { auto: true, prune: true },
+      instructions: [prompts.projectRulesPath],
       skillsDir: path.join(this.userData, "tools", "skills"),
     });
     return inline.environment();
+  }
+
+  /**
+   * 组装本轮的画像 + 相关长期记忆，注入 system；失败时降级为空。
+   * @param {string} text
+   * @param {{ projectId?: string }} [options]
+   */
+  async buildAutoContext(text, { projectId } = {}) {
+    const memoryConfig = this.config.memory ?? {};
+    if (memoryConfig.autoInject === false) return "";
+    const project = projectId && this.manager.store?.get
+      ? this.manager.store.get(projectId)
+      : this.manager.activeProject;
+    if (!project) return "";
+    const parts = [];
+    try {
+      const summary = this.profile?.summary?.();
+      if (summary) parts.push(summary);
+    } catch {}
+    const query = String(text ?? "").trim();
+    if (query && memoryConfig.autoInjectMemories !== false && this.memoryStore) {
+      const topK = Number.isInteger(memoryConfig.injectTopK)
+        ? Math.max(1, Math.min(10, memoryConfig.injectTopK))
+        : 5;
+      const minScore = Number.isFinite(memoryConfig.injectMinScore) ? memoryConfig.injectMinScore : 0.15;
+      try {
+        const results = await this.memoryStore.search(
+          { query, topK, minScore },
+          { ownerId: "local", tenantId: "local", projectId: project.id },
+        );
+        const memoryText = formatMemories(results, { limit: topK });
+        if (memoryText) parts.push(memoryText);
+      } catch (error) {
+        this.logger?.warn?.("memory auto inject failed", {
+          event: "memory.auto_inject_failed",
+          error: String(error?.message ?? error),
+        });
+      }
+    }
+    return parts.filter(Boolean).join("\n\n");
+  }
+
+  /**
+   * 给一条发往引擎的消息补上自动上下文（画像 + 记忆）。
+   * @param {*} body
+   * @param {{ projectId?: string }} [options]
+   */
+  async enrichMessage(body, { projectId } = {}) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+    const text = extractTextParts(body.parts);
+    if (!text) return body;
+    const injection = await this.buildAutoContext(text, { projectId });
+    if (!injection) return body;
+    const system = mergeSystem(body.system, injection);
+    return system ? { ...body, system } : body;
+  }
+
+  getProfile() {
+    return this.profile.read();
+  }
+
+  saveProfile(patch) {
+    return this.profile.update(patch);
+  }
+
+  get profileService() {
+    return {
+      get: () => this.profile.read(),
+      update: (args) => this.profile.update(args ?? {}),
+    };
+  }
+
+  previewProjectAgents(projectId) {
+    const project = projectId && this.manager.store?.get
+      ? this.manager.store.get(projectId)
+      : this.manager.activeProject;
+    if (!project) throw new AppError("PROJECT_NOT_FOUND", "当前没有项目", { status: 404 });
+    return projectAgents.previewProjectAgents(project.path);
+  }
+
+  saveProjectAgents(projectId, content) {
+    const project = projectId && this.manager.store?.get
+      ? this.manager.store.get(projectId)
+      : this.manager.activeProject;
+    if (!project) throw new AppError("PROJECT_NOT_FOUND", "当前没有项目", { status: 404 });
+    return projectAgents.writeProjectAgents(project.path, content, { confirm: true });
+  }
+
+  get projectAgentsService() {
+    return {
+      preview: (args = {}) => this.previewProjectAgents(args.projectId),
+      write: (args = {}) => this.saveProjectAgents(args.projectId, args.content),
+    };
   }
 
   async createTask(input) {
@@ -865,6 +991,8 @@ class AppServices {
     registerNativeTools(registry, {
       task: this.taskService,
       memory: this.memoryService,
+      profile: this.profileService,
+      projectAgents: this.projectAgentsService,
       http: this.http,
       diagnostics: () => this.metricsSnapshot(),
     });
