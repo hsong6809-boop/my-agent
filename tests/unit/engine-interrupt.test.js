@@ -99,6 +99,8 @@ describe("引擎中断广播", () => {
       },
       sleepImpl: async () => {},
       killImpl(child) { child.kill(); },
+      // 假的 fetchImpl 就是这里的「引擎」，长请求不该再走真实 undici 传输层
+      longRequestTransport: null,
       config: { pollIntervalMs: 5, readyTimeoutMs: 500, requestTimeoutMs: 0, restartBaseMs: 5, restartMaxMs: 10 },
     });
     const pool = new SidecarPool({ max: 1, sidecarFactory: () => sidecar });

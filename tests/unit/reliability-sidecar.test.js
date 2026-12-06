@@ -51,12 +51,15 @@ function harness(fetchImpl, overrides = {}) {
     },
     fetchImpl,
     killImpl(child) { child.kill(); },
+    // 这些用例用假的 fetchImpl 模拟引擎，长请求就不该再走真实 undici 传输层
+    longRequestTransport: null,
     config: {
       pollIntervalMs: 5,
       readyTimeoutMs: 500,
       requestTimeoutMs: 200,
       responseMaxBytes: 1024,
-      getMaxRetries: 2,
+      retryBaseMs: 1,
+      retryMaxMs: 2,
       restartBaseMs: 5,
       restartMaxMs: 20,
     },
@@ -105,7 +108,7 @@ describe("reliability sidecar supervision", () => {
     await sidecar.stop();
   });
 
-  it("retries only GET and reports retry counts", async () => {
+  it("retries retriable failures and reports retry counts", async () => {
     let gets = 0;
     let posts = 0;
     const { sidecar } = harness(async (url, options) => {
@@ -143,7 +146,7 @@ describe("reliability sidecar supervision", () => {
           controller.close();
         },
       }), { status: 200 });
-    }, { config: { requestTimeoutMs: 15, responseMaxBytes: 4, getMaxRetries: 0, readyTimeoutMs: 500, pollIntervalMs: 5 } });
+    }, { config: { requestTimeoutMs: 15, responseMaxBytes: 4, retryBaseMs: 1, retryMaxMs: 2, readyTimeoutMs: 500, pollIntervalMs: 5 } });
     await sidecar.start();
     const timeout = await sidecar.request("GET", "/slow");
     const capped = await sidecar.request("GET", "/large");

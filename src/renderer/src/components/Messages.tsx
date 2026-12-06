@@ -29,6 +29,13 @@ import {
   type FoldTerminal,
   type MessageRow,
 } from "@/lib/message-fold";
+import {
+  anchorShowsJump,
+  anchorWritesOffset,
+  resolveAfterSend,
+  resolveInitialAnchor,
+  type AnchorDecision,
+} from "@/lib/scroll-anchor";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   const Icon = open ? ChevronDown : ChevronRight;
@@ -782,6 +789,14 @@ const USER_INTENT_MS = 3000;
 /** 回滚后的撤销窗口：过期就自动收起，不再提供回退 */
 const UNDO_WINDOW_MS = 8000;
 
+/** 最新一条用户消息的 id：判断「是不是自己发的」只认它 */
+function lastUserMessageId(messages: Message[]): string | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].info.role === "user") return messages[index].info.id;
+  }
+  return null;
+}
+
 export const MessageList = forwardRef<MessageListHandle, MessageListProps>(function MessageList(
   { messages, busy = false, activity = null },
   ref,
@@ -794,8 +809,13 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   const pinnedRef = useRef(true);
   const programmaticAtRef = useRef(0);
   const userIntentAtRef = useRef(0);
-  const prevFirstIdRef = useRef<string | undefined>(undefined);
-  const prevUserIdRef = useRef<string | null>(null);
+  // 上一次决策时看到的会话与最后一条用户消息，用来区分「换会话」「自己发的」「新内容到达」
+  const prevAnchorRef = useRef<{ session: string | null; userId: string | null }>({
+    session: null,
+    userId: null,
+  });
+  /** 已经按末条定位过的会话，同一会话只定位一次 */
+  const anchoredForKeyRef = useRef<string | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [undoVisible, setUndoVisible] = useState(false);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -821,6 +841,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   const rollbacks = useMemo(() => rollbackSummaries(messages), [messages]);
 
   const count = rows.length + (busy ? 1 : 0);
+  // 会话身份取自消息本身：App 切 sessionId 后、历史还没落地时拿到的是一份空表，
+  // 这时候要当成「没就绪」，不能拿上个会话的末条下标去定位
+  const sessionKey = messages[0]?.info.sessionID ?? null;
+  const lastUserId = lastUserMessageId(messages);
 
   // 行高不定（markdown / 折叠的思考块 / 工具卡片 / diff），全部靠挂载后实测
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -838,6 +862,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       return row.kind === "folded" ? `fold:${row.id}` : row.message.info.id;
     },
     overscan: 6,
+    // 聊天流：只要还贴着底，行高被重新测量（折叠块展开/收起、子代理卡、diff 变高）
+    // 或末尾追加了新行，就让引擎把 offset 一起追到底，别再靠人手补 scrollTop
+    anchorTo: "end",
+    followOnAppend: true,
   });
 
   const markProgrammatic = () => {
@@ -860,13 +888,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     const box = boxRef.current;
     if (!box) return;
     markProgrammatic();
-    // scrollToEnd 会把「到底」记成在途命令，行高测量修正后自己再追一次
+    // anchorTo:"end" 会在行高被测量修正后自己把 offset 追到底，这里只负责第一跳。
+    // 不要再裸写 scrollTop：那是按估值高度算的，而且引擎会把这次写当成外部滚动，
+    // 把「跟着测量走」的在途命令丢掉，落点就永远差一截。
     virtualizer.scrollToEnd({ behavior: "auto" });
-    // 首帧 scrollElement 还没注册、或本轮 totalSize 只是估值时兜一下
-    requestAnimationFrame(() => {
-      const el = boxRef.current;
-      if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-    });
   };
 
   /**
@@ -939,41 +964,52 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     void unrevert();
   };
 
-  // 只在用户本来就贴着底部时才跟随新内容，否则让他安静地往上读
-  useLayoutEffect(() => {
-    const firstId = messages[0]?.info.id;
-    if (prevFirstIdRef.current !== firstId) {
-      // 换会话：从头开始跟到底，别把上个会话的滚动位置带过来
-      prevFirstIdRef.current = firstId;
-      pinnedRef.current = true;
-      setShowJump(false);
-      scrollToEnd();
+  /**
+   * 一次 commit 只做一次位置决策，顺序固定：
+   * 换会话（数据就绪后定位末条）→ 自己发送（强制吸底）→ 跟随 / 保持。
+   * 决策是纯函数（lib/scroll-anchor），这里只负责把它落到 virtualizer 上。
+   */
+  const applyAnchor = (decision: AnchorDecision) => {
+    if (decision.kind === "none") return;
+    pinnedRef.current = decision.pinned;
+    if (!anchorWritesOffset(decision)) {
+      setShowJump(anchorShowsJump(decision));
       return;
     }
-    if (pinnedRef.current) throttledScrollToEnd();
-    else setShowJump(true);
-    // 依赖只取内容：scrollToEnd 用到的 ref / virtualizer 实例都是稳定的
-  }, [messages, busy]);
-
-  // 自己发的消息必须立刻可见：哪怕刚才是上翻读历史的状态，也要强制吸底
-  useLayoutEffect(() => {
-    let lastUserId: string | null = null;
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].info.role === "user") {
-        lastUserId = messages[index].info.id;
-        break;
-      }
-    }
-    if (lastUserId === null) return;
-    if (prevUserIdRef.current === lastUserId) return;
-    const firstSeen = prevUserIdRef.current === null;
-    prevUserIdRef.current = lastUserId;
-    // 首帧（含换会话）由上面那个 effect 负责定位，这里只处理「又发了一条」
-    if (firstSeen) return;
-    pinnedRef.current = true;
     setShowJump(false);
-    scrollToEnd();
-  }, [messages]);
+    // 流式片段一帧一次地走到这里，沿用 60ms 合并，别每片都写一次 offset
+    if (decision.kind === "follow") throttledScrollToEnd();
+    else scrollToEnd();
+  };
+
+  useLayoutEffect(() => {
+    const previous = prevAnchorRef.current;
+    prevAnchorRef.current = { session: sessionKey, userId: lastUserId };
+
+    const initial = resolveInitialAnchor({
+      sessionKey,
+      ready: messages.length > 0,
+      rowCount: count,
+      anchoredForKey: anchoredForKeyRef.current,
+    });
+    if (initial.kind !== "none") {
+      anchoredForKeyRef.current = sessionKey;
+      applyAnchor(initial);
+      return;
+    }
+
+    applyAnchor(
+      resolveAfterSend({
+        sessionKey,
+        previousSessionKey: previous.session,
+        lastUserId,
+        previousUserId: previous.userId,
+        rowCount: count,
+        pinned: pinnedRef.current,
+      }),
+    );
+    // 依赖只取内容：applyAnchor 用到的 ref / virtualizer 实例都是稳定的
+  }, [messages, busy, rows, count, sessionKey, lastUserId]);
 
   const onScroll = () => {
     const box = boxRef.current;

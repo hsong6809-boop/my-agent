@@ -123,9 +123,13 @@ module.exports = {
   /** 长会话的历史消息会很大，8 MiB 太容易撞上 413 */
   SIDECAR_RESPONSE_MAX_BYTES: 64 * 1024 * 1024,
   SIDECAR_GET_MAX_RETRIES: 2,
+  /** 可重试失败（429/502/504、幂等 5xx、网络错误）重发同一请求的总尝试上限 */
+  SIDECAR_MAX_REQUEST_ATTEMPTS: 30,
+  SIDECAR_RETRY_BASE_MS: 500,
+  SIDECAR_RETRY_MAX_MS: 8000,
   SIDECAR_RESTART_BASE_MS: 1000,
   SIDECAR_RESTART_MAX_MS: 30000,
-  /** 就绪后每 30 s 打一次 /provider：连续两次失败说明进程活着但卡死 */
+  /** 就绪后每 30 s 打一次 /provider：只记录健康状态，不据此重启 */
   SIDECAR_LIVENESS_INTERVAL_MS: 30000,
   SIDECAR_LIVENESS_TIMEOUT_MS: 5000,
   EVENT_RECONNECT_DELAY_MS: 1000,

@@ -67,13 +67,16 @@ function harness(fetchImpl, overrides = {}) {
     },
     fetchImpl,
     killImpl(child) { child.kill(); },
+    // 这些用例用假的 fetchImpl 模拟引擎，长请求不该再走真实 undici 传输层
+    longRequestTransport: null,
     onLifecycle: (info) => lifecycle.push(info),
     config: {
       pollIntervalMs: 5,
       readyTimeoutMs: 500,
       requestTimeoutMs: 200,
       responseMaxBytes: 1024,
-      getMaxRetries: 2,
+      retryBaseMs: 1,
+      retryMaxMs: 2,
       restartBaseMs: 5,
       restartMaxMs: 20,
       livenessIntervalMs: 15,
@@ -107,13 +110,13 @@ describe("sidecar 输出消费与探活", () => {
     await sidecar.stop();
   });
 
-  it("探活连续两次失败后判定卡死，走重启路径并标记 unresponsive", async () => {
+  it("探活连续失败只记录健康状态，不 kill 也不重启", async () => {
     let providerCalls = 0;
+    let hangProbe = false;
     const { sidecar, children, logs, lifecycle } = harness(async (url, options) => {
       if (url.endsWith("/provider")) {
         providerCalls += 1;
-        // 第 1 次是就绪探针；第 2、3 次是两次探活（挂住）；之后恢复健康供重启后的就绪探针使用
-        if (providerCalls === 2 || providerCalls === 3) return hangUntilAborted(options);
+        if (hangProbe) return hangUntilAborted(options);
         return okResponse();
       }
       return okResponse({ ok: true });
@@ -121,23 +124,28 @@ describe("sidecar 输出消费与探活", () => {
 
     await sidecar.start();
     expect(sidecar.healthy).toBe(true);
+    hangProbe = true;
 
-    await waitFor(() => lifecycle.some((info) => info.type === "restarted"), "restarted lifecycle");
-    const restarted = lifecycle.find((info) => info.type === "restarted");
-    expect(restarted.generation).toBe(2);
-    expect(restarted.reason).toBe("unresponsive");
-    expect(sidecar.generation).toBe(2);
-    expect(sidecar.healthy).toBe(true);
-    expect(children).toHaveLength(2);
+    await waitFor(() => sidecar.liveness.failures >= 2, "liveness failures");
+    expect(sidecar.liveness.ok).toBe(false);
+    expect(sidecar.liveness.reason).toBeTruthy();
+    // 进程还在：不重启、不换 generation、不丢 lifecycle
+    expect(children).toHaveLength(1);
+    expect(children[0].killed).toBe(false);
+    expect(sidecar.state).toBe("running");
+    expect(sidecar.generation).toBe(1);
+    expect(lifecycle.filter((info) => info.type === "restarted")).toHaveLength(0);
+    expect(logs.some((item) => item.event === "sidecar.unresponsive")).toBe(false);
+    expect(logs.some((item) => item.event === "sidecar.restart_scheduled")).toBe(false);
 
-    const unresponsive = logs.filter((item) => item.event === "sidecar.unresponsive");
-    expect(unresponsive).toHaveLength(1);
-    expect(unresponsive[0].reason).toBe("unresponsive");
-
-    // 重启后的引擎仍可正常服务
+    // 恢复健康后探活计数归零，请求照常可用
+    hangProbe = false;
+    await waitFor(() => sidecar.liveness.failures === 0, "liveness recovered");
+    expect(sidecar.liveness.ok).toBe(true);
     const response = await sidecar.request("GET", "/session");
     expect(response.ok).toBe(true);
-    expect(response.generation).toBe(2);
+    expect(response.generation).toBe(1);
+    expect(providerCalls).toBeGreaterThan(2);
     await sidecar.stop();
   });
 
