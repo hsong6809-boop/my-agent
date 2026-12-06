@@ -1,6 +1,6 @@
 ---
 feature: 1.3.1-stability
-status: designed
+status: delivered
 updated: 2026-12-06
 source: fix/1.3.1-stability
 ---
@@ -91,12 +91,12 @@ source: fix/1.3.1-stability
 
 ## Tasks
 
-- [ ] T2.1: AGENTS.md 合并写、diff 预览、时间戳备份、符号链接拒绝 — acceptance: 手写内容在两次生成后均保留；link 目标被拒绝；备份留 5 份 (covers: S2.1)
-- [ ] T2.2: 提示词按哈希播种 + 热更新 IPC + 状态展示 — acceptance: 修改内置提示词后旧 userData 能拿到新版并被标记 conflict；`prompts:reload` 后不重启即生效 (covers: S2.2)
-- [ ] T2.3: 注入预算分源配额 — acceptance: 11551 字符输入下画像与记忆都在配额内且带截断提示，不再出现记忆整块消失 (covers: S2.3)
-- [ ] T2.4: 检索评分绝对化 — acceptance: 单条弱命中不再因归一化恒得 1.0；`injectMinScore` 能过滤弱命中 (covers: S2.4)
-- [ ] T2.5: 审批展示全文与 diff — acceptance: 64 KB 写入内容可在审批弹窗完整查看 (covers: S2.5)
-- [ ] T2.6: 发布产物按版本输出 + latest.yml 校验 + SHA256 白名单 — acceptance: 构建产出目录含版本号；`latest.yml` 文件名与磁盘一致；校验清单只含交付物 (covers: S2.6)
+- [x] T2.1: AGENTS.md 合并写、diff 预览、时间戳备份、符号链接拒绝 — acceptance: 手写内容在两次生成后均保留；link 目标被拒绝；备份留 5 份 (covers: S2.1)
+- [x] T2.2: 提示词按哈希播种 + 热更新 IPC + 状态展示 — acceptance: 修改内置提示词后旧 userData 能拿到新版并被标记 conflict；`prompts:reload` 后不重启即生效 (covers: S2.2)
+- [x] T2.3: 注入预算分源配额 — acceptance: 11551 字符输入下画像与记忆都在配额内且带截断提示，不再出现记忆整块消失 (covers: S2.3)
+- [x] T2.4: 检索评分绝对化 — acceptance: 单条弱命中不再因归一化恒得 1.0；`injectMinScore` 能过滤弱命中 (covers: S2.4)
+- [x] T2.5: 审批展示全文与 diff — acceptance: 64 KB 写入内容可在审批弹窗完整查看 (covers: S2.5)
+- [x] T2.6: 发布产物按版本输出 + latest.yml 校验 + SHA256 白名单 — acceptance: 构建产出目录含版本号；`latest.yml` 文件名与磁盘一致；校验清单只含交付物 (covers: S2.6)
 
 ## Journey log
 

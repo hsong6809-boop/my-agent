@@ -1,6 +1,6 @@
 ---
 feature: 1.3.1-stability
-status: designed
+status: delivered
 updated: 2026-12-06
 source: fix/1.3.1-stability
 ---
@@ -81,11 +81,11 @@ source: fix/1.3.1-stability
 
 ## Tasks
 
-- [ ] T3.1: 任务落盘分档与防抖 — acceptance: 10 步任务运行期间写盘次数显著下降，终态/暂停/退出必定立即落盘 (covers: S2.1)
-- [ ] T3.2: 日志批量追加 — acceptance: 每条日志不再做 3 次同步 IO，轮转仍按 maxBytes 生效 (covers: S2.2)
-- [ ] T3.3: SSE 字节预算 — acceptance: 超字节上限时淘汰已投递事件并广播 degraded，不丢 session.idle (covers: S2.3)
-- [ ] T3.4: sidecar stdout 消费与探活 — acceptance: stdout 不再能塞满管道；kill -9 后 60 s 内被判定并重启 (covers: S2.4)
-- [ ] T3.5: 启动兜底与全局异常 — acceptance: 构造期抛错时给出错误窗口与日志路径而非白屏；memory.db 损坏时仍能启动并标记 degraded (covers: S2.5)
+- [x] T3.1: 任务落盘分档与防抖 — acceptance: 10 步任务运行期间写盘次数显著下降，终态/暂停/退出必定立即落盘 (covers: S2.1)
+- [x] T3.2: 日志批量追加 — acceptance: 每条日志不再做 3 次同步 IO，轮转仍按 maxBytes 生效 (covers: S2.2)
+- [x] T3.3: SSE 字节预算 — acceptance: 超字节上限时淘汰已投递事件并广播 degraded，不丢 session.idle (covers: S2.3)
+- [x] T3.4: sidecar stdout 消费与探活 — acceptance: stdout 不再能塞满管道；kill -9 后 60 s 内被判定并重启 (covers: S2.4)
+- [x] T3.5: 启动兜底与全局异常 — acceptance: 构造期抛错时给出错误窗口与日志路径而非白屏；memory.db 损坏时仍能启动并标记 degraded (covers: S2.5)
 
 ## Journey log
 

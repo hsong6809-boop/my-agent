@@ -1,6 +1,6 @@
 ---
 feature: 1.3.1-stability
-status: designed
+status: delivered
 updated: 2026-12-06
 source: fix/1.3.1-stability
 ---
@@ -93,10 +93,10 @@ source: fix/1.3.1-stability
 
 ## Tasks
 
-- [ ] T1.1: Esc 分层消费 — acceptance: 面板打开时按 Esc 只关面板且任务继续；无浮层时按 Esc 仍能中断任务；两者各有回归测试 (covers: S2.1)
-- [ ] T1.2: CJK 分词与 FTS 迁移 — acceptance: 升级到 v2 schema 后，仅词面通道即可召回「打包产物」类中文查询；英文查询结果不变；batch 大小可控且迁移幂等 (covers: S2.2)
-- [ ] T1.3: 多代备份与损坏可观测 — acceptance: 主文件损坏 + bak.1 完好时恢复到 bak.1 并 warn；全部损坏时留 `.corrupt-*` 且 error、`degraded` 为真 (covers: S2.3)
-- [ ] T1.4: 画像路径脱敏 — acceptance: `summary()` 不出现盘符或绝对路径，shell 值为 `cmd`/`bash` 形态 (covers: S2.4)
+- [x] T1.1: Esc 分层消费 — acceptance: 面板打开时按 Esc 只关面板且任务继续；无浮层时按 Esc 仍能中断任务；两者各有回归测试 (covers: S2.1)
+- [x] T1.2: CJK 分词与 FTS 迁移 — acceptance: 升级到 v2 schema 后，仅词面通道即可召回「打包产物」类中文查询；英文查询结果不变；batch 大小可控且迁移幂等 (covers: S2.2)
+- [x] T1.3: 多代备份与损坏可观测 — acceptance: 主文件损坏 + bak.1 完好时恢复到 bak.1 并 warn；全部损坏时留 `.corrupt-*` 且 error、`degraded` 为真 (covers: S2.3)
+- [x] T1.4: 画像路径脱敏 — acceptance: `summary()` 不出现盘符或绝对路径，shell 值为 `cmd`/`bash` 形态 (covers: S2.4)
 
 ## Journey log
 

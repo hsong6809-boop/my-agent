@@ -1,6 +1,6 @@
 ---
 feature: 1.3.1-stability
-status: designed
+status: delivered
 updated: 2026-12-06
 source: fix/1.3.1-stability
 ---
@@ -78,10 +78,10 @@ source: fix/1.3.1-stability
 
 ## Tasks
 
-- [ ] T4.1: 就绪步骤批量调度与串行化写入 — acceptance: 3 个独立只读步骤并发总耗时接近单步而非三倍；并发 1 时行为与改造前一致；非只读步骤永不并发 (covers: S2.1)
-- [ ] T4.2: 桌面模块骨架 + 截图/窗口枚举/剪贴板 — acceptance: 在真实桌面上截图成功、枚举到窗口、剪贴板读写正确 (covers: S2.2)
-- [ ] T4.3: 输入类工具（点击/拖拽/输入/按键/滚动） — acceptance: 在记事本上完成「输入中文 → 点按钮 → 滚动」闭环；坐标换算在 125% 缩放下正确 (covers: S2.2, S2.3)
-- [ ] T4.4: 注册、配置开关与审批接线 — acceptance: 默认关闭时工具不出现；开启后 high 工具逐次审批；只读 agent 仍看不到 (covers: S2.3)
+- [x] T4.1: 就绪步骤批量调度与串行化写入 — acceptance: 3 个独立只读步骤并发总耗时接近单步而非三倍；并发 1 时行为与改造前一致；非只读步骤永不并发 (covers: S2.1)
+- [x] T4.2: 桌面模块骨架 + 截图/窗口枚举/剪贴板 — acceptance: 在真实桌面上截图成功、枚举到窗口、剪贴板读写正确 (covers: S2.2)
+- [x] T4.3: 输入类工具（点击/拖拽/输入/按键/滚动） — acceptance: 在记事本上完成「输入中文 → 点按钮 → 滚动」闭环；坐标换算在 125% 缩放下正确 (covers: S2.2, S2.3)
+- [x] T4.4: 注册、配置开关与审批接线 — acceptance: 默认关闭时工具不出现；开启后 high 工具逐次审批；只读 agent 仍看不到 (covers: S2.3)
 
 ## Journey log
 
