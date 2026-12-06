@@ -136,7 +136,8 @@ class TaskStore {
     const index = document.tasks.findIndex((item) => item?.id === id);
     if (index < 0) return false;
     document.tasks.splice(index, 1);
-    this._markDirty();
+    // 删除必须立即落盘，否则硬杀进程会让已删任务复活
+    this._markDirty("terminal");
     return true;
   }
 

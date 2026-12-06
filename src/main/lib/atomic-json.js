@@ -72,7 +72,9 @@ class AtomicJsonStore {
       raw = fs.readFileSync(this.filePath, "utf8");
     } catch (err) {
       if (err?.code === "ENOENT") return this._readWithoutPrimary();
-      return this._recoverFromBackups(err);
+      // I/O 失败（EBUSY/EPERM/EACCES）不代表内容损坏；此时回退默认值会在下次写盘时
+      // 把空文档覆盖上去，所以直接抛给调用方。
+      throw err;
     }
     try {
       return JSON.parse(raw);

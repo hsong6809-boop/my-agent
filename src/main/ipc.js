@@ -328,7 +328,7 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     return services.saveProjectAgents(value.projectId, value.content, value.mode);
   });
   // 提示词热更新：读取当前版本与冲突状态 / 重新加载并重启活动 sidecar
-  // TODO(1.3.1): 命令面板的「重新加载提示词」菜单项由后续改动补上（本轮不动 CommandPalette.tsx）
+  // 命令面板已提供「重新加载提示词」入口，内部调用 loadPrompts/prompts:reload
   serviceHandle(IPC.PROMPTS_INFO, () => services.promptInfo());
   serviceHandle(IPC.PROMPTS_RELOAD, () => services.reloadPrompts());
 

@@ -198,11 +198,37 @@ function parseWorkflowRawResult(text) {
  * @param {{ open?: (name: string, options: Record<string, *>) => *, rename?: typeof fs.renameSync, now?: () => number }} [deps]
  * @returns {{ store: *, degraded: boolean, reason?: string, quarantined?: string[] }}
  */
+/**
+ * 区分「数据库内容损坏」与「暂时不可用」。前者才允许隔离重建。
+ * @param {*} error
+ */
+function isCorruptDatabaseError(error) {
+  const code = String(error?.code ?? error?.details?.code ?? "");
+  if (code === "SQLITE_CORRUPT" || code === "SQLITE_NOTADB") return true;
+  const message = String(error?.message ?? error);
+  return /file is not a database|database disk image is malformed|SQLITE_CORRUPT|SQLITE_NOTADB/i.test(message);
+}
+
+/**
+ * @param {string} filePath
+ * @param {*} options
+ * @returns {{ store: *, degraded: boolean, reason?: string, quarantined?: string[] }}
+ */
 function openMemoryStoreWithFallback(filePath, options = {}, { open = MemoryStore.open, rename = fs.renameSync, now = Date.now } = {}) {
   try {
     return { store: open(filePath, options), degraded: false };
   } catch (error) {
     const reason = String(error?.message ?? error);
+    // 只有「库内容真的坏了」才隔离重建；锁、权限、磁盘满、schema 过新都必须保留原库，
+    // 否则一次瞬时故障就会把用户全部记忆改名清空。
+    if (!isCorruptDatabaseError(error)) {
+      options.logger?.error?.("memory store unavailable; keeping database on disk", {
+        event: "memory.degraded",
+        status: 500,
+        error: reason,
+      });
+      return { store: open(":memory:", options), degraded: true, reason, quarantined: [] };
+    }
     const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
     const quarantined = [];
     // SQLite 的 -wal/-shm 必须一起挪走，否则新库会接着读旧日志
