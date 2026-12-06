@@ -163,3 +163,79 @@ it("folds a tool call that comes after a mid-answer narration", () => {
     expect(second[1]).toBe(first[1]);
   });
 });
+/* ---------------------- 中断 / 失败的回合 ---------------------- */
+
+import { foldSummaryTone, foldTerminalLabel, turnTerminal } from "../../src/renderer/src/lib/message-fold";
+
+describe("被中断的回合也要折叠", () => {
+  it("报错终止的回合折成一块，摘要带失败语义", () => {
+    const messages = [
+      message("m_user", "user", [text("u1", "问题")]),
+      message("m_a1", "assistant", [reasoning("r1"), tool("x1")]),
+      {
+        info: {
+          id: "m_a2",
+          sessionID: "ses_1",
+          role: "assistant",
+          time: { created: 2 },
+          error: { name: "AI_APICallError", message: "429 exhausted" },
+        },
+        parts: [tool("x2")],
+      } as any,
+    ];
+    const rows = foldMessages(messages);
+    const folded = rows[1];
+    if (folded.kind !== "folded") throw new Error("expected folded");
+    expect(folded.terminal).toBe("failed");
+    expect(folded.answerless).toBe(true);
+    expect(folded.processParts.map((part) => part.id)).toEqual(["r1", "x1", "x2"]);
+    expect(folded.answerParts).toEqual([]);
+    expect(foldSummaryTone(folded.terminal)).toBe("destructive");
+    expect(foldTerminalLabel(folded.terminal)).toBe("失败");
+  });
+
+  it("手动终止（finish=aborted）用 warning，且与正常回合同样折成一块", () => {
+    const messages = [
+      message("m_user", "user", [text("u1", "问题")]),
+      message("m_a1", "assistant", [tool("x1")]),
+      {
+        info: { id: "m_a2", sessionID: "ses_1", role: "assistant", time: { created: 2 }, finish: "aborted" },
+        parts: [reasoning("r2")],
+      } as any,
+    ];
+    const rows = foldMessages(messages);
+    const folded = rows[1];
+    if (folded.kind !== "folded") throw new Error("expected folded");
+    expect(rows).toHaveLength(2);
+    expect(folded.terminal).toBe("aborted");
+    expect(folded.processParts.map((part) => part.id)).toEqual(["x1", "r2"]);
+    expect(foldSummaryTone(folded.terminal)).toBe("warning");
+    expect(foldTerminalLabel(folded.terminal)).toBe("已中断");
+  });
+
+  it("引擎中断没有 error 标记时，靠 interruptedMessageIds 认出来", () => {
+    const turn = [message("m_a1", "assistant", [reasoning("r1"), tool("x1")])];
+    expect(turnTerminal(turn)).toBeNull();
+    expect(turnTerminal(turn, new Set(["m_a1"]))).toBe("aborted");
+    const rows = foldMessages([message("m_user", "user", [text("u1", "问题")]), ...turn], {
+      interruptedMessageIds: new Set(["m_a1"]),
+    });
+    const folded = rows[1];
+    if (folded.kind !== "folded") throw new Error("expected folded");
+    expect(folded.answerless).toBe(true);
+    expect(folded.processParts.map((part) => part.id)).toEqual(["r1", "x1"]);
+  });
+
+  it("正常回合（有结论、没报错）不受影响，仍是成功态", () => {
+    const messages = [
+      message("m_user", "user", [text("u1", "问题")]),
+      message("m_a1", "assistant", [tool("x1")]),
+      message("m_a2", "assistant", [text("t1", "结论")]),
+    ];
+    const folded = foldMessages(messages)[1];
+    if (folded.kind !== "folded") throw new Error("expected folded");
+    expect(folded.terminal).toBeNull();
+    expect(folded.answerless).toBe(false);
+    expect(foldSummaryTone(folded.terminal)).toBeNull();
+  });
+});

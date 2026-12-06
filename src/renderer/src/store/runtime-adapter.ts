@@ -3,6 +3,7 @@ import type {
   MetricsSnapshot,
   RuntimeEvent,
   SubagentRun,
+  SubagentStatus,
   TaskRecord,
 } from "@/lib/runtime-types";
 
@@ -218,4 +219,103 @@ export function replaceRuntimeTasks(state: RuntimeState, tasks: TaskRecord[]): R
   const nextTasks = { ...state.tasks };
   for (const task of accepted) nextTasks[task.id] = task;
   return { ...state, tasks: nextTasks, taskVersions };
+}
+
+/* ------------------- 引擎中断：运行态无条件收敛 ------------------- */
+
+/** 还在飞、需要在引擎中断时收尾的子代理状态（paused / 终态不动） */
+export const ACTIVE_SUBAGENT_STATUSES: readonly SubagentStatus[] = [
+  "creating",
+  "queued",
+  "planning",
+  "running",
+  "waiting_permission",
+];
+
+const ACTIVE_SUBAGENT_SET = new Set<string>(ACTIVE_SUBAGENT_STATUSES);
+
+/**
+ * 从 `engine.interrupted` 的 payload 里读被中断的会话。
+ * 主进程给了列表就只动这些会话；没给（或给的是空列表）就当全部作废——
+ * 引擎已经不在了，没有哪个会话还能继续跑。
+ */
+export function interruptedSessionIds(
+  properties: Record<string, unknown> | undefined,
+): string[] {
+  const raw =
+    properties?.sessionIds ?? properties?.sessions ?? properties?.interruptedSessionIds;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((id): id is string => typeof id === "string" && Boolean(id));
+}
+
+/**
+ * 把会话下仍在飞的子代理就地置为 failed（与 SubagentStore 的字段保持一致），
+ * 使重启后不再显示「运行中」，也不必等一条永远不会到的 subagent.failed。
+ */
+export function failInterruptedSubagents(
+  state: RuntimeState,
+  options: { sessionIds: string[]; reason?: string; at: number },
+): RuntimeState {
+  const targets = new Set(options.sessionIds);
+  const reason = options.reason?.trim();
+  const error = reason ? `引擎中断：${reason}` : "引擎中断，子代理已终止";
+  const subagents: Record<string, SubagentRun> = {};
+  let changed = false;
+  for (const [id, run] of Object.entries(state.subagents)) {
+    const affected =
+      !targets.size ||
+      targets.has(run.parentSessionId) ||
+      (run.childSessionId ? targets.has(run.childSessionId) : false);
+    if (affected && ACTIVE_SUBAGENT_SET.has(run.status)) {
+      subagents[id] = {
+        ...run,
+        status: "failed",
+        error,
+        updatedAt: Math.max(run.updatedAt, options.at),
+      };
+      changed = true;
+    } else {
+      subagents[id] = run;
+    }
+  }
+  return changed ? { ...state, subagents } : state;
+}
+
+export interface InterruptedRunState {
+  /** 当前会话 id：只在它被中断时才清 sending */
+  sessionId: string | null;
+  /** engine.status 的投影 */
+  status: Record<string, "busy" | "idle">;
+  sessionBusy: Record<string, boolean>;
+  stopping: Record<string, number>;
+  sending: boolean;
+}
+
+/**
+ * 中断后必须立即清掉的运行态。不清就会永远等一个不会到来的 session.idle，
+ * 界面一直显示「思考中」/「正在停止」。
+ */
+export function clearInterruptedRuns(
+  state: InterruptedRunState,
+  sessionIds: string[],
+): Pick<InterruptedRunState, "status" | "sessionBusy" | "stopping" | "sending"> {
+  const targets = new Set(sessionIds);
+  const sending =
+    targets.size === 0 || (state.sessionId ? targets.has(state.sessionId) : false)
+      ? false
+      : state.sending;
+
+  if (!targets.size) {
+    return { status: {}, sessionBusy: {}, stopping: {}, sending };
+  }
+
+  const status = { ...state.status };
+  const sessionBusy = { ...state.sessionBusy };
+  const stopping = { ...state.stopping };
+  for (const id of targets) {
+    status[id] = "idle";
+    delete sessionBusy[id];
+    delete stopping[id];
+  }
+  return { status, sessionBusy, stopping, sending };
 }

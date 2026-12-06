@@ -123,9 +123,14 @@ module.exports = {
   /** 长会话的历史消息会很大，8 MiB 太容易撞上 413 */
   SIDECAR_RESPONSE_MAX_BYTES: 64 * 1024 * 1024,
   SIDECAR_GET_MAX_RETRIES: 2,
+  /** 同一条引擎请求最多尝试次数（含首发）：第 30 次仍失败就抛 ENGINE_RETRY_EXHAUSTED 终止本轮 */
+  SIDECAR_MAX_REQUEST_ATTEMPTS: 30,
+  /** 重试退避：指数增长并封顶，只是节奏，不是判死门槛 */
+  SIDECAR_RETRY_BASE_MS: 100,
+  SIDECAR_RETRY_MAX_MS: 10000,
   SIDECAR_RESTART_BASE_MS: 1000,
   SIDECAR_RESTART_MAX_MS: 30000,
-  /** 就绪后每 30 s 打一次 /provider：连续两次失败说明进程活着但卡死 */
+  /** 就绪后每 30 s 打一次 /provider：结果只作为被动健康信息记录，不驱动重启 */
   SIDECAR_LIVENESS_INTERVAL_MS: 30000,
   SIDECAR_LIVENESS_TIMEOUT_MS: 5000,
   EVENT_RECONNECT_DELAY_MS: 1000,

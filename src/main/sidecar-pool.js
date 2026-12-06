@@ -111,7 +111,7 @@ class SidecarPool extends EventEmitter {
         if (!victimId) {
           throw new Error(`Sidecar 池已满（${this.max}），所有项目均处于活动或租用状态`);
         }
-        await this.stop(victimId);
+        await this.stop(victimId, { reason: "capacity" });
       }
       const sidecar = this.sidecarFactory
         ? this.sidecarFactory(project)
@@ -146,7 +146,19 @@ class SidecarPool extends EventEmitter {
     return sidecar;
   }
 
-  async stop(projectId) {
+  /**
+   * 停掉某个项目的 sidecar。
+   * 停的那一刻无条件广播 interrupted（不等进程退出、不看 generation），
+   * 上层据此收敛「运行中」状态；sessionIds 由调用方补（如任务持有的会话）与在飞请求合并。
+   * @param {string} projectId
+   * @param {{ reason?: string, sessionIds?: string[] }} [options]
+   */
+  async stop(projectId, { reason = "stop", sessionIds = [] } = {}) {
+    const tracked = new Set(sessionIds.filter(Boolean));
+    const stopping = this.entries.get(projectId)?.sidecar ?? null;
+    for (const id of stopping?.interruptedSessions?.() ?? []) tracked.add(id);
+    this.emit("interrupted", { projectId, reason, sessionIds: [...tracked] });
+
     const pending = this.starting.get(projectId);
     if (pending) {
       void pending.then(async (sidecar) => {
@@ -178,7 +190,7 @@ class SidecarPool extends EventEmitter {
             event: "sidecar.idle_eviction",
             projectId: id,
           });
-          void this.stop(id);
+          void this.stop(id, { reason: "idle" });
         }
       }
     }, 60 * 1000);

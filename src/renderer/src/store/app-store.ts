@@ -16,9 +16,15 @@ import type {
 } from "@/lib/types";
 import type { ProjectRecord } from "@/lib/agent";
 import { useRuntime } from "./runtime-store";
+import {
+  clearInterruptedRuns,
+  failInterruptedSubagents,
+  interruptedSessionIds,
+} from "./runtime-adapter";
 import { useInspector } from "./inspector";
 import { useApproval, type ApprovalRequest } from "./approval";
 import { useChains } from "./chain-store";
+import { collectInterruptedTurnIds } from "@/lib/message-fold";
 import type { RuntimeEvent } from "@/lib/runtime-types";
 
 export interface ModelChoice {
@@ -68,6 +74,8 @@ export interface AppState {
   sessionBusy: Record<string, boolean>;
   /** 已发出终止请求、等引擎真正停下的会话：值=请求时间戳 */
   stopping: Record<string, number>;
+  /** 被引擎中断的回合：值为该回合最后一条助手消息 id，消息区据此把中断轮折成一块 */
+  interruptedTurns: Record<string, true>;
   notice: string | null;
   /** 每个会话各自记住最后一条待重发内容，切换会话互不影响 */
   lastRequests: Record<string, { text: string; attachments?: PendingAttachment[] }>;
@@ -224,6 +232,7 @@ export const useApp = create<AppState>()((set, get) => ({
   sending: false,
   sessionBusy: {},
   stopping: {},
+  interruptedTurns: {},
   notice: null,
   lastRequests: {},
   theme: (readPref("lian.theme", "myAgent.theme") as ThemeMode) || "system",
@@ -291,6 +300,7 @@ export const useApp = create<AppState>()((set, get) => ({
       sessionId: null,
       sessionList: [],
       engine: initialEngineState,
+      interruptedTurns: {},
       booted: false,
       bootError: null,
       notice: null,
@@ -510,17 +520,46 @@ export const useApp = create<AppState>()((set, get) => ({
       return;
     }
 
-    if (event.type === "engine.restarted") {
+    if (event.type === "engine.interrupted" || event.type === "engine.restarted") {
       const projectId = event.properties?.projectId as string | undefined;
       if (projectId && projectId !== get().projectId) return;
-      // 引擎进程整个换了一个：上一轮确实已经不存在了，运行态必须整体作废。
+      // 引擎进程没了 / 换了一个：上一轮确实已经不存在了，运行态必须整体作废。
       // 不这么做就永远等不到 session.idle，界面会一直显示「思考中」。
-      set((s) => ({
-        engine: { ...s.engine, status: {} },
-        stopping: {},
-        notice: "引擎进程已重启，上一轮被中断，可以重新发送",
-      }));
-      void get().resync();
+      // interrupted 是停掉旧进程就发的（救命信号），restarted 是新进程就绪后补的一刀。
+      const sessionIds = interruptedSessionIds(event.properties);
+      const reason = typeof event.properties?.reason === "string" ? event.properties.reason : "";
+      set((s) => {
+        const runs = clearInterruptedRuns(
+          {
+            sessionId: s.sessionId,
+            status: s.engine.status,
+            sessionBusy: s.sessionBusy,
+            stopping: s.stopping,
+            sending: s.sending,
+          },
+          sessionIds,
+        );
+        return {
+          engine: { ...s.engine, status: runs.status },
+          sessionBusy: runs.sessionBusy,
+          stopping: runs.stopping,
+          sending: runs.sending,
+          // 中断时没有任何收尾标记，记下每一轮的末条助手消息，折叠才能认出「这轮被中断」
+          interruptedTurns: {
+            ...s.interruptedTurns,
+            ...collectInterruptedTurnIds(s.engine.messages, sessionIds),
+          },
+          notice:
+            event.type === "engine.interrupted"
+              ? `引擎已中断（${reason || "进程停止"}），上一轮被中断，可以重新发送`
+              : "引擎进程已重启，上一轮被中断，可以重新发送",
+        };
+      });
+      // 把该会话下仍在飞的子代理就地置失败并写回投影：重启后不再显示运行中
+      useRuntime.setState((state) =>
+        failInterruptedSubagents(state, { sessionIds, reason, at: Date.now() }),
+      );
+      if (event.type === "engine.restarted") void get().resync();
       return;
     }
 

@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, ExternalLink, LoaderCircle, RefreshCw, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, ExternalLink, GitBranch, LoaderCircle, RefreshCw, Users } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { useInspector } from "@/store/inspector";
 import { foldMessages, summarizeProcessParts } from "@/lib/message-fold";
+import { describeSubagentCard, type SubagentTone } from "@/lib/runtime-types";
 import { cn } from "@/lib/utils";
 import type { Message, Part, ToolPart } from "@/lib/types";
 
 /**
- * 子代理面板：列出当前会话派生出来的子会话（引擎 task 工具派生的那些），
+ * 子代理面板：列出当前会话派生出来的子代理（引擎派发出去并行跑的分支会话），
  * 点开可以在面板里直接看它跑到哪一步，也可以跳到主界面完整看。
  * 进度来自引擎事件：子会话的 message.part.* 事件本来就按 sessionID 落在 engine.messages 里，
  * 所以这里不需要额外轮询，只有「打开前补一次历史」。
  */
 
 type ChildStatus = "run" | "done" | "failed" | "idle" | "ended";
+
+const SUBAGENT_TONE_CLASS: Record<SubagentTone, string> = {
+  running: "bg-brand/10 text-brand",
+  success: "bg-success/10 text-success",
+  failed: "bg-destructive/10 text-destructive",
+  idle: "bg-muted text-muted-foreground",
+};
 
 const STATUS_LABEL: Record<ChildStatus, string> = {
   run: "运行中",
@@ -24,7 +32,7 @@ const STATUS_LABEL: Record<ChildStatus, string> = {
 };
 
 const STATUS_CLASS: Record<ChildStatus, string> = {
-  run: "bg-info/10 text-info dark:text-info",
+  run: "bg-brand/10 text-brand",
   done: "bg-success/10 text-success dark:text-success",
   failed: "bg-destructive/10 text-destructive",
   idle: "bg-muted text-muted-foreground",
@@ -56,6 +64,16 @@ function statusOf(messages: Message[], live: boolean): ChildStatus {
   return "idle";
 }
 
+/** 子代理自己跑了多少步：工具调用次数，消息还没加载过时返回 undefined（不猜） */
+function stepCountOf(messages: Message[] | undefined): number | undefined {
+  if (!messages?.length) return undefined;
+  let steps = 0;
+  for (const message of messages) {
+    for (const part of message.parts) if (part.type === "tool") steps += 1;
+  }
+  return steps;
+}
+
 function StepRow({ part }: { part: Part }) {
   if (part.type === "reasoning") {
     const text = ((part as { text?: string }).text ?? "").trim();
@@ -82,12 +100,35 @@ function StepRow({ part }: { part: Part }) {
     const tool = part as ToolPart;
     const status = tool.state?.status ?? "pending";
     const cost = elapsed(tool.state?.time?.start, tool.state?.time?.end);
+    // 子代理里再派生的子代理：仍然是分支，不是一次工具调用
+    if (tool.tool === "task") {
+      const card = describeSubagentCard({
+        status,
+        input: tool.state?.input,
+        output: tool.state?.output,
+        metadata: tool.state?.metadata,
+        time: tool.state?.time,
+      });
+      return (
+        <div className="relative ml-1 pl-2.5 text-caption">
+          <span className="absolute inset-y-0.5 left-0 w-[2px] rounded-full bg-border/90" aria-hidden="true" />
+          <div className="flex items-center gap-1.5">
+            <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-medium">{card.title}</span>
+            <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-meta", SUBAGENT_TONE_CLASS[card.tone])}>
+              {card.statusLabel}
+            </span>
+            {cost && <span className="shrink-0 tabular-nums text-muted-2">{cost}</span>}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="flex items-center gap-1.5 rounded-md border border-border/50 px-2 py-1 text-caption">
         <span
           className={cn(
             "size-1.5 shrink-0 rounded-full",
-            status === "running" ? "animate-pulse bg-info" : status === "completed" ? "bg-success" : status === "error" ? "bg-destructive" : "bg-muted-foreground/50",
+            status === "running" ? "animate-pulse bg-brand" : status === "completed" ? "bg-success" : status === "error" ? "bg-destructive" : "bg-muted-foreground/50",
           )}
         />
         <span className="shrink-0 font-mono font-medium">{tool.tool}</span>
@@ -227,8 +268,9 @@ export function SubagentsPanel() {
   const sessionId = useApp((s) => s.sessionId);
   const sessions = useApp((s) => s.engine.sessions);
   const statusMap = useApp((s) => s.engine.status);
+  const messagesBySession = useApp((s) => s.engine.messages);
   const loadSessionMessages = useApp((s) => s.loadSessionMessages);
-  const [remote, setRemote] = useState<Array<{ id: string; title?: string; time?: { updated?: number } }>>([]);
+  const [remote, setRemote] = useState<Array<{ id: string; title?: string; time?: { created?: number; updated?: number } }>>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -257,13 +299,14 @@ export function SubagentsPanel() {
   }, [refresh]);
 
   const children = useMemo(() => {
-    const byId = new Map<string, { id: string; title: string; updatedAt: number }>();
+    const byId = new Map<string, { id: string; title: string; updatedAt: number; createdAt: number }>();
     for (const item of remote) {
       if (!item?.id) continue;
       byId.set(item.id, {
         id: item.id,
         title: item.title ?? "",
         updatedAt: item.time?.updated ?? 0,
+        createdAt: item.time?.created ?? item.time?.updated ?? 0,
       });
     }
     // 事件里实时到的会话优先覆盖（标题可能刚生成）
@@ -274,6 +317,7 @@ export function SubagentsPanel() {
         id: info.id,
         title: info.title || previous?.title || "",
         updatedAt: info.time?.updated ?? previous?.updatedAt ?? 0,
+        createdAt: info.time?.created ?? previous?.createdAt ?? 0,
       });
     }
     return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -311,7 +355,7 @@ export function SubagentsPanel() {
             <Users className="size-5 opacity-40" />
             当前会话还没有派生子代理。
             <span className="text-meta opacity-70">
-              子代理是 agent 用 task 工具并行跑的子会话，出现后会显示在这里。
+              子代理是 agent 派出去并行执行的分支会话，出现后会显示在这里。
             </span>
           </div>
         )}
@@ -319,31 +363,31 @@ export function SubagentsPanel() {
           // 列表里只区分「在跑」和「已结束」：没加载过它的消息，
           // 就不去猜成功还是失败，点开详情才给准确结论
           const status: ChildStatus = statusMap[child.id] === "busy" ? "run" : "ended";
+          const steps = stepCountOf(messagesBySession[child.id]);
+          const cost = elapsed(child.createdAt, status === "run" ? undefined : child.updatedAt);
           return (
-            <button
-              key={child.id}
-              onClick={() => {
-                setOpenId(child.id);
-                void loadSessionMessages(child.id);
-              }}
-              className="mb-1 flex w-full flex-col gap-0.5 rounded-md border border-border/60 px-2 py-1.5 text-left transition-colors hover:bg-accent/50"
-            >
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    status === "run" ? "animate-pulse bg-info" : "bg-muted-foreground/40",
-                  )}
-                />
+            <div key={child.id} className="relative mb-1 ml-1 pl-3">
+              <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/90" aria-hidden="true" />
+              <button
+                onClick={() => {
+                  setOpenId(child.id);
+                  void loadSessionMessages(child.id);
+                }}
+                className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-body transition-colors hover:bg-accent/50"
+              >
+                <GitBranch className={cn("size-3.5 shrink-0", status === "run" ? "text-brand" : "text-muted-foreground")} />
                 <span className="min-w-0 flex-1 truncate text-caption font-medium">
                   {child.title || child.id}
                 </span>
                 <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-meta", STATUS_CLASS[status])}>
                   {STATUS_LABEL[status]}
                 </span>
-              </div>
-              <div className="truncate pl-3 font-mono text-meta text-muted-foreground">{child.id}</div>
-            </button>
+                {steps !== undefined && (
+                  <span className="shrink-0 text-meta text-muted-2 tabular-nums">{steps} 步</span>
+                )}
+                {cost && <span className="shrink-0 text-meta text-muted-2 tabular-nums">{cost}</span>}
+              </button>
+            </div>
           );
         })}
       </div>

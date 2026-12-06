@@ -1,10 +1,9 @@
-﻿import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronRight,
   FileDiff,
   FileText,
-  GitBranch,
   Globe,
   List,
   ListChecks,
@@ -440,45 +439,9 @@ function WebfetchTool({ part }: { part: ToolPart }) {
   );
 }
 
-/** task 工具：派生一个子会话去干活 */
-function TaskTool({ part }: { part: ToolPart }) {
-  const input = (part.state.input ?? {}) as {
-    description?: string;
-    prompt?: string;
-    subagent_type?: string;
-  };
-  const output = part.state.output ?? "";
-  return (
-    <ToolShell
-      icon={GitBranch}
-      name="task"
-      summary={input.description || firstLine(output) || "子任务"}
-      status={part.state.status}
-      elapsed={duration(part)}
-      startedAt={part.state.time?.start}
-      accessory={
-        input.subagent_type ? (
-          <span className="shrink-0 rounded bg-muted px-1 text-caption text-muted-foreground">
-            {input.subagent_type}
-          </span>
-        ) : undefined
-      }
-    >
-      {input.prompt && <Pre>{input.prompt}</Pre>}
-      {output && (
-        <div className="border-t border-border">
-          <Pre>{output}</Pre>
-        </div>
-      )}
-      {part.state.error && (
-        <div className="border-t border-border">
-          <Pre tone="error">{part.state.error}</Pre>
-        </div>
-      )}
-    </ToolShell>
-  );
-}
+/* ----------------------------- 兜底 ----------------------------- */
 
+/** 没有专门渲染器的工具走这里：通用工具卡 */
 function GenericTool({ part }: { part: ToolPart }) {
   const { input, output, error } = part.state;
   const summary =
@@ -527,7 +490,6 @@ const REGISTRY: Record<string, ComponentType<{ part: ToolPart }>> = {
   find: ({ part }) => <SearchTool part={part} icon={Search} />,
   webfetch: WebfetchTool,
   fetch: WebfetchTool,
-  task: TaskTool,
 };
 
 export function ToolCard({ part }: { part: ToolPart }) {

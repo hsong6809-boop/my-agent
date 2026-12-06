@@ -109,6 +109,22 @@ class ProjectManager {
         properties: { projectId: info.projectId ?? null, generation: info.generation ?? 0 },
       });
     });
+    // 停掉旧进程的那一刻无条件广播：不依赖 generation、不等新进程就绪。
+    // 字段走白名单，多余字段不往渲染层透传。
+    this.pool.on?.("interrupted", (info) => {
+      const properties = {
+        projectId: typeof info?.projectId === "string" ? info.projectId : null,
+        reason: typeof info?.reason === "string" ? info.reason : "stop",
+        sessionIds: Array.isArray(info?.sessionIds) ? info.sessionIds.filter((id) => typeof id === "string") : [],
+      };
+      this.logger.warn("engine interrupted", {
+        event: "engine.interrupted",
+        projectId: properties.projectId,
+        reason: properties.reason,
+        sessionIds: properties.sessionIds,
+      });
+      this.sendToRenderer({ type: "engine.interrupted", properties });
+    });
     this.sessionOwnership = new Map();
     this.permissionReplyHandler = null;
     this.readyPromise = null;
@@ -360,6 +376,18 @@ class ProjectManager {
         requestId,
         projectId: project.id,
         sessionId,
+        // 重试进度上报到主日志（attempt/total），本层无需等待，只让调用方可观测
+        onRetry: (info) => this.logger.warn("engine request retry", {
+          event: "engine.request_retry",
+          requestId,
+          traceId: context.traceId,
+          projectId: project.id,
+          sessionId,
+          status: info.status,
+          attempt: info.attempt,
+          total: info.total,
+          error: info.error,
+        }),
         timeoutMs: context.timeoutMs ?? (LONG_RUNNING_ROUTES.has(validated.route.name)
           ? this.config.sidecar.longRequestTimeoutMs
           : this.config.sidecar.requestTimeoutMs),

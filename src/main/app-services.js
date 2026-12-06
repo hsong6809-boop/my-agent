@@ -694,7 +694,11 @@ class AppServices {
       if (paused?.status === "paused" && !paused.checkpoint.recoveryConfirmation) resumable.push(paused.id);
     }
     for (const task of tasks) this.releaseTaskLease(task.id);
-    await this.manager.pool.stop(project.id);
+    // 停旧进程的那一刻就广播中断（含任务持有的会话），不等新进程就绪
+    await this.manager.pool.stop(project.id, {
+      reason: "restart",
+      sessionIds: tasks.map((task) => task.sessionId).filter(Boolean),
+    });
     this.manager.eventStream?.stop();
     this.manager.eventStream = null;
     this.manager.active = null;
@@ -1732,6 +1736,9 @@ class AppServices {
         port: entry.sidecar.port,
         restartCount: entry.sidecar.restartAttempt,
         exitReason: entry.sidecar.exitReason?.type ?? null,
+        liveness: entry.sidecar.liveness ?? null,
+        // 引擎 stdout 尾巴：出事时第一现场，之前只写不读
+        stdoutTail: entry.sidecar.recentStdout?.(40) ?? [],
       })),
       budget: {
         tokensUsed: snapshot.usage.all.tokens,

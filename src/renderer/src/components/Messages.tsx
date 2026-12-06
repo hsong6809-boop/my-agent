@@ -12,7 +12,8 @@ import {
   Paperclip,
   Undo2,
 } from "lucide-react";
-import type { Message, Part, PatchPart, ToolPart } from "@/lib/types";
+import type { Message, Part, PatchPart, SubtaskPart, ToolPart } from "@/lib/types";
+import { describeSubagentCard, type SubagentCard, type SubagentCardInput } from "@/lib/runtime-types";
 import { describeActivity, formatElapsed, type Activity } from "@/lib/activity";
 import { ToolCard } from "@/components/tools";
 import { useApp } from "@/store/app-store";
@@ -20,7 +21,14 @@ import { useInspector } from "@/store/inspector";
 import { cn } from "@/lib/utils";
 import { pushEscapeHandler } from "@/lib/escape-stack";
 import { splitAssistantParts } from "@/lib/message-fold";
-import { foldMessages, summarizeProcessParts, type MessageRow } from "@/lib/message-fold";
+import {
+  foldMessages,
+  foldSummaryTone,
+  foldTerminalLabel,
+  summarizeProcessParts,
+  type FoldTerminal,
+  type MessageRow,
+} from "@/lib/message-fold";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   const Icon = open ? ChevronDown : ChevronRight;
@@ -137,26 +145,114 @@ function FilePartView({ part }: { part: Part & { url?: string; filename?: string
   );
 }
 
-/** 子会话：task 工具派生出来的并行 agent，点开看不到内部，但至少要让用户知道它跑了 */
-function SubtaskPartView({ part }: { part: Part & { agent?: string; description?: string; prompt?: string } }) {
+/** 子代理卡片的状态色：运行中 brand、完成 success、失败 destructive */
+const SUBAGENT_BADGE: Record<SubagentCard["tone"], string> = {
+  running: "bg-brand/10 text-brand",
+  success: "bg-success/10 text-success",
+  failed: "bg-destructive/10 text-destructive",
+  idle: "bg-muted text-muted-foreground",
+};
+
+const SUBAGENT_DOT: Record<SubagentCard["tone"], string> = {
+  running: "animate-pulse bg-brand",
+  success: "bg-success",
+  failed: "bg-destructive",
+  idle: "bg-muted-foreground/50",
+};
+
+function subagentInputOf(part: Part): SubagentCardInput {
+  if (part.type === "subtask") {
+    const subtask = part as SubtaskPart;
+    return { agent: subtask.agent, description: subtask.description, prompt: subtask.prompt };
+  }
+  const tool = part as ToolPart;
+  return {
+    status: tool.state?.status,
+    input: tool.state?.input,
+    output: tool.state?.output,
+    metadata: tool.state?.metadata,
+    time: tool.state?.time,
+    agent: typeof tool.state?.input?.agent === "string" ? (tool.state.input.agent as string) : undefined,
+  };
+}
+
+/**
+ * 子代理是被委派出去的分支，不是一次工具调用：缩进 + 左侧竖向引导线表示
+ * 「从这里分叉出去」，头部是子代理自己的标识、名字、状态和步数。
+ */
+export function SubagentBranch({ part }: { part: Part }) {
   const [open, setOpen] = useState(false);
+  const card = describeSubagentCard(subagentInputOf(part));
+  const [now, setNow] = useState(() => Date.now());
+  const running = card.tone === "running";
+
+  useEffect(() => {
+    if (!running || card.startedAt === undefined) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [running, card.startedAt]);
+
+  const elapsedMs =
+    running && card.startedAt !== undefined ? Math.max(0, now - card.startedAt) : card.elapsedMs;
+  const prompt = part.type === "subtask" ? (part as SubtaskPart).prompt : undefined;
+  const tool = part.type === "tool" ? (part as ToolPart) : undefined;
+  const body = tool?.state?.output ?? "";
+  const error = tool?.state?.error ?? "";
+
   return (
-    <div className="overflow-hidden rounded-xl border border-border/60 bg-muted/25">
+    <div className="relative ml-2 pl-3.5">
+      <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/90" aria-hidden="true" />
       <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-body transition-colors hover:bg-accent/60"
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 text-left text-body transition-colors hover:text-foreground"
       >
-        <Chevron open={open} />
-        <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 font-mono font-medium">子会话</span>
-        <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {part.description ?? part.agent ?? ""}
+        <Chevron open={open} className="size-3" />
+        <GitBranch className={cn("size-3.5 shrink-0", running ? "text-brand" : "text-muted-foreground")} />
+        <span className="shrink-0 font-medium">{card.title}</span>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-caption",
+            SUBAGENT_BADGE[card.tone],
+          )}
+        >
+          <span className={cn("size-1 rounded-full", SUBAGENT_DOT[card.tone])} />
+          {card.statusLabel}
         </span>
+        {card.steps !== undefined && (
+          <span className="shrink-0 text-caption text-muted-2 tabular-nums">{card.steps} 步</span>
+        )}
+        {elapsedMs !== undefined && (
+          <span className="shrink-0 text-caption text-muted-2 tabular-nums">
+            {elapsedMs < 1000 ? `${elapsedMs}ms` : formatElapsed(elapsedMs / 1000)}
+          </span>
+        )}
+        {!open && card.detail && (
+          <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{card.detail}</span>
+        )}
       </button>
-      {open && part.prompt && (
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-border bg-muted/40 px-2.5 py-2 font-mono text-caption leading-relaxed">
-          {part.prompt}
-        </pre>
+      {open && (
+        <div className="mt-1.5 flex flex-col gap-1.5">
+          {prompt && (
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 px-2.5 py-2 font-mono text-caption leading-relaxed">
+              {prompt}
+            </pre>
+          )}
+          {card.detail && (
+            <div className="text-caption leading-relaxed text-muted-foreground">{card.detail}</div>
+          )}
+          {error && <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-caption leading-relaxed text-destructive">{error}</pre>}
+          {body && !error && (
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-caption leading-relaxed text-muted-foreground">
+              {body}
+            </pre>
+          )}
+          <div className="text-caption text-muted-2">
+            子代理自己的步骤在主界面右栏「子代理」面板里展开。
+          </div>
+        </div>
       )}
     </div>
   );
@@ -181,7 +277,14 @@ function PatchPartView({ part }: { part: Part & { files?: string[] } }) {
   );
 }
 
+/** 委派出去的子代理（task 工具）走分支块，其余工具调用仍用工具卡 */
+function isSubagentPart(part: Part): boolean {
+  if (part.type === "subtask") return true;
+  return part.type === "tool" && (part as ToolPart).tool === "task";
+}
+
 function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
+  if (isSubagentPart(part)) return <SubagentBranch part={part} />;
   switch (part.type) {
     case "text":
       return <TextPartView part={part} streaming={streaming} />;
@@ -191,8 +294,6 @@ function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
       return <ToolCard part={part as ToolPart} />;
     case "file":
       return <FilePartView part={part} />;
-    case "subtask":
-      return <SubtaskPartView part={part} />;
     case "agent":
       return <AgentPartView part={part} />;
     case "patch":
@@ -203,24 +304,35 @@ function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
 }
 
 /**
- * 一回合结束后的「过程」折叠块：把本回合所有思考、工具调用、子会话等合并成一层，
+ * 一回合结束后的「过程」折叠块：把本回合所有思考、工具调用、子代理等合并成一层，
  * 默认整体折叠到最紧凑，而不是让每个思考/工具各自折叠。
+ * 被中断/失败的回合折叠形态完全一样，只是摘要行换成语义色并标出终止原因。
  */
-function ProcessGroup({ parts }: { parts: Part[] }) {
+function ProcessGroup({ parts, terminal }: { parts: Part[]; terminal?: FoldTerminal | null }) {
   const [open, setOpen] = useState(false);
   const summary = summarizeProcessParts(parts).label;
+  const label = foldTerminalLabel(terminal);
+  const tone = foldSummaryTone(terminal);
 
   return (
     <div className="relative pl-3.5">
       <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/70" />
       <button
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1.5 text-body text-muted-foreground transition-colors hover:text-foreground"
+        className={cn(
+          "flex items-center gap-1.5 text-body transition-colors hover:text-foreground",
+          tone === "destructive"
+            ? "text-destructive"
+            : tone === "warning"
+              ? "text-warning"
+              : "text-muted-foreground",
+        )}
       >
         <Chevron open={open} className="size-3" />
         <span className="font-medium">过程</span>
-        <span className="text-muted-2">· {summary}</span>
-        {!open && <span className="text-muted-2">· 已折叠</span>}
+        <span className={cn("opacity-80", !tone && "text-muted-2")}>· {summary}</span>
+        {label && <span className="font-medium">· {label}</span>}
+        {!open && <span className={cn(!tone && "text-muted-2")}>· 已折叠</span>}
       </button>
       {open && (
         <div className="mt-2 flex flex-col gap-2.5">
@@ -258,6 +370,8 @@ const MessageItem = memo(function MessageItem({
   streaming,
   processParts,
   visibleParts,
+  foldTerminal = null,
+  foldAnswerless = false,
   rollbackCount = 0,
   rollbackFiles = 0,
   onReverted,
@@ -268,6 +382,10 @@ const MessageItem = memo(function MessageItem({
   processParts?: Part[];
   /** 跨消息折叠时，本条消息里需要显示的回答 parts */
   visibleParts?: Part[];
+  /** 折叠的这一轮是中断/失败收尾的，摘要行要用语义色 */
+  foldTerminal?: FoldTerminal | null;
+  /** 这一轮没有输出任何最终结论 */
+  foldAnswerless?: boolean;
   /** 回滚到这条会连带撤销的消息条数（含本条） */
   rollbackCount?: number;
   /** 这次回滚会撤销的文件改动数 */
@@ -456,17 +574,29 @@ const MessageItem = memo(function MessageItem({
         >
         {fold?.folding ? (
           <>
-            <ProcessGroup parts={fold.processParts} />
+            <ProcessGroup parts={fold.processParts} terminal={foldTerminal} />
             {fold.visibleParts.map((part) => (
               <PartView key={part.id} part={part} streaming={streaming} />
             ))}
+            {fold.visibleParts.length === 0 && foldAnswerless && (
+              <div
+                className={cn(
+                  "text-body",
+                  foldTerminal === "failed" ? "text-destructive" : "text-warning",
+                )}
+              >
+                {foldTerminal === "failed"
+                  ? "本轮调用失败，没有输出最终结论"
+                  : "本轮已中断，没有输出最终结论"}
+              </div>
+            )}
           </>
         ) : (
           parts.map((part) => (
             <PartView key={part.id} part={part} streaming={streaming} />
           ))
         )}
-        {parts.length === 0 && <div className="text-body text-muted-foreground">…</div>}
+        {parts.length === 0 && !foldAnswerless && <div className="text-body text-muted-foreground">…</div>}
         </div>
       )}
 
@@ -545,6 +675,8 @@ function RowView({
         streaming={false}
         processParts={row.processParts}
         visibleParts={row.answerParts}
+        foldTerminal={row.terminal}
+        foldAnswerless={row.answerless}
         rollbackCount={summary?.messages}
         rollbackFiles={summary?.files}
         onReverted={onReverted}
@@ -674,8 +806,17 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   /**
    * 渲染行：一回合里引擎会产出好几条助手消息，必须按回合合并后再折，
    * 否则只有最后一条能折，前面的思考和工具调用仍然全部展开。
+   * 引擎中断时消息没有任何收尾标记，靠 interruptedTurns 认出这一轮已经终止。
    */
-  const rows = useMemo(() => foldMessages(messages, { foldingDisabled: busy }), [messages, busy]);
+  const interruptedTurns = useApp((s) => s.interruptedTurns);
+  const interruptedIds = useMemo(
+    () => new Set(Object.keys(interruptedTurns)),
+    [interruptedTurns],
+  );
+  const rows = useMemo(
+    () => foldMessages(messages, { foldingDisabled: busy, interruptedMessageIds: interruptedIds }),
+    [messages, busy, interruptedIds],
+  );
   const rollbacks = useMemo(() => rollbackSummaries(messages), [messages]);
 
   const count = rows.length + (busy ? 1 : 0);

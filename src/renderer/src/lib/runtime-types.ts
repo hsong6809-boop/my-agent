@@ -192,6 +192,118 @@ export interface SubagentRun {
   updatedAt: number;
 }
 
+/* ---------- 子代理卡片的呈现数据（纯函数，主会话与右栏面板共用） ---------- */
+
+/** 卡片上只需要这四种语义：跑着、成了、挂了、还没有结论 */
+export type SubagentTone = "running" | "success" | "failed" | "idle";
+
+export interface SubagentCard {
+  /** 卡片标题，统一是「委派给 <名字>」，不再出现工具名 */
+  title: string;
+  name: string;
+  /** 副标题：派发时的描述或提示词首行 */
+  detail: string;
+  tone: SubagentTone;
+  statusLabel: string;
+  /** 子代理自己的步数，取不到就不显示 */
+  steps?: number;
+  /** 已完成时是总耗时；运行中交给组件实时走秒 */
+  elapsedMs?: number;
+  startedAt?: number;
+}
+
+/** 派发时拿不到 agent 名/描述时的回退名 */
+export const SUBAGENT_FALLBACK_NAME = "子代理";
+
+export interface SubagentCardInput {
+  /** 工具调用状态（pending/running/completed/error）或子代理运行态（running/succeeded/…） */
+  status?: string;
+  agent?: string;
+  description?: string;
+  prompt?: string;
+  input?: Record<string, unknown>;
+  output?: string;
+  metadata?: Record<string, unknown>;
+  time?: { start?: number; end?: number };
+}
+
+function cardText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function cardNumber(...values: unknown[]): number | undefined {
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
+}
+
+function subagentTone(status: string | undefined): SubagentTone {
+  switch (status) {
+    case "running":
+    case "planning":
+    case "creating":
+    case "queued":
+    case "waiting_permission":
+      return "running";
+    case "completed":
+    case "succeeded":
+      return "success";
+    case "error":
+    case "failed":
+      return "failed";
+    default:
+      return "idle";
+  }
+}
+
+function subagentStatusLabel(status: string | undefined, tone: SubagentTone): string {
+  switch (status) {
+    case "pending": return "等待";
+    case "paused": return "已暂停";
+    case "cancelled": return "已取消";
+    case "waiting_permission": return "等待权限";
+    case "creating": return "创建中";
+    case "planning": return "规划中";
+    case "queued": return "排队中";
+    default:
+      return tone === "running" ? "运行中" : tone === "success" ? "已完成" : tone === "failed" ? "失败" : "已派出";
+  }
+}
+
+/** 名字取派发时的 agent 名，其次描述，最后回退「子代理」 */
+export function subagentDisplayName(input: SubagentCardInput): string {
+  return (
+    cardText(input.agent) ||
+    cardText(input.input?.subagent_type) ||
+    cardText(input.input?.agent) ||
+    cardText(input.description) ||
+    cardText(input.input?.description) ||
+    SUBAGENT_FALLBACK_NAME
+  );
+}
+
+export function describeSubagentCard(input: SubagentCardInput): SubagentCard {
+  const name = subagentDisplayName(input);
+  const tone = subagentTone(input.status);
+  const startedAt = cardNumber(input.time?.start);
+  const endedAt = cardNumber(input.time?.end);
+  return {
+    title: `委派给 ${name}`,
+    name,
+    detail:
+      cardText(input.description) ||
+      cardText(input.input?.description) ||
+      cardText(input.prompt) ||
+      cardText(input.output),
+    tone,
+    statusLabel: subagentStatusLabel(input.status, tone),
+    steps: cardNumber(input.metadata?.steps, input.metadata?.stepCount, input.input?.steps),
+    startedAt,
+    elapsedMs: startedAt !== undefined && endedAt !== undefined ? Math.max(0, endedAt - startedAt) : undefined,
+  };
+}
+
 export interface MetricsSnapshot {
   requests: number;
   errors: number;
