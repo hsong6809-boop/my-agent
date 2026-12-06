@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { ConfirmDialog } from "../ConfirmDialog";
 import {
   AlertCircle,
   Check,
@@ -186,6 +187,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
   const cameraRef = useRef(camera);
   const connectionRef = useRef<Connection | null>(null);
   const connectionKindRef = useRef(connectionKind);
+  const [pendingDeleteNode, setPendingDeleteNode] = useState<ChainNode | null>(null);
   const draftRef = useRef(draft);
   const gestureRef = useRef<Gesture | null>(null);
   const suppressClickRef = useRef(false);
@@ -421,7 +423,10 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
   };
 
   const deleteNode = (node: ChainNode) => {
-    if (!window.confirm(`删除节点“${node.name}”？与它相连的分支也会移除，固定版本不受影响。`)) return;
+    setPendingDeleteNode(node);
+    };
+
+    const performDeleteNode = (node: ChainNode) => {
     const definition = draftRef.current.definition;
     const next = withDependencies(
       { ...definition, nodes: definition.nodes.filter((item) => item.id !== node.id) },
@@ -634,7 +639,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
           type="button"
           onClick={() => setPaletteOpen((open) => !open)}
           aria-expanded={paletteOpen}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[11.5px] font-medium hover:border-brand/40 hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-caption font-medium hover:border-brand/40 hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         >
           <Plus className="size-3.5" />添加节点
         </button>
@@ -644,7 +649,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
             type="button"
             aria-pressed={view === "graph"}
             onClick={() => onViewChange("graph")}
-            className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-[10.5px] focus-visible:outline-2 focus-visible:outline-brand", view === "graph" ? "bg-accent font-medium text-foreground" : "text-muted-foreground")}
+            className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-meta focus-visible:outline-2 focus-visible:outline-brand", view === "graph" ? "bg-accent font-medium text-foreground" : "text-muted-foreground")}
           >
             <Workflow className="size-3" />画布
           </button>
@@ -652,7 +657,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
             type="button"
             aria-pressed={view === "list"}
             onClick={() => onViewChange("list")}
-            className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-[10.5px] focus-visible:outline-2 focus-visible:outline-brand", view === "list" ? "bg-accent font-medium text-foreground" : "text-muted-foreground")}
+            className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-meta focus-visible:outline-2 focus-visible:outline-brand", view === "list" ? "bg-accent font-medium text-foreground" : "text-muted-foreground")}
           >
             <List className="size-3" />列表
           </button>
@@ -681,7 +686,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
             <button type="button" onClick={() => zoomBy(1 / 1.15)} aria-label="缩小画布" className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand">
               <Minus className="size-3.5" />
             </button>
-            <span aria-live="polite" className="w-10 text-center font-mono text-[10px] text-muted-foreground">{Math.round(camera.scale * 100)}%</span>
+            <span aria-live="polite" className="w-10 text-center font-mono text-meta text-muted-foreground">{Math.round(camera.scale * 100)}%</span>
             <button type="button" onClick={() => zoomBy(1.15)} aria-label="放大画布" className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand">
               <Plus className="size-3.5" />
             </button>
@@ -693,7 +698,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
       </header>
 
       {(actionError || validationErrors.length > 0) && (
-        <div role="alert" className="flex shrink-0 items-start gap-2 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-[11px] text-destructive">
+        <div role="alert" className="flex shrink-0 items-start gap-2 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-caption text-destructive">
           <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0 flex-1">
             <p>{actionError ?? validationErrors[0]?.message}</p>
@@ -715,9 +720,9 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {nodes.length === 0 ? (
             <div className="flex h-full min-h-48 flex-col items-center justify-center text-center">
-              <Workflow className="mb-3 size-8 text-muted-foreground/50" />
-              <p className="text-[13px] font-medium">还没有节点</p>
-              <p className="mt-1 text-[11.5px] text-muted-foreground">从节点面板添加第一类执行器。</p>
+              <Workflow className="mb-3 size-8 text-muted-2" />
+              <p className="text-body font-medium">还没有节点</p>
+              <p className="mt-1 text-caption text-muted-foreground">从节点面板添加第一类执行器。</p>
             </div>
           ) : (
             <ul aria-label="链路节点列表" className="space-y-2">
@@ -737,12 +742,12 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
                       <ChainNodeIcon type={node.type} />
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-[12.5px] font-medium">{node.name}</span>
-                          <span className="text-[10.5px] text-muted-foreground">{CHAIN_NODE_LABELS[node.type]}</span>
-                          {errorCount > 0 && <span className="inline-flex items-center gap-1 text-[10px] text-destructive"><AlertCircle className="size-3" />{errorCount} 项错误</span>}
+                          <span className="text-body font-medium">{node.name}</span>
+                          <span className="text-meta text-muted-foreground">{CHAIN_NODE_LABELS[node.type]}</span>
+                          {errorCount > 0 && <span className="inline-flex items-center gap-1 text-meta text-destructive"><AlertCircle className="size-3" />{errorCount} 项错误</span>}
                         </span>
-                        <span className="mt-1 block truncate text-[11px] text-muted-foreground">{nodeSummary(node)}</span>
-                        <span className="mt-1.5 block text-[10.5px] text-muted-foreground">
+                        <span className="mt-1 block truncate text-caption text-muted-foreground">{nodeSummary(node)}</span>
+                        <span className="mt-1.5 block text-meta text-muted-foreground">
                           依赖 {node.dependsOn.length} 个节点 · 超时 {Math.round(node.timeout / 1000)} 秒
                         </span>
                       </span>
@@ -817,7 +822,7 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
                       stroke="var(--background)"
                       strokeWidth="5"
                       paintOrder="stroke"
-                      className="pointer-events-none text-[10px]"
+                      className="pointer-events-none text-meta"
                     >
                       {edgeLabel(edge)}
                     </text>
@@ -890,11 +895,11 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <ChainNodeIcon type={node.type} />
-                      <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">{node.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-body font-semibold">{node.name}</span>
                       {errorCount > 0 ? <AlertCircle className="size-3.5 shrink-0 text-destructive" /> : changed ? <Check className="size-3.5 shrink-0 text-brand" /> : null}
                     </span>
-                    <span className="mt-2 truncate text-[10.5px] text-muted-foreground">{nodeSummary(node)}</span>
-                    <span className="mt-auto flex items-center gap-1.5 text-[9.5px] text-muted-foreground">
+                    <span className="mt-2 truncate text-meta text-muted-foreground">{nodeSummary(node)}</span>
+                    <span className="mt-auto flex items-center gap-1.5 text-meta text-muted-foreground">
                       <GitBranch className="size-3" />
                       {node.dependsOn.length > 0 ? `${node.dependsOn.length} 个依赖` : "起始节点"}
                     </span>
@@ -935,24 +940,24 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
 
           {nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <MousePointer2 className="mb-3 size-8 text-muted-foreground/50" />
-              <p className="text-[13px] font-medium">从第一个节点开始</p>
-              <p className="mt-1 text-[11.5px] text-muted-foreground">从节点面板选择合适的执行器。</p>
-              <button type="button" onClick={() => setPaletteOpen(true)} className="pointer-events-auto mt-3 rounded-md bg-primary px-3 py-1.5 text-[11.5px] text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+              <MousePointer2 className="mb-3 size-8 text-muted-2" />
+              <p className="text-body font-medium">从第一个节点开始</p>
+              <p className="mt-1 text-caption text-muted-foreground">从节点面板选择合适的执行器。</p>
+              <button type="button" onClick={() => setPaletteOpen(true)} className="pointer-events-auto mt-3 rounded-md bg-primary px-3 py-1.5 text-caption text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
                 添加节点
               </button>
             </div>
           )}
 
           {connection && (
-            <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border border-brand/30 bg-card px-3 py-1.5 text-[10.5px] shadow-sm">
+            <div role="status" className="pointer-events-none absolute top-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border border-brand/30 bg-card px-3 py-1.5 text-meta shadow-sm">
               <span>点击目标节点完成{connectionKind === "loop" ? " Loop" : connectionKind === "condition" ? "条件" : "依赖"}连接</span>
               <span className="text-muted-foreground">Esc 取消</span>
             </div>
           )}
 
           <div className="absolute right-3 bottom-3 w-[168px] overflow-hidden rounded-md border border-border bg-card/95">
-            <div className="flex items-center justify-between border-b border-border px-2 py-1 text-[9.5px] text-muted-foreground">
+            <div className="flex items-center justify-between border-b border-border px-2 py-1 text-meta text-muted-foreground">
               <span>小地图</span><Focus className="size-3" />
             </div>
             <button
@@ -975,12 +980,12 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
           {selectedEdge && (
             <section aria-label="编辑依赖边" className="absolute bottom-3 left-3 z-20 w-[304px] max-w-[calc(100%-210px)] rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-[12px] font-semibold">编辑连接</h3>
+                <h3 className="text-caption font-semibold">编辑连接</h3>
                 <button type="button" onClick={() => setSelectedEdgeId(null)} aria-label="关闭连接编辑" className="rounded p-1 text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-brand"><X className="size-3.5" /></button>
               </div>
-              <label className="block text-[10.5px] text-muted-foreground">
+              <label className="block text-meta text-muted-foreground">
                 边类型
-                <select value={selectedEdge.kind} onChange={(event) => changeEdgeKind(event.target.value as ChainEdgeKind)} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-[11.5px] text-foreground outline-none focus:border-brand/60">
+                <select value={selectedEdge.kind} onChange={(event) => changeEdgeKind(event.target.value as ChainEdgeKind)} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-caption text-foreground outline-none focus:border-brand/60">
                   <option value="depends">Depends · 普通依赖</option>
                   <option value="condition">Condition · 条件分支</option>
                   <option value="loop">Loop · 受控循环</option>
@@ -988,50 +993,50 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
               </label>
               {selectedEdge.kind !== "depends" && (
                 <div className="mt-2 grid grid-cols-[1fr_92px] gap-2">
-                  <label className="block text-[10.5px] text-muted-foreground">
+                  <label className="block text-meta text-muted-foreground">
                     条件字段
-                    <input value={selectedEdge.condition?.field ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { condition: { ...(selectedEdge.condition ?? { op: "truthy" }), field: event.target.value } })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-brand/60" />
+                    <input value={selectedEdge.condition?.field ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { condition: { ...(selectedEdge.condition ?? { op: "truthy" }), field: event.target.value } })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-caption text-foreground outline-none focus:border-brand/60" />
                   </label>
-                  <label className="block text-[10.5px] text-muted-foreground">
+                  <label className="block text-meta text-muted-foreground">
                     运算符
-                    <select value={selectedEdge.condition?.op ?? "truthy"} onChange={(event) => updateEdge(selectedEdge.id, { condition: { ...(selectedEdge.condition ?? { field: "" }), op: event.target.value as ChainCondition["op"] } })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-1.5 text-[11px] text-foreground outline-none focus:border-brand/60">
+                    <select value={selectedEdge.condition?.op ?? "truthy"} onChange={(event) => updateEdge(selectedEdge.id, { condition: { ...(selectedEdge.condition ?? { field: "" }), op: event.target.value as ChainCondition["op"] } })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-1.5 text-caption text-foreground outline-none focus:border-brand/60">
                       {["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "exists", "truthy"].map((op) => <option key={op} value={op}>{op}</option>)}
                     </select>
                   </label>
                 </div>
               )}
               {selectedEdge.kind !== "depends" && selectedEdge.condition?.op !== "truthy" && selectedEdge.condition?.op !== "exists" && (
-                <label className="mt-2 block text-[10.5px] text-muted-foreground">
+                <label className="mt-2 block text-meta text-muted-foreground">
                   条件值（JSON）
                   <input defaultValue={JSON.stringify(selectedEdge.condition?.value) ?? ""} key={`${selectedEdge.id}-${JSON.stringify(selectedEdge.condition?.value)}`} onBlur={(event) => {
                     try { updateEdge(selectedEdge.id, { condition: { ...selectedEdge.condition!, value: JSON.parse(event.target.value) } }); }
                     catch { setActionError("条件值必须是有效 JSON。"); }
-                  }} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-brand/60" />
+                  }} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-caption text-foreground outline-none focus:border-brand/60" />
                 </label>
               )}
               {selectedEdge.kind === "loop" && (
-                <label className="mt-2 block text-[10.5px] text-muted-foreground">
+                <label className="mt-2 block text-meta text-muted-foreground">
                   最大迭代次数
-                  <input type="number" min={1} value={selectedEdge.maxIterations ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { maxIterations: event.target.value === "" ? 0 : Number(event.target.value) })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-[11.5px] text-foreground outline-none focus:border-brand/60" />
+                  <input type="number" min={1} value={selectedEdge.maxIterations ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { maxIterations: event.target.value === "" ? 0 : Number(event.target.value) })} className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-caption text-foreground outline-none focus:border-brand/60" />
                 </label>
               )}
               <div className="mt-3 flex items-center justify-between border-t border-border pt-2">
-                <span className="text-[9.5px] text-muted-foreground">保存后自动校验拓扑</span>
-                <button type="button" onClick={deleteEdge} className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px] text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-brand"><Trash2 className="size-3" />删除连接</button>
+                <span className="text-meta text-muted-foreground">保存后自动校验拓扑</span>
+                <button type="button" onClick={deleteEdge} className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-meta text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-brand"><Trash2 className="size-3" />删除连接</button>
               </div>
             </section>
           )}
         </div>
       )}
 
-      <div className="flex h-8 shrink-0 items-center gap-2 border-t border-border bg-card px-3 text-[10px] text-muted-foreground">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-t border-border bg-card px-3 text-meta text-muted-foreground">
         <span>{draft.definition.nodes.length} 个节点</span>
         <span>·</span>
         <span>{draft.definition.edges.length} 条连接</span>
         <span className="flex-1" />
         <label className="flex items-center gap-1.5">
           新连接
-          <select value={connectionKind} onChange={(event) => setConnectionKind(event.target.value as ChainEdgeKind)} aria-label="新连接类型" className="h-6 rounded border border-input bg-background px-1 text-[10px] outline-none focus:border-brand/60">
+          <select value={connectionKind} onChange={(event) => setConnectionKind(event.target.value as ChainEdgeKind)} aria-label="新连接类型" className="h-6 rounded border border-input bg-background px-1 text-meta outline-none focus:border-brand/60">
             <option value="depends">Depends</option>
             <option value="condition">Condition</option>
             <option value="loop">Loop</option>
@@ -1044,6 +1049,19 @@ export function ChainCanvas({ draft, view, onViewChange }: ChainCanvasProps) {
           <NodePalette draft={draft} onClose={() => setPaletteOpen(false)} onAdded={() => setPaletteOpen(false)} />
         </div>
       )}
+      <ConfirmDialog
+        open={pendingDeleteNode !== null}
+        title={`删除节点“${pendingDeleteNode?.name ?? ""}”？`}
+        description="与它相连的分支也会一并移除，固定版本不受影响。"
+        confirmLabel="删除节点"
+        tone="danger"
+        onCancel={() => setPendingDeleteNode(null)}
+        onConfirm={() => {
+          const target = pendingDeleteNode;
+          setPendingDeleteNode(null);
+          if (target) performDeleteNode(target);
+        }}
+      />
     </section>
   );
 }

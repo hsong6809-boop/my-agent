@@ -212,7 +212,7 @@ export function BrowserPanel() {
               placeholder="输入网址后回车"
               aria-label="地址栏"
               spellCheck={false}
-              className="w-full rounded-md border border-border bg-background py-1 pr-6 pl-7 font-mono text-[11.5px] outline-none focus:border-brand/45"
+              className="w-full rounded-md border border-border bg-background py-1 pr-6 pl-7 font-mono text-caption outline-none focus:border-brand/45"
             />
             {loading && (
               <Loader2 className="absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
@@ -232,7 +232,7 @@ export function BrowserPanel() {
       </div>
 
       {error && (
-        <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-1.5 text-[11.5px] text-destructive">
+        <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-1.5 text-caption text-destructive">
           {error}
         </div>
       )}
@@ -250,9 +250,9 @@ export function BrowserPanel() {
         ) : null}
         {!url && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-background px-6 text-center">
-            <Globe className="size-6 text-muted-foreground/50" />
-            <p className="text-[12.5px] text-muted-foreground">在上方输入网址开始浏览</p>
-            <p className="text-[11px] text-muted-foreground/70">
+            <Globe className="size-6 text-muted-2" />
+            <p className="text-body text-muted-foreground">在上方输入网址开始浏览</p>
+            <p className="text-caption text-muted-2">
               会话里的链接点击后会直接出现在这里
             </p>
           </div>

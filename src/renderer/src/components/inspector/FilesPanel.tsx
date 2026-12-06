@@ -130,8 +130,8 @@ export function FilesPanel() {
             <ArrowLeft className="size-3.5" />
           </button>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12.5px] font-medium">{preview?.name ?? activeFile}</div>
-            <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+            <div className="truncate text-body font-medium">{preview?.name ?? activeFile}</div>
+            <div className="truncate font-mono text-meta text-muted-foreground">
               {preview?.dir || "项目根目录"}
               {preview ? ` · ${formatSize(preview.size)}` : ""}
             </div>
@@ -156,19 +156,19 @@ export function FilesPanel() {
         </div>
 
         {previewError && (
-          <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+          <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-caption text-destructive">
             {previewError}
           </div>
         )}
         {externalError && (
-          <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+          <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-caption text-destructive">
             系统打开失败：{externalError}
           </div>
         )}
         {preview ? (
           <FilePreview file={preview} />
         ) : (
-          <div className="flex flex-1 items-center justify-center px-4 text-center text-[12.5px] text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center px-4 text-center text-body text-muted-foreground">
             {previewLoading ? "正在加载预览…" : "没有可显示的内容"}
           </div>
         )}
@@ -186,7 +186,7 @@ export function FilesPanel() {
             onChange={(event) => setQuery(event.target.value)}
             placeholder="过滤文件名…"
             aria-label="过滤文件"
-            className="w-full rounded-md border border-border bg-background py-1 pr-2 pl-7 text-[12px] outline-none focus:border-brand/45"
+            className="w-full rounded-md border border-border bg-background py-1 pr-2 pl-7 text-caption outline-none focus:border-brand/45"
           />
         </div>
         <button
@@ -200,14 +200,14 @@ export function FilesPanel() {
       </div>
 
       {listError && (
-        <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">
+        <div className="shrink-0 border-b border-destructive/20 bg-destructive/5 px-3 py-2 text-caption text-destructive">
           列表加载失败：{listError}
         </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
         {filtered.length === 0 && !listLoading && (
-          <div className="px-2 py-4 text-center text-[12.5px] text-muted-foreground">
+          <div className="px-2 py-4 text-center text-body text-muted-foreground">
             {files.length === 0 ? "项目内没有可预览的文件" : "没有匹配的文件"}
           </div>
         )}
@@ -222,12 +222,12 @@ export function FilesPanel() {
             >
               <Icon className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[12.5px]">{file.name}</span>
-                <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                <span className="block truncate text-body">{file.name}</span>
+                <span className="block truncate font-mono text-meta text-muted-foreground">
                   {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "项目根目录"}
                 </span>
               </span>
-              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground/70">
+              <span className="shrink-0 font-mono text-meta tabular-nums text-muted-2">
                 {formatSize(file.size)}
               </span>
             </button>

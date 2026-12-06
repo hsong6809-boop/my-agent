@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Streamdown } from "streamdown";
 import {
@@ -10,19 +10,48 @@ import {
   GitBranch,
   MessageSquare,
   Paperclip,
+  Undo2,
 } from "lucide-react";
-import type { Message, Part, ToolPart } from "@/lib/types";
+import type { Message, Part, PatchPart, ToolPart } from "@/lib/types";
 import { describeActivity, formatElapsed, type Activity } from "@/lib/activity";
 import { ToolCard } from "@/components/tools";
 import { useApp } from "@/store/app-store";
 import { useInspector } from "@/store/inspector";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 import { splitAssistantParts } from "@/lib/message-fold";
 import { foldMessages, summarizeProcessParts, type MessageRow } from "@/lib/message-fold";
 
 function Chevron({ open, className }: { open: boolean; className?: string }) {
   const Icon = open ? ChevronDown : ChevronRight;
   return <Icon className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
+}
+
+export interface RollbackSummary {
+  /** 从这条消息算起（含）到末尾会被一起回滚的消息条数 */
+  messages: number;
+  /** 这些消息里的改动快照涉及的文件数（去重） */
+  files: number;
+}
+
+/**
+ * 「撤销到此处」的真实后果：确认文案要写清回滚几条消息、几个文件，
+ * 而不是让用户点下去才知道动了什么。从尾部往前扫一遍，逐个记下当时的计数。
+ */
+export function rollbackSummaries(messages: Message[]): Map<string, RollbackSummary> {
+  const summaries = new Map<string, RollbackSummary>();
+  const files = new Set<string>();
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    for (const part of messages[index].parts) {
+      if (part.type !== "patch") continue;
+      for (const file of (part as PatchPart).files ?? []) files.add(file);
+    }
+    summaries.set(messages[index].info.id, {
+      messages: messages.length - index,
+      files: files.size,
+    });
+  }
+  return summaries;
 }
 
 /**
@@ -70,14 +99,14 @@ function ReasoningPartView({
       <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/90" />
       <button
         onClick={() => setManual(!open)}
-        className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
+        className="flex items-center gap-1.5 text-body text-muted-foreground transition-colors hover:text-foreground"
       >
         <Chevron open={open} className="size-3" />
         <span className="font-medium">思考</span>
-        {!open && <span className="text-muted-foreground/60">· 已折叠</span>}
+        {!open && <span className="text-muted-2">· 已折叠</span>}
       </button>
       {open && (
-        <div className="mt-1.5 whitespace-pre-wrap text-[12.5px] leading-[1.75] text-muted-foreground">
+        <div className="mt-1.5 whitespace-pre-wrap text-body leading-[1.75] text-muted-foreground">
           {text}
         </div>
       )}
@@ -90,11 +119,11 @@ function FilePartView({ part }: { part: Part & { url?: string; filename?: string
   const isImage = part.mime?.startsWith("image/") && part.url;
   return (
     <div className="overflow-hidden rounded-xl border border-border/60 bg-muted/25">
-      <div className="flex items-center gap-2 px-2.5 py-1.5 text-[12.5px]">
+      <div className="flex items-center gap-2 px-2.5 py-1.5 text-body">
         <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono">{part.filename ?? "附件"}</span>
         {part.mime && (
-          <span className="shrink-0 text-[11px] text-muted-foreground">{part.mime}</span>
+          <span className="shrink-0 text-caption text-muted-foreground">{part.mime}</span>
         )}
       </div>
       {isImage && (
@@ -115,17 +144,17 @@ function SubtaskPartView({ part }: { part: Part & { agent?: string; description?
     <div className="overflow-hidden rounded-xl border border-border/60 bg-muted/25">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-accent/60"
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-body transition-colors hover:bg-accent/60"
       >
         <Chevron open={open} />
         <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-mono font-medium">子会话</span>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
           {part.description ?? part.agent ?? ""}
         </span>
       </button>
       {open && part.prompt && (
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-border bg-muted/40 px-2.5 py-2 font-mono text-[12px] leading-relaxed">
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-border bg-muted/40 px-2.5 py-2 font-mono text-caption leading-relaxed">
           {part.prompt}
         </pre>
       )}
@@ -136,7 +165,7 @@ function SubtaskPartView({ part }: { part: Part & { agent?: string; description?
 /** agent 切换标记 */
 function AgentPartView({ part }: { part: Part & { name?: string } }) {
   return (
-    <div className="text-[12px] text-muted-foreground">
+    <div className="text-caption text-muted-foreground">
       切换到 agent <span className="font-mono">{part.name ?? "?"}</span>
     </div>
   );
@@ -146,7 +175,7 @@ function PatchPartView({ part }: { part: Part & { files?: string[] } }) {
   const count = part.files?.length ?? 0;
   if (!count) return null;
   return (
-    <div className="text-[12px] text-muted-foreground">
+    <div className="text-caption text-muted-foreground">
       改动快照：<span className="font-mono">{part.files!.join(", ")}</span>
     </div>
   );
@@ -186,12 +215,12 @@ function ProcessGroup({ parts }: { parts: Part[] }) {
       <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/70" />
       <button
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground"
+        className="flex items-center gap-1.5 text-body text-muted-foreground transition-colors hover:text-foreground"
       >
         <Chevron open={open} className="size-3" />
         <span className="font-medium">过程</span>
-        <span className="text-muted-foreground/70">· {summary}</span>
-        {!open && <span className="text-muted-foreground/60">· 已折叠</span>}
+        <span className="text-muted-2">· {summary}</span>
+        {!open && <span className="text-muted-2">· 已折叠</span>}
       </button>
       {open && (
         <div className="mt-2 flex flex-col gap-2.5">
@@ -217,7 +246,7 @@ function CopyButton({ text }: { text: string }) {
           /* 剪贴板不可用时静默 */
         }
       }}
-      className="rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      className="rounded px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       {done ? "已复制" : "复制"}
     </button>
@@ -229,6 +258,9 @@ const MessageItem = memo(function MessageItem({
   streaming,
   processParts,
   visibleParts,
+  rollbackCount = 0,
+  rollbackFiles = 0,
+  onReverted,
 }: {
   message: Message;
   streaming: boolean;
@@ -236,6 +268,12 @@ const MessageItem = memo(function MessageItem({
   processParts?: Part[];
   /** 跨消息折叠时，本条消息里需要显示的回答 parts */
   visibleParts?: Part[];
+  /** 回滚到这条会连带撤销的消息条数（含本条） */
+  rollbackCount?: number;
+  /** 这次回滚会撤销的文件改动数 */
+  rollbackFiles?: number;
+  /** 回滚成功后通知列表层弹「已回滚 · 撤销」 */
+  onReverted?: () => void;
 }) {
   const { info } = message;
   const parts = visibleParts ?? message.parts;
@@ -252,12 +290,52 @@ const MessageItem = memo(function MessageItem({
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(plainText);
+  const [confirmingRevert, setConfirmingRevert] = useState(false);
+  const editRef = useRef<HTMLTextAreaElement | null>(null);
   // 本轮结束后把过程合并成一个折叠块；流式期间保持展开
   const fold = processParts
     ? { processParts, visibleParts: parts, folding: true }
     : !isUser && !streaming
       ? splitAssistantParts(parts)
       : null;
+
+  // 内联编辑接管 Esc：否则 Esc 会落到底层的「中断任务」，编辑没取消反而把任务掐了
+  useEffect(() => {
+    if (!editing) return;
+    const release = pushEscapeHandler(() => {
+      setEditing(false);
+      return true;
+    });
+    const el = editRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    return release;
+  }, [editing]);
+
+  // 确认条也是浮层：Esc 只收起确认条，不回滚也不中断任务
+  useEffect(() => {
+    if (!confirmingRevert) return;
+    return pushEscapeHandler(() => {
+      setConfirmingRevert(false);
+      return true;
+    });
+  }, [confirmingRevert]);
+
+  const submitEdit = () => {
+    if (sending || !draft.trim()) return;
+    setEditing(false);
+    void editAndResend(info.id, draft);
+  };
+
+  const runRevert = () => {
+    setConfirmingRevert(false);
+    void (async () => {
+      await revertTo(info.id);
+      onReverted?.();
+    })();
+  };
 
   return (
     <div id={`msg-${info.id}`} className="group flex gap-3">
@@ -277,10 +355,10 @@ const MessageItem = memo(function MessageItem({
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-2 py-4">
-        <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        <div className="flex items-center gap-2 text-caption text-muted-foreground">
           <span
             className={cn(
-              "text-[12.5px] font-semibold tracking-tight",
+              "text-body font-semibold tracking-tight",
               isUser ? "text-brand" : "text-foreground",
             )}
           >
@@ -305,14 +383,14 @@ const MessageItem = memo(function MessageItem({
                   setDraft(plainText);
                   setEditing(true);
                 }}
-                className="rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+                className="rounded px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 编辑
               </button>
               <button
                 disabled={sending}
                 onClick={() => void send(plainText)}
-                className="rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+                className="rounded px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 重发
               </button>
@@ -321,9 +399,10 @@ const MessageItem = memo(function MessageItem({
           {!isUser && (
             <button
               disabled={sending}
-              onClick={() => void revertTo(info.id)}
-              title="回滚到这条之前，撤销之后的改动"
-              className="rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              onClick={() => setConfirmingRevert((value) => !value)}
+              aria-expanded={confirmingRevert}
+              title="回滚到这条之前，撤销之后的改动（会先确认）"
+              className="rounded px-1.5 py-0.5 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             >
               撤销到此处
             </button>
@@ -334,25 +413,33 @@ const MessageItem = memo(function MessageItem({
       {editing ? (
         <div className="rounded-lg border border-ring/50 bg-background p-2">
           <textarea
+            ref={editRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                submitEdit();
+              }
+            }}
             rows={3}
-            className="w-full resize-none bg-transparent text-[14px] leading-relaxed outline-none"
+            aria-label="编辑这条消息"
+            className="w-full resize-none bg-transparent text-title leading-relaxed outline-none"
           />
-          <div className="mt-1 flex justify-end gap-2">
+          <div className="mt-1 flex items-center justify-end gap-2">
+            <span className="mr-auto text-meta text-muted-foreground">
+              Esc 取消 · Ctrl/⌘ + Enter 发送
+            </span>
             <button
               onClick={() => setEditing(false)}
-              className="rounded-md border border-border px-2 py-0.5 text-[12.5px] transition-colors hover:bg-accent"
+              className="rounded-md border border-border px-2 py-0.5 text-body transition-colors hover:bg-accent"
             >
               取消
             </button>
             <button
               disabled={sending || !draft.trim()}
-              onClick={() => {
-                setEditing(false);
-                void editAndResend(info.id, draft);
-              }}
-              className="rounded-md bg-primary px-2.5 py-0.5 text-[12.5px] text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+              onClick={submitEdit}
+              className="rounded-md bg-primary px-2.5 py-0.5 text-body text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               回滚并重发
             </button>
@@ -379,12 +466,44 @@ const MessageItem = memo(function MessageItem({
             <PartView key={part.id} part={part} streaming={streaming} />
           ))
         )}
-        {parts.length === 0 && <div className="text-[13px] text-muted-foreground">…</div>}
+        {parts.length === 0 && <div className="text-body text-muted-foreground">…</div>}
+        </div>
+      )}
+
+      {confirmingRevert && (
+        <div
+          role="group"
+          aria-label="确认撤销到此处"
+          className="flex flex-wrap items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5"
+        >
+          <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          <p className="min-w-0 flex-1 text-caption text-foreground">
+            将回滚 {rollbackCount > 0 ? rollbackCount : 1} 条消息
+            {rollbackFiles > 0 ? `、${rollbackFiles} 个文件改动` : "（不涉及文件改动）"}
+            ；执行后 8 秒内可撤销。
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setConfirmingRevert(false)}
+              className="rounded-md border border-border bg-background px-2 py-0.5 text-caption transition-colors hover:bg-accent"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={sending}
+              onClick={runRevert}
+              className="rounded-md bg-destructive px-2.5 py-0.5 text-caption font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              确认回滚
+            </button>
+          </div>
         </div>
       )}
 
       {info.error != null && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-body text-destructive">
           <div className="flex items-center gap-1.5 font-medium">
             <AlertCircle className="size-3.5 shrink-0" />
             {info.finish === "aborted" ? "本轮已终止" : "本轮调用失败"}
@@ -407,21 +526,39 @@ const MessageItem = memo(function MessageItem({
 });
 
 /** 列表里的一行：单条消息，或一整个已经折叠好的回合 */
-function RowView({ row, streaming }: { row: MessageRow; streaming: boolean }) {
+function RowView({
+  row,
+  streaming,
+  rollbacks,
+  onReverted,
+}: {
+  row: MessageRow;
+  streaming: boolean;
+  rollbacks: Map<string, RollbackSummary>;
+  onReverted: () => void;
+}) {
   if (row.kind === "folded") {
+    const summary = rollbacks.get(row.answer.info.id);
     return (
       <MessageItem
         message={row.answer}
         streaming={false}
         processParts={row.processParts}
         visibleParts={row.answerParts}
+        rollbackCount={summary?.messages}
+        rollbackFiles={summary?.files}
+        onReverted={onReverted}
       />
     );
   }
+  const summary = rollbacks.get(row.message.info.id);
   return (
     <MessageItem
       message={row.message}
       streaming={streaming && row.message.info.role === "assistant"}
+      rollbackCount={summary?.messages}
+      rollbackFiles={summary?.files}
+      onReverted={onReverted}
     />
   );
 }
@@ -453,26 +590,26 @@ function ActivityRow({ activity }: { activity: Activity | null }) {
   const silentSeconds = Math.max(0, (now - lastBeat) / 1000);
 
   return (
-    <div className="flex flex-col gap-1 py-3 pl-9 text-[13px] text-muted-foreground">
+    <div className="flex flex-col gap-1 py-3 pl-9 text-body text-muted-foreground">
       <div className="flex items-baseline gap-1.5">
         <span className="inline-flex translate-y-[-1px] items-center gap-1">
-          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-300ms]", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
-          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-150ms]", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
-          <span className={cn("size-1.5 animate-bounce rounded-full", waiting ? "bg-amber-500" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-300ms]", waiting ? "bg-warning" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+          <span className={cn("size-1.5 animate-bounce rounded-full [animation-delay:-150ms]", waiting ? "bg-warning" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
+          <span className={cn("size-1.5 animate-bounce rounded-full", waiting ? "bg-warning" : stopping ? "bg-destructive/60" : "bg-muted-foreground/50")} />
         </span>
-        <span className={cn(waiting && "text-amber-700 dark:text-amber-300", stopping && "text-destructive/90")}>{label}</span>
-        <span className="font-mono text-[12px] tabular-nums opacity-60">{formatElapsed(stageSeconds)}</span>
+        <span className={cn(waiting && "text-warning dark:text-warning", stopping && "text-destructive/90")}>{label}</span>
+        <span className="font-mono text-caption tabular-nums opacity-60">{formatElapsed(stageSeconds)}</span>
         {turnSeconds - stageSeconds > 15 && (
-          <span className="text-[11.5px] opacity-40">· 本轮 {formatElapsed(turnSeconds)}</span>
+          <span className="text-caption opacity-40">· 本轮 {formatElapsed(turnSeconds)}</span>
         )}
         {silentSeconds > 120 && (
-          <span className="text-[11.5px] text-amber-700/80 dark:text-amber-300/80">
+          <span className="text-caption text-warning dark:text-warning">
             · 已 {formatElapsed(silentSeconds)} 没有引擎输出
           </span>
         )}
       </div>
       {activity.kind === "thinking" && activity.preview && (
-        <div className="max-w-[820px] truncate pl-[18px] text-[12px] leading-relaxed text-muted-foreground/70">
+        <div className="max-w-[820px] truncate pl-[18px] text-caption leading-relaxed text-muted-2">
           {activity.preview}
         </div>
       )}
@@ -509,6 +646,8 @@ const AT_BOTTOM_SLOP = 40;
 /** 用户没动过指针/滚轮时，离底部不到这个距离的偏差只当成行高测量漂移 */
 const DRIFT_TOLERANCE = 160;
 const USER_INTENT_MS = 3000;
+/** 回滚后的撤销窗口：过期就自动收起，不再提供回退 */
+const UNDO_WINDOW_MS = 8000;
 
 export const MessageList = forwardRef<MessageListHandle, MessageListProps>(function MessageList(
   { messages, busy = false, activity = null },
@@ -516,13 +655,17 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
 ) {
   const boxRef = useRef<HTMLDivElement>(null);
   const openBrowser = useInspector((s) => s.openBrowser);
+  const unrevert = useApp((s) => s.unrevert);
   // 吸底是「用户意图」而不是「当前偏移」：程序自己写的 scrollTop 也会触发 scroll，
   // 不能让它把跟随状态误判成「用户往上翻」
   const pinnedRef = useRef(true);
   const programmaticAtRef = useRef(0);
   const userIntentAtRef = useRef(0);
   const prevFirstIdRef = useRef<string | undefined>(undefined);
+  const prevUserIdRef = useRef<string | null>(null);
   const [showJump, setShowJump] = useState(false);
+  const [undoVisible, setUndoVisible] = useState(false);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrollAtRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 只有最后一条助手消息处于“正在生成”状态，其余消息一律走正式 markdown 渲染
@@ -533,6 +676,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
    * 否则只有最后一条能折，前面的思考和工具调用仍然全部展开。
    */
   const rows = useMemo(() => foldMessages(messages, { foldingDisabled: busy }), [messages, busy]);
+  const rollbacks = useMemo(() => rollbackSummaries(messages), [messages]);
 
   const count = rows.length + (busy ? 1 : 0);
 
@@ -561,6 +705,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
   useEffect(
     () => () => {
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
     },
     [],
   );
@@ -632,6 +777,26 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     scrollToEnd();
   };
 
+  /** 回滚成功后开一个 8 秒窗口：这段时间内点「撤销」就调 unrevert 把改动恢复回来 */
+  // 稳定引用：消息行是 memo 的，这个回调每次新建会让所有行跟着重渲染
+  const showUndoToast = useCallback(() => {
+    setUndoVisible(true);
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = setTimeout(() => {
+      undoTimerRef.current = null;
+      setUndoVisible(false);
+    }, UNDO_WINDOW_MS);
+  }, []);
+
+  const runUndo = () => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoVisible(false);
+    void unrevert();
+  };
+
   // 只在用户本来就贴着底部时才跟随新内容，否则让他安静地往上读
   useLayoutEffect(() => {
     const firstId = messages[0]?.info.id;
@@ -647,6 +812,26 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     else setShowJump(true);
     // 依赖只取内容：scrollToEnd 用到的 ref / virtualizer 实例都是稳定的
   }, [messages, busy]);
+
+  // 自己发的消息必须立刻可见：哪怕刚才是上翻读历史的状态，也要强制吸底
+  useLayoutEffect(() => {
+    let lastUserId: string | null = null;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].info.role === "user") {
+        lastUserId = messages[index].info.id;
+        break;
+      }
+    }
+    if (lastUserId === null) return;
+    if (prevUserIdRef.current === lastUserId) return;
+    const firstSeen = prevUserIdRef.current === null;
+    prevUserIdRef.current = lastUserId;
+    // 首帧（含换会话）由上面那个 effect 负责定位，这里只处理「又发了一条」
+    if (firstSeen) return;
+    pinnedRef.current = true;
+    setShowJump(false);
+    scrollToEnd();
+  }, [messages]);
 
   const onScroll = () => {
     const box = boxRef.current;
@@ -708,6 +893,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
     <div className="relative min-h-0 flex-1">
       <div
         ref={boxRef}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions text"
+        aria-label="会话消息"
         onScroll={onScroll}
         onPointerDown={noteIntent}
         onClickCapture={(event) => {
@@ -728,7 +917,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       >
         <div className="mx-auto w-full max-w-[920px]">
           {messages.length === 0 && (
-            <div className="flex h-64 items-center justify-center text-[14px] text-muted-foreground">
+            <div className="flex h-64 items-center justify-center text-title text-muted-foreground">
               输入第一句话开始
             </div>
           )}
@@ -752,6 +941,8 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
                   <RowView
                     row={rows[item.index]}
                     streaming={streaming && item.index === rows.length - 1}
+                    rollbacks={rollbacks}
+                    onReverted={showUndoToast}
                   />
                 ) : (
                   <ActivityRow activity={activity} />
@@ -765,11 +956,29 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
       {showJump && (
         <button
           onClick={scrollToBottom}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background px-3 py-1 text-[12.5px] shadow-sm transition-colors hover:bg-accent"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-background px-3 py-1 text-body shadow-sm transition-colors hover:bg-accent"
         >
           <ArrowDown className="size-3.5" />
           回到底部
         </button>
+      )}
+
+      {undoVisible && (
+        <div
+          role="status"
+          className="absolute right-4 bottom-3 z-[var(--z-toast,70)] flex items-center gap-2 rounded-lg border border-border bg-popover px-3 py-1.5 text-caption text-popover-foreground shadow-lg"
+        >
+          <span>已回滚</span>
+          <span className="text-muted-2">·</span>
+          <button
+            type="button"
+            onClick={runUndo}
+            className="flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 font-medium text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            <Undo2 className="size-3" />
+            撤销
+          </button>
+        </div>
       )}
     </div>
   );

@@ -281,8 +281,8 @@ export default function App() {
     <div className="flex h-full flex-col bg-background text-foreground">
       <header className="relative flex h-[44px] shrink-0 items-center gap-3 border-b border-border pr-[140px] pl-3">
         <span data-window-drag="true" className="flex min-w-0 flex-1 cursor-move select-none items-center gap-3 self-stretch">
-          <span className="shrink-0 text-[13.5px] font-semibold tracking-tight">Lian code</span>
-          <span className="truncate font-mono text-[11.5px] text-muted-foreground">{projectDir}</span>
+          <span className="shrink-0 text-body font-semibold tracking-tight">Lian code</span>
+          <span className="truncate font-mono text-caption text-muted-foreground">{projectDir}</span>
         </span>
         <button
           onClick={() => void pickAndSwitchProject()}
@@ -300,10 +300,6 @@ export default function App() {
         >
           <ThemeIcon className="size-3.5" />
         </button>
-        <span
-          title={connected ? "事件流已连接" : "事件流未连接"}
-          className={cn("size-1.5 shrink-0 rounded-full", connected ? "bg-emerald-500" : "bg-muted-foreground/40")}
-        />
         {/* 右栏开关放在标题栏常驻：面板收起后仍能从同一位置打开 */}
         <button
             onClick={() => setInspectorOpen(!rightInspectorOpen)}
@@ -323,26 +319,27 @@ export default function App() {
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      {/* relative：窄窗时右栏改绝对定位 overlay，锚在这一行而不是整页 */}
+      <div className="relative flex min-h-0 flex-1">
         <ViewRail view={view} onChange={setView} />
         <Sidebar />
 
-        <main className="flex min-w-0 flex-1 flex-col border-r border-border">
+        <main className="flex min-w-0 flex-1 flex-col">
           {!booted ? (
             <StartupPanel />
           ) : (
             <>
               {(bootError || notice) && (
                 <div className={cn(
-                  "flex shrink-0 items-center gap-2 border-b px-4 py-1.5 text-[12.5px]",
+                  "flex shrink-0 items-center gap-2 border-b px-4 py-1.5 text-body",
                   bootError
                     ? "border-destructive/20 bg-destructive/5 text-destructive"
-                    : "border-amber-300/60 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
+                    : "border-warning/60 bg-warning text-warning dark:border-warning/30 dark:bg-warning/10 dark:text-warning",
                 )}>
                   <AlertCircle className="size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 break-words">{bootError ?? notice}</span>
                   {bootError && (
-                    <button onClick={() => void resync()} className="shrink-0 rounded border border-current/20 px-2 py-0.5 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/10">
+                    <button onClick={() => void resync()} className="shrink-0 rounded border border-current/20 px-2 py-0.5 text-caption hover:bg-black/5 dark:hover:bg-white/10">
                       重新连接
                     </button>
                   )}
@@ -350,19 +347,19 @@ export default function App() {
               )}
 
               {actionableError && (
-                <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/20 bg-destructive/5 px-4 py-2 text-[12.5px] text-destructive">
+                <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/20 bg-destructive/5 px-4 py-2 text-body text-destructive">
                   <AlertCircle className="size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 basis-40 break-words">{actionError ?? bootError ?? sessionError}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {(busy || sending) && (
-                      <button disabled={actionPending || Boolean(stoppingAt)} onClick={() => void handleAbort()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                      <button disabled={actionPending || Boolean(stoppingAt)} onClick={() => void handleAbort()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-caption hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
                         <Square className="size-3" />{stoppingAt ? "停止中" : "终止"}
                       </button>
                     )}
-                    <button disabled={actionPending || busy || !model || !sessionId} onClick={() => void handleRetry()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                    <button disabled={actionPending || busy || !model || !sessionId} onClick={() => void handleRetry()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-caption hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
                       <RotateCcw className={cn("size-3", actionPending && "animate-spin")} />重试
                     </button>
-                    <button disabled={actionPending} onClick={() => void handleReminder()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-[11.5px] hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
+                    <button disabled={actionPending} onClick={() => void handleReminder()} className="flex items-center gap-1 rounded border border-current/20 px-2 py-1 text-caption hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10">
                       <Bell className="size-3" />提醒
                     </button>
                     <button onClick={() => { clearError(); setActionError(null); }} aria-label="关闭错误提示" className="rounded p-1 opacity-70 hover:opacity-100">
@@ -372,7 +369,7 @@ export default function App() {
                 </div>
               )}
 
-              <Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center text-[12px] text-muted-foreground">正在加载视图…</div>}>
+              <Suspense fallback={<div role="status" className="flex min-h-0 flex-1 items-center justify-center text-caption text-muted-foreground">正在加载视图…</div>}>
                 {view === "chat" ? (
                   <>
                     <MessageList ref={listRef} messages={messages} busy={busy || sending} activity={activity} />

@@ -385,6 +385,15 @@
   font-size: inherit;
 }
 
+/* 浮层层级表：数字越大越靠上，组件里不再写裸 z-50。
+   顺序 overlay（抽屉/侧栏）< dialog（确认框、预览弹窗）< palette（命令面板）< toast */
+:root {
+  --z-overlay: 50;
+  --z-dialog: 60;
+  --z-palette: 70;
+  --z-toast: 80;
+}
+
 /* 1.2 动效约束（plan §7.4/§8）：只动画 opacity/transform；reduced-motion 下取消循环动画与过渡 */
 @media (prefers-reduced-motion: reduce) {
   *,

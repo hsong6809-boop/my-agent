@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { pushEscapeHandler } from "@/lib/escape-stack";
 import type { Message, SessionDiffEntry, TodoItem } from "@/lib/types";
 
 /** zustand selector 每次都得返回同一引用，现造空数组会触发 #185 死循环 */
@@ -24,8 +25,8 @@ function Row({
 }) {
   return (
     <div className="flex items-baseline gap-3 py-1">
-      <span className="w-20 shrink-0 text-[12px] text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{children}</span>
+      <span className="w-20 shrink-0 text-caption text-muted-foreground">{label}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-caption">{children}</span>
     </div>
   );
 }
@@ -35,6 +36,12 @@ export function EngineStatus({ onClose }: { onClose: () => void }) {
   const connected = useApp((s) => s.engine.connected);
   const sessionId = useApp((s) => s.sessionId);
   const sessionList = useApp((s) => s.sessionList);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  // 父组件用行内箭头传 onClose，identity 每次都变；Esc 与焦点归还只认最新值
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const messages = useApp((s) =>
     s.sessionId ? (s.engine.messages[s.sessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES,
   );
@@ -80,6 +87,21 @@ export function EngineStatus({ onClose }: { onClose: () => void }) {
     });
   }, []);
 
+  // Esc 只关这个浮层；关闭（卸载）后把焦点还给打开它的按钮
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const release = pushEscapeHandler(() => {
+      onCloseRef.current();
+      return true;
+    });
+    const timer = window.setTimeout(() => dialogRef.current?.focus(), 0);
+    return () => {
+      release();
+      window.clearTimeout(timer);
+      if (previous && document.contains(previous)) previous.focus();
+    };
+  }, []);
+
   const exportSession = async () => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -104,14 +126,19 @@ export function EngineStatus({ onClose }: { onClose: () => void }) {
       onMouseDown={onClose}
     >
       <div
-        className="w-[520px] max-w-[92vw] rounded-xl border border-border bg-popover p-4 shadow-2xl"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="引擎状态"
+        tabIndex={-1}
+        className="w-[520px] max-w-[92vw] rounded-xl border border-border bg-popover p-4 shadow-2xl outline-none"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="mb-2 flex items-center">
-          <h2 className="text-[13.5px] font-semibold">引擎状态</h2>
+          <h2 className="text-body font-semibold">引擎状态</h2>
           <button
             onClick={onClose}
-            className="ml-auto rounded px-1.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-accent"
+            className="ml-auto rounded px-1.5 text-body text-muted-foreground transition-colors hover:bg-accent"
           >
             关闭
           </button>
@@ -122,7 +149,7 @@ export function EngineStatus({ onClose }: { onClose: () => void }) {
             <Row label="项目目录">{projectDir}</Row>
             <Row label="引擎端口">{port ?? "—"}</Row>
             <Row label="事件流">
-              <span className={connected ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
+              <span className={connected ? "text-success dark:text-success" : "text-muted-foreground"}>
                 {connected ? "已连接" : "未连接"}
               </span>
             </Row>
@@ -151,15 +178,15 @@ export function EngineStatus({ onClose }: { onClose: () => void }) {
           <button
             onClick={() => void exportSession()}
             disabled={!sessionId}
-            className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent disabled:opacity-40"
+            className="rounded-lg border border-border px-2.5 py-1 text-body transition-colors hover:bg-accent disabled:opacity-40"
           >
             导出当前会话 JSON
           </button>
           {exported && (
             <span
               className={cn(
-                "truncate text-[12px]",
-                exported.startsWith("已保存") ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
+                "truncate text-caption",
+                exported.startsWith("已保存") ? "text-success dark:text-success" : "text-muted-foreground",
               )}
             >
               {exported}

@@ -20,7 +20,7 @@ function relativeTime(ms: number): string {
 
 function Key({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border bg-background px-1 py-0.5 font-sans text-[10px] leading-none text-muted-foreground shadow-sm">
+    <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border bg-background px-1 py-0.5 font-sans text-meta leading-none text-muted-foreground shadow-sm">
       {children}
     </kbd>
   );
@@ -66,6 +66,16 @@ export function ProjectSwitcher() {
     0,
     filtered.findIndex((project) => project.id === selectedId),
   );
+
+  // 先记下打开它的入口按钮：等浮层卸载后焦点要还回去，否则键盘链路断在这里
+  useEffect(() => {
+    if (!open) return;
+    const previous =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (previous && document.contains(previous)) previous.focus();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -141,24 +151,24 @@ export function ProjectSwitcher() {
             }}
             placeholder="搜索项目名称或路径…"
             aria-label="搜索项目"
-            className="min-w-0 flex-1 bg-transparent py-3.5 text-[14px] outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent py-3.5 text-title outline-none placeholder:text-muted-foreground"
           />
           <Key>Esc</Key>
         </div>
 
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {projects.every((p) => p.system === true) ? (
-            <div className="px-3 py-8 text-center text-[13px] text-muted-foreground">
+            <div className="px-3 py-8 text-center text-body text-muted-foreground">
               {EMPTY_PROJECTS_MESSAGE}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[13px] text-muted-foreground">
+            <div className="px-3 py-8 text-center text-body text-muted-foreground">
               没有找到“{query}”
             </div>
           ) : (
             groups.map((group) => (
               <section key={group.label} className="mb-1 last:mb-0">
-                <h2 className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium tracking-wide text-muted-foreground">
+                <h2 className="px-2.5 pb-1 pt-1.5 text-caption font-medium tracking-wide text-muted-foreground">
                   {group.label}
                 </h2>
                 {group.items.map((project) => {
@@ -186,16 +196,16 @@ export function ProjectSwitcher() {
                       >
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-2">
-                            <span className="truncate text-[13px] font-medium">
+                            <span className="truncate text-body font-medium">
                               {project.name}
                             </span>
                             {active && (
-                              <span className="shrink-0 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand dark:bg-brand-soft/60">
+                              <span className="shrink-0 rounded bg-brand-soft px-1.5 py-0.5 text-meta font-medium text-brand dark:bg-brand-soft/60">
                                 当前
                               </span>
                             )}
                             {missing && (
-                              <span className="flex shrink-0 items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                              <span className="flex shrink-0 items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-meta font-medium text-destructive">
                                 <AlertTriangle className="size-3" />
                                 目录不存在
                               </span>
@@ -203,12 +213,12 @@ export function ProjectSwitcher() {
                           </span>
                           <span
                             title={project.path}
-                            className="mt-0.5 block truncate font-mono text-[11.5px] text-muted-foreground"
+                            className="mt-0.5 block truncate font-mono text-caption text-muted-foreground"
                           >
                             {project.path}
                           </span>
                         </span>
-                        <span className="w-[72px] shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">
+                        <span className="w-[72px] shrink-0 text-right text-caption tabular-nums text-muted-foreground">
                           {relativeTime(project.lastOpenedAt)}
                         </span>
                       </button>
@@ -262,12 +272,12 @@ export function ProjectSwitcher() {
           <button
             type="button"
             onClick={() => void pickProjectDir()}
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-foreground transition-colors hover:bg-accent"
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-caption text-foreground transition-colors hover:bg-accent"
           >
             <FolderOpen className="size-3.5 text-muted-foreground" />
             打开目录…
           </button>
-          <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
+          <span className="ml-auto text-caption tabular-nums text-muted-foreground">
             {projects.filter((p) => p.system !== true).length} 个项目
           </span>
         </div>

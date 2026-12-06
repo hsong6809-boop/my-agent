@@ -104,8 +104,8 @@ export function RunTimeline({ run, selectedNodeId, now, onSelectNode, onLocateNo
         const parallel = layer.length > 1;
         return (
           <li key={`${layer.map((node) => node.id).join("-")}-${layerIndex}`} className="relative pl-6 before:absolute before:top-7 before:bottom-[-12px] before:left-[7px] before:border-l before:border-border last:before:hidden">
-            <span aria-hidden="true" className="absolute top-2 left-0 z-10 grid size-4 place-items-center rounded-full border border-border bg-background font-mono text-[8.5px] text-muted-foreground">{layerIndex + 1}</span>
-            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+            <span aria-hidden="true" className="absolute top-2 left-0 z-10 grid size-4 place-items-center rounded-full border border-border bg-background font-mono text-meta text-muted-foreground">{layerIndex + 1}</span>
+            <div className="mb-1.5 flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
               {parallel ? <Split aria-hidden="true" className="size-3 text-brand" /> : <GitBranch aria-hidden="true" className="size-3" />}
               <span>阶段 {layerIndex + 1}</span>
               <span className="font-normal">{parallel ? `· ${layer.length} 个节点并行` : "· 顺序执行"}</span>

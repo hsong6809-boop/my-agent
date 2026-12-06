@@ -177,22 +177,22 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
   const inputId = `${id}-input-summary`;
 
   return (
-    <form onSubmit={handleSubmit} className="mt-3 rounded-md border border-amber-600/40 bg-amber-500/5 p-3" aria-label={title}>
+    <form onSubmit={handleSubmit} className="mt-3 rounded-md border border-warning/40 bg-warning/5 p-3" aria-label={title}>
       <div className="flex items-start gap-2">
         {isPermission
-          ? <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+          ? <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning dark:text-warning" />
           : <ArrowRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />}
         <div className="min-w-0">
-          <h4 className="text-[12px] font-semibold">{title}</h4>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{description}</p>
+          <h4 className="text-caption font-semibold">{title}</h4>
+          <p className="mt-1 text-caption leading-relaxed text-muted-foreground">{description}</p>
         </div>
       </div>
 
       <details className="mt-2 rounded border border-border bg-background/60">
-        <summary className="cursor-pointer px-2 py-1.5 text-[10.5px] font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+        <summary className="cursor-pointer px-2 py-1.5 text-meta font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
           查看输入摘要
         </summary>
-        <pre id={inputId} className="max-h-32 overflow-auto border-t border-border px-2 py-1.5 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-words">
+        <pre id={inputId} className="max-h-32 overflow-auto border-t border-border px-2 py-1.5 font-mono text-meta leading-relaxed whitespace-pre-wrap break-words">
           {summarizeValue(nodeRun.input, 2000)}
         </pre>
       </details>
@@ -204,10 +204,10 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
           const value = values[field.name];
           return (
             <div key={field.name}>
-              <label htmlFor={fieldId} className="block text-[11px] font-medium">
+              <label htmlFor={fieldId} className="block text-caption font-medium">
                 {field.label}{field.required ? <span aria-hidden="true" className="ml-0.5 text-destructive">*</span> : <span className="ml-1 font-normal text-muted-foreground">（可选）</span>}
               </label>
-              {field.description && <p id={descriptionId} className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground">{field.description}</p>}
+              {field.description && <p id={descriptionId} className="mt-0.5 text-meta leading-relaxed text-muted-foreground">{field.description}</p>}
               {field.type === "textarea" ? (
                 <textarea
                   id={fieldId}
@@ -216,7 +216,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
                   value={typeof value === "string" ? value : String(value ?? "")}
                   onChange={(event) => setField(field.name, event.target.value)}
                   rows={3}
-                  className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-[11.5px] outline-none focus:border-brand/60"
+                  className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-caption outline-none focus:border-brand/60"
                 />
               ) : field.type === "select" ? (
                 <select
@@ -225,13 +225,13 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
                   aria-describedby={descriptionId}
                   value={typeof value === "string" ? value : ""}
                   onChange={(event) => setField(field.name, event.target.value)}
-                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-[11.5px] outline-none focus:border-brand/60"
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-caption outline-none focus:border-brand/60"
                 >
                   <option value="">请选择</option>
                   {field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               ) : field.type === "boolean" ? (
-                <label className="mt-1 flex items-center gap-2 text-[11.5px] font-normal">
+                <label className="mt-1 flex items-center gap-2 text-caption font-normal">
                   <input
                     id={fieldId}
                     type="checkbox"
@@ -250,7 +250,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
                   aria-describedby={descriptionId}
                   value={typeof value === "number" || typeof value === "string" ? value : ""}
                   onChange={(event) => setField(field.name, field.type === "number" ? (event.target.value === "" ? "" : Number(event.target.value)) : event.target.value)}
-                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-[11.5px] outline-none focus:border-brand/60"
+                  className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-caption outline-none focus:border-brand/60"
                 />
               )}
             </div>
@@ -258,7 +258,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
         })}
         {!fields.length && !isPermission && (
           <div>
-            <label htmlFor={`${id}-response`} className="block text-[11px] font-medium">回复内容<span aria-hidden="true" className="ml-0.5 text-destructive">*</span></label>
+            <label htmlFor={`${id}-response`} className="block text-caption font-medium">回复内容<span aria-hidden="true" className="ml-0.5 text-destructive">*</span></label>
             <textarea
               id={`${id}-response`}
               required
@@ -266,24 +266,24 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
               value={typeof values.response === "string" ? values.response : ""}
               onChange={(event) => setField("response", event.target.value)}
               placeholder="输入需要传递给下一个节点的内容"
-              className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-[11.5px] outline-none focus:border-brand/60"
+              className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-caption outline-none focus:border-brand/60"
             />
           </div>
         )}
         <div>
-          <label htmlFor={`${id}-comment`} className="block text-[11px] font-medium">补充说明<span className="ml-1 font-normal text-muted-foreground">（可选）</span></label>
+          <label htmlFor={`${id}-comment`} className="block text-caption font-medium">补充说明<span className="ml-1 font-normal text-muted-foreground">（可选）</span></label>
           <textarea
             id={`${id}-comment`}
             rows={2}
             value={comment}
             onChange={(event) => setComment(event.target.value)}
             placeholder={isPermission ? "说明批准或拒绝的理由" : "补充给链路设计者或执行者的信息"}
-            className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-[11.5px] outline-none focus:border-brand/60"
+            className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-caption outline-none focus:border-brand/60"
           />
         </div>
       </fieldset>
 
-      <div className="mt-2 flex items-start gap-1.5 rounded border border-amber-600/30 bg-amber-500/5 px-2 py-1.5 text-[10px] leading-relaxed text-amber-800 dark:text-amber-300">
+      <div className="mt-2 flex items-start gap-1.5 rounded border border-warning/30 bg-warning/5 px-2 py-1.5 text-meta leading-relaxed text-warning dark:text-warning">
         <AlertTriangle aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
         <div>
           <span className="font-medium">权限与风险</span>
@@ -291,7 +291,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
         </div>
       </div>
 
-      {error && <p role="alert" className="mt-2 text-[10.5px] leading-relaxed text-destructive">{error}</p>}
+      {error && <p role="alert" className="mt-2 text-meta leading-relaxed text-destructive">{error}</p>}
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         {isPermission ? (
           <>
@@ -299,7 +299,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
               type="button"
               disabled={fieldsetDisabled}
               onClick={() => void submit("reject")}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-destructive/40 px-3 text-[11px] font-medium text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-destructive/40 px-3 text-caption font-medium text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"
             >
               <X aria-hidden="true" className="size-3.5" />{submitting === "reject" ? "正在拒绝…" : "拒绝"}
             </button>
@@ -308,7 +308,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
               disabled={fieldsetDisabled}
               onClick={() => void submit("approve")}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-[11px] font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50",
+                "inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-caption font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50",
                 submitting === "approve" && "opacity-60",
               )}
             >
@@ -319,7 +319,7 @@ export function HumanResponseForm({ runId, node, nodeRun }: HumanResponseFormPro
           <button
             type="submit"
             disabled={fieldsetDisabled}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-[11px] font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-caption font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"
           >
             <ShieldCheck aria-hidden="true" className="size-3.5" />{submitting === "submit" ? "正在提交…" : "提交并继续"}
           </button>

@@ -18,7 +18,7 @@ import type { ChainVersion } from "@/lib/chain-types";
 import { cn } from "@/lib/utils";
 import { ChainBadge, ChainDialog, ChainEmptyState, ChainNodeIcon, summarizeNodeTypes } from "./chain-ui";
 
-const buttonClass = "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11.5px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45";
+const buttonClass = "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-caption font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45";
 const ghostButtonClass = cn(buttonClass, "border border-border bg-background text-foreground hover:bg-accent");
 const primaryButtonClass = cn(buttonClass, "bg-brand text-brand-foreground hover:bg-brand/90");
 
@@ -68,7 +68,7 @@ function listDifference<T>(before: T[], after: T[], key: (item: T) => string): {
 function VersionDiff({ before, after }: { before: ChainVersion; after: ChainVersion }) {
   if (before.id === after.id) {
     return (
-      <div className="rounded-md border border-dashed border-border px-3 py-5 text-center text-[12px] text-muted-foreground" role="status">
+      <div className="rounded-md border border-dashed border-border px-3 py-5 text-center text-caption text-muted-foreground" role="status">
         <GitCompareArrows aria-hidden="true" className="mx-auto mb-2 size-5" />
         选择两个不同版本以查看定义差异。
       </div>
@@ -98,7 +98,7 @@ function VersionDiff({ before, after }: { before: ChainVersion; after: ChainVers
 
   return (
     <div className="space-y-3" aria-live="polite">
-      <div className="rounded-md border border-border bg-muted/25 px-3 py-2.5 text-[11.5px]">
+      <div className="rounded-md border border-border bg-muted/25 px-3 py-2.5 text-caption">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium text-foreground">
           <span>v{before.versionNo}</span><ArrowRight aria-hidden="true" className="size-3.5 text-muted-foreground" /><span>v{after.versionNo}</span>
           <span className="text-muted-foreground">节点 {addedNodes.length} 新增 · {removedNodes.length} 删除 · {changedNodes.length} 修改</span>
@@ -109,27 +109,27 @@ function VersionDiff({ before, after }: { before: ChainVersion; after: ChainVers
       {(addedNodes.length > 0 || removedNodes.length > 0 || changedNodes.length > 0) && (
         <div className="space-y-1.5">
           {addedNodes.map((node) => (
-            <div key={`added-${node.id}`} className="flex items-center gap-2 text-[11.5px]">
-              <PlusCircle aria-hidden="true" className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+            <div key={`added-${node.id}`} className="flex items-center gap-2 text-caption">
+              <PlusCircle aria-hidden="true" className="size-3.5 text-success dark:text-success" />
               <span className="text-muted-foreground">新增节点</span><ChainNodeIcon type={node.type} /><span className="min-w-0 truncate">{node.name}</span>
             </div>
           ))}
           {removedNodes.map((node) => (
-            <div key={`removed-${node.id}`} className="flex items-center gap-2 text-[11.5px]">
+            <div key={`removed-${node.id}`} className="flex items-center gap-2 text-caption">
               <MinusCircle aria-hidden="true" className="size-3.5 text-destructive" />
               <span className="text-muted-foreground">删除节点</span><ChainNodeIcon type={node.type} /><span className="min-w-0 truncate">{node.name}</span>
             </div>
           ))}
           {changedNodes.map((node) => (
-            <div key={`changed-${node.id}`} className="flex items-center gap-2 text-[11.5px]">
-              <PencilLine aria-hidden="true" className="size-3.5 text-amber-700 dark:text-amber-300" />
+            <div key={`changed-${node.id}`} className="flex items-center gap-2 text-caption">
+              <PencilLine aria-hidden="true" className="size-3.5 text-warning dark:text-warning" />
               <span className="text-muted-foreground">修改节点</span><ChainNodeIcon type={node.type} /><span className="min-w-0 truncate">{node.name}</span>
             </div>
           ))}
         </div>
       )}
 
-      <dl className="grid gap-2 text-[11.5px] sm:grid-cols-2">
+      <dl className="grid gap-2 text-caption sm:grid-cols-2">
         <div className="rounded-md border border-border px-3 py-2"><dt className="text-muted-foreground">连接</dt><dd className="mt-0.5">新增 {edges.added.length} · 删除 {edges.removed.length} · 修改 {changedEdges.length}</dd></div>
         <div className="rounded-md border border-border px-3 py-2"><dt className="text-muted-foreground">测试用例</dt><dd className="mt-0.5">新增 {tests.added.length} · 删除 {tests.removed.length}</dd></div>
         <div className="rounded-md border border-border px-3 py-2"><dt className="text-muted-foreground">输入字段</dt><dd className="mt-0.5">新增 {inputKeys.added.length} · 删除 {inputKeys.removed.length}</dd></div>
@@ -137,7 +137,7 @@ function VersionDiff({ before, after }: { before: ChainVersion; after: ChainVers
       </dl>
 
       {(dependencyChanges.length > 0 || permissionsChanged) && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-600/40 bg-amber-600/5 px-3 py-2 text-[11.5px] text-amber-800 dark:text-amber-300">
+        <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-caption text-warning dark:text-warning">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           <span>{dependencyChanges.length > 0 && `固定依赖变化：${dependencyChanges.join("、")}。`}{permissionsChanged && " 权限配置发生变化。"}</span>
         </div>
@@ -205,7 +205,7 @@ export function VersionPanel({ chainId, onClose }: { chainId: string; onClose: (
       className="max-w-4xl"
     >
       {(error || actionError) && (
-        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[12px] text-destructive" role="alert">
+        <div className="mb-4 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-caption text-destructive" role="alert">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">{actionError ?? error}</span>
           {!actionError && <button type="button" onClick={() => void loadLibrary()} className={ghostButtonClass}>重试</button>}
@@ -222,22 +222,22 @@ export function VersionPanel({ chainId, onClose }: { chainId: string; onClose: (
       ) : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
           <section aria-labelledby="version-history-heading">
-            <h3 id="version-history-heading" className="mb-2 text-[12px] font-semibold">全部版本</h3>
+            <h3 id="version-history-heading" className="mb-2 text-caption font-semibold">全部版本</h3>
             <div className="space-y-2">
               {chainVersions.map((version) => {
                 const isDefault = asset?.defaultVersionId === version.id;
                 return (
                   <article key={version.id} className="rounded-md border border-border bg-background p-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-mono text-[13px] font-semibold">v{version.versionNo}</h4>
+                      <h4 className="font-mono text-body font-semibold">v{version.versionNo}</h4>
                       {isDefault && <ChainBadge tone="brand"><Star aria-hidden="true" className="mr-1 size-3" />默认版本</ChainBadge>}
                       <ChainBadge tone={version.validationReport.valid ? "success" : "warning"}>
                         {version.validationReport.valid ? <CheckCircle2 aria-hidden="true" className="mr-1 size-3" /> : <AlertTriangle aria-hidden="true" className="mr-1 size-3" />}
                         {version.validationReport.valid ? "校验通过" : "存在警告"}
                       </ChainBadge>
                     </div>
-                    <p className="mt-2 truncate text-[11.5px] text-muted-foreground" title={summarizeNodeTypes(version.definition.nodes)}>{summarizeNodeTypes(version.definition.nodes)}</p>
-                    <p className="mt-1 text-[10.5px] text-muted-foreground">固定于 {formatDateTime(version.fixedAt)} · {version.fixedBy || "用户"}</p>
+                    <p className="mt-2 truncate text-caption text-muted-foreground" title={summarizeNodeTypes(version.definition.nodes)}>{summarizeNodeTypes(version.definition.nodes)}</p>
+                    <p className="mt-1 text-meta text-muted-foreground">固定于 {formatDateTime(version.fixedAt)} · {version.fixedBy || "用户"}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -269,23 +269,23 @@ export function VersionPanel({ chainId, onClose }: { chainId: string; onClose: (
           <section aria-labelledby="version-diff-heading">
             <div className="mb-2 flex items-center gap-2">
               <GitCompareArrows aria-hidden="true" className="size-4 text-muted-foreground" />
-              <h3 id="version-diff-heading" className="text-[12px] font-semibold">版本差异摘要</h3>
+              <h3 id="version-diff-heading" className="text-caption font-semibold">版本差异摘要</h3>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-[10.5px] text-muted-foreground">基准版本
-                <select value={before?.id ?? ""} onChange={(event) => setBeforeId(event.target.value)} className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-[11.5px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+              <label className="text-meta text-muted-foreground">基准版本
+                <select value={before?.id ?? ""} onChange={(event) => setBeforeId(event.target.value)} className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-caption text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
                   {chainVersions.map((version) => <option key={version.id} value={version.id}>v{version.versionNo}</option>)}
                 </select>
               </label>
-              <label className="text-[10.5px] text-muted-foreground">对比版本
-                <select value={after?.id ?? ""} onChange={(event) => setAfterId(event.target.value)} className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-[11.5px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+              <label className="text-meta text-muted-foreground">对比版本
+                <select value={after?.id ?? ""} onChange={(event) => setAfterId(event.target.value)} className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-caption text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
                   {chainVersions.map((version) => <option key={version.id} value={version.id}>v{version.versionNo}</option>)}
                 </select>
               </label>
             </div>
             <div className="mt-3">{before && after ? <VersionDiff before={before} after={after} /> : null}</div>
             {after && !after.validationReport.valid && (
-              <div className="mt-3 rounded-md border border-amber-600/40 bg-amber-600/5 px-3 py-2 text-[11.5px] text-amber-800 dark:text-amber-300" role="status">
+              <div className="mt-3 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-caption text-warning dark:text-warning" role="status">
                 <div className="flex items-center gap-1.5 font-medium"><XCircle aria-hidden="true" className="size-3.5" />v{after.versionNo} 有 {after.validationReport.errors.length} 个错误、{after.validationReport.warnings.length} 个警告</div>
                 {after.validationReport.errors.slice(0, 3).map((issue, index) => <p key={`${issue.code}-${index}`} className="mt-1">{issue.message}</p>)}
               </div>

@@ -39,12 +39,12 @@ function activeStatus(status: StartupSnapshot["status"] | undefined): boolean {
 
 /** 阶段状态图标：只做透明度/旋转，reduced-motion 下停掉循环动画 */
 function PhaseIcon({ status }: { status: string }) {
-  if (status === "succeeded") return <Check className="size-3.5 text-emerald-500" />;
+  if (status === "succeeded") return <Check className="size-3.5 text-success" />;
   if (status === "failed") return <X className="size-3.5 text-destructive" />;
-  if (status === "degraded") return <AlertTriangle className="size-3.5 text-amber-500" />;
-  if (status === "skipped") return <SkipForward className="size-3.5 text-muted-foreground/60" />;
+  if (status === "degraded") return <AlertTriangle className="size-3.5 text-warning" />;
+  if (status === "skipped") return <SkipForward className="size-3.5 text-muted-2" />;
   if (status === "running") return <Loader2 className="size-3.5 animate-spin text-brand motion-reduce:animate-none" />;
-  return <CircleDashed className="size-3.5 text-muted-foreground/40" />;
+  return <CircleDashed className="size-3.5 text-muted-2" />;
 }
 
 /**
@@ -122,8 +122,8 @@ export function StartupPanel() {
       <div className="w-full max-w-[440px]">
         <div className="mb-5 flex items-baseline justify-between gap-3">
           <div>
-            <p className="text-[15px] font-semibold tracking-tight">Lian code 正在启动</p>
-            <p className="mt-1 text-[12px] text-muted-foreground">
+            <p className="text-title font-semibold tracking-tight">Lian code 正在启动</p>
+            <p className="mt-1 text-caption text-muted-foreground">
               {failed
                 ? "启动未完成，可查看错误后重试"
                 : snapshot?.status === "succeeded"
@@ -131,7 +131,7 @@ export function StartupPanel() {
                   : "按真实阶段推进，不做模拟进度"}
             </p>
           </div>
-          <div className="shrink-0 text-right text-[11.5px] text-muted-foreground">
+          <div className="shrink-0 text-right text-caption text-muted-foreground">
             {snapshot?.attemptId ? <p>attempt {snapshot.attemptId.slice(0, 8)}</p> : null}
             <p>{snapshot?.startedAt ? `已用 ${seconds}s` : "等待阶段事件"}{deadlineSeconds ? ` / 超时 ${deadlineSeconds}s` : ""}</p>
           </div>
@@ -139,7 +139,7 @@ export function StartupPanel() {
 
         <ol className="space-y-1.5">
           {phases.length === 0 && (
-            <li className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-[12.5px] text-muted-foreground">
+            <li className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-body text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
               等待主进程阶段事件…
             </li>
@@ -151,48 +151,48 @@ export function StartupPanel() {
                 "flex items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 motion-reduce:transition-none",
                 phase.status === "running" && "border-brand/40 bg-brand/5",
                 phase.status === "failed" && "border-destructive/40 bg-destructive/5",
-                phase.status === "degraded" && "border-amber-500/30 bg-amber-500/5",
+                phase.status === "degraded" && "border-warning/30 bg-warning/5",
                 phase.status !== "running" && phase.status !== "failed" && phase.status !== "degraded" && "border-border/60",
               )}
             >
               <span className="mt-0.5 shrink-0"><PhaseIcon status={phase.status} /></span>
               <span className="min-w-0 flex-1">
                 <span className={cn(
-                  "block text-[12.5px]",
-                  phase.status === "pending" && "text-muted-foreground/70",
-                  phase.status === "skipped" && "text-muted-foreground/60 line-through",
+                  "block text-body",
+                  phase.status === "pending" && "text-muted-2",
+                  phase.status === "skipped" && "text-muted-2 line-through",
                 )}>
                   {PHASE_LABEL[phase.phase] ?? phase.phase}
-                  <span className="ml-2 font-mono text-[10px] text-muted-foreground/60">{phase.phase}</span>
+                  <span className="ml-2 font-mono text-meta text-muted-2">{phase.phase}</span>
                 </span>
                 {phase.status === "running" && PHASE_HINT[phase.phase] && (
-                  <span className="mt-0.5 block text-[11px] text-muted-foreground">{PHASE_HINT[phase.phase]}</span>
+                  <span className="mt-0.5 block text-caption text-muted-foreground">{PHASE_HINT[phase.phase]}</span>
                 )}
                 {phase.error && (
-                  <span className="mt-0.5 block text-[11px] text-destructive">{phase.error.message}</span>
+                  <span className="mt-0.5 block text-caption text-destructive">{phase.error.message}</span>
                 )}
               </span>
-              {phase.status === "degraded" && <span className="shrink-0 text-[10.5px] text-amber-600">已降级</span>}
+              {phase.status === "degraded" && <span className="shrink-0 text-meta text-warning">已降级</span>}
             </li>
           ))}
         </ol>
 
         {(failed || error) && error && (
           <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5">
-            <p className="text-[12px] font-medium text-destructive">{error.code}</p>
-            <p className="mt-0.5 break-words text-[12px] text-destructive/90">{error.message}</p>
+            <p className="text-caption font-medium text-destructive">{error.code}</p>
+            <p className="mt-0.5 break-words text-caption text-destructive/90">{error.message}</p>
             <div className="mt-2 flex items-center gap-2">
               <button
                 onClick={() => void retry()}
                 disabled={retrying || running}
-                className="flex items-center gap-1.5 rounded-md border border-destructive/40 px-2.5 py-1 text-[11.5px] text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-md border border-destructive/40 px-2.5 py-1 text-caption text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
               >
                 <RotateCcw className={cn("size-3", retrying && "animate-spin motion-reduce:animate-none")} />
                 {retrying ? "重试中…" : "重试启动"}
               </button>
-              {error.retryable === false && <span className="text-[11px] text-muted-foreground">该错误不可自动恢复，请检查配置</span>}
+              {error.retryable === false && <span className="text-caption text-muted-foreground">该错误不可自动恢复，请检查配置</span>}
             </div>
-            {retryError && <p className="mt-1.5 text-[11px] text-destructive/90">{retryError}</p>}
+            {retryError && <p className="mt-1.5 text-caption text-destructive/90">{retryError}</p>}
           </div>
         )}
       </div>

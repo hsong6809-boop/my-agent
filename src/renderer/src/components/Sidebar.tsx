@@ -66,7 +66,7 @@ function SessionRow({
               setEditing(false);
             }
           }}
-          className="w-full bg-transparent text-[13.5px] outline-none"
+          className="w-full bg-transparent text-body outline-none"
         />
       </div>
     );
@@ -89,13 +89,13 @@ function SessionRow({
       >
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-[13.5px] leading-[1.45]",
+            "min-w-0 flex-1 truncate text-body leading-[1.45]",
             active ? "font-medium text-foreground" : "text-foreground/85",
           )}
         >
           {session.title || "未命名会话"}
         </span>
-        <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">
+        <span className="shrink-0 text-caption text-muted-foreground group-hover:hidden">
           {relativeTime(session.time?.updated)}
         </span>
       </button>
@@ -131,7 +131,7 @@ function SessionList({ sessions, projectId }: { sessions: SessionInfo[]; project
   const sessionId = useApp((s) => s.sessionId);
   if (sessions.length === 0) {
     return (
-      <div className="px-2 py-1.5 text-[12.5px] text-muted-foreground">还没有会话</div>
+      <div className="px-2 py-1.5 text-body text-muted-foreground">还没有会话</div>
     );
   }
   return (
@@ -152,11 +152,11 @@ function SessionList({ sessions, projectId }: { sessions: SessionInfo[]; project
 function SectionLabel({ title, count }: { title: string; count?: number }) {
   return (
     <div className="flex items-baseline justify-between px-2 pt-3 pb-1.5">
-      <span className="text-[12px] font-medium tracking-wide text-muted-foreground">
+      <span className="text-caption font-medium tracking-wide text-muted-foreground">
         {title}
       </span>
       {typeof count === "number" && (
-        <span className="text-[11px] tabular-nums text-muted-foreground/60">{count}</span>
+        <span className="text-caption tabular-nums text-muted-2">{count}</span>
       )}
     </div>
   );
@@ -220,7 +220,7 @@ function ProjectNode({
           />
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-[13.5px] leading-[1.4]",
+              "min-w-0 flex-1 truncate text-body leading-[1.4]",
               active ? "font-semibold text-foreground" : "font-medium text-foreground/90",
             )}
           >
@@ -229,11 +229,11 @@ function ProjectNode({
           {busy && (
             <span
               title="有会话运行中"
-              className="size-1.5 shrink-0 rounded-full bg-blue-500 dark:bg-blue-400"
+              className="size-1.5 shrink-0 rounded-full bg-info dark:bg-info"
             />
           )}
           {missing && (
-            <span className="shrink-0 rounded bg-destructive/10 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive">
+            <span className="shrink-0 rounded bg-destructive/10 px-1.5 py-0.5 text-meta font-medium text-destructive">
               目录不存在
             </span>
           )}
@@ -245,7 +245,7 @@ function ProjectNode({
         >
           <Plus className="size-3.5" />
         </button>
-        <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground/70">
+        <span className="shrink-0 text-caption tabular-nums text-muted-2">
           {sessions.length}
         </span>
       </div>
@@ -361,7 +361,7 @@ export function Sidebar() {
             else newSession();
           }}
           title="在自由会话新建（不属于任何项目）"
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2.5 text-[13.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2.5 text-body font-medium text-primary-foreground transition-opacity hover:opacity-90"
         >
           <Plus className="size-4 shrink-0" />
           <span>新会话</span>
@@ -373,14 +373,14 @@ export function Sidebar() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索项目、会话…"
             aria-label="搜索项目、会话"
-            className="w-full rounded-lg border border-border bg-background py-2 pr-2 pl-8 text-[13px] outline-none placeholder:text-muted-foreground focus:border-brand/45"
+            className="w-full rounded-lg border border-border bg-background py-2 pr-2 pl-8 text-body outline-none placeholder:text-muted-foreground focus:border-brand/45"
           />
         </div>
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
         {nothingVisible && (
-          <div className="px-2 py-3 text-[13px] text-muted-foreground">
+          <div className="px-2 py-3 text-body text-muted-foreground">
             {q ? "没有匹配的项目或会话" : "还没有项目"}
           </div>
         )}
@@ -401,7 +401,7 @@ export function Sidebar() {
             <SectionLabel title="项目会话" count={regularProjects.length} />
             <div className="pl-1">
               {projectNodes.length === 0 && (
-                <div className="px-2 py-1.5 text-[12.5px] text-muted-foreground">
+                <div className="px-2 py-1.5 text-body text-muted-foreground">
                   还没有项目
                 </div>
               )}
@@ -424,7 +424,7 @@ export function Sidebar() {
         <button
           onClick={() => void pickProjectDir()}
           title="添加项目（选择目录）"
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-2 py-2 text-[13px] text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-2 py-2 text-body text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground"
         >
           <Plus className="size-4 shrink-0" />
           <span>添加项目</span>

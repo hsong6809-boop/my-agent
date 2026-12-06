@@ -42,9 +42,9 @@ function splitPath(file: string): { name: string; dir: string } {
 function SectionHeading({ title, meta }: { title: string; meta?: ReactNode }) {
   return (
     <div className="mb-2 flex items-center justify-between gap-2">
-      <h2 className="text-[12px] font-semibold tracking-[0.01em]">{title}</h2>
+      <h2 className="text-caption font-semibold tracking-[0.01em]">{title}</h2>
       {meta ? (
-        <span className="flex items-center gap-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+        <span className="flex items-center gap-1 font-mono text-caption tabular-nums text-muted-foreground">
           {meta}
         </span>
       ) : null}
@@ -61,23 +61,23 @@ function TodoRow({ todo }: { todo: TodoItem }) {
     <div className="flex items-start gap-2 py-[3px]">
       <span className="mt-[2px] grid size-3.5 shrink-0 place-items-center">
         {done ? (
-          <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" strokeWidth={3} />
+          <Check className="size-3.5 text-success dark:text-success" strokeWidth={3} />
         ) : running ? (
-          <CircleDot className="size-3.5 text-blue-600 dark:text-blue-400" strokeWidth={2} />
+          <CircleDot className="size-3.5 text-info dark:text-info" strokeWidth={2} />
         ) : (
           <Circle className="size-3 text-muted-foreground/45" strokeWidth={1.8} />
         )}
       </span>
       <span
         className={cn(
-          "min-w-0 flex-1 text-[12.5px] leading-[1.45]",
+          "min-w-0 flex-1 text-body leading-[1.45]",
           done && "text-muted-foreground line-through decoration-muted-foreground/40",
         )}
       >
         {todo.content}
       </span>
       {high && (
-        <span className="mt-px shrink-0 rounded border border-border/70 px-1 text-[10px] font-medium leading-[1.6] text-muted-foreground">
+        <span className="mt-px shrink-0 rounded border border-border/70 px-1 text-meta font-medium leading-[1.6] text-muted-foreground">
           P1
         </span>
       )}
@@ -148,7 +148,7 @@ export function TasksPanel() {
         <section className="border-b border-border/70 px-4 py-3.5">
           <SectionHeading title="本次任务" />
           {todos.length === 0 ? (
-            <p className="mt-2 text-[12.5px] text-muted-foreground/80">
+            <p className="mt-2 text-body text-muted-foreground/80">
               本次会话还没有待办
             </p>
           ) : (
@@ -185,15 +185,15 @@ export function TasksPanel() {
                   className="text-brand transition-[stroke-dashoffset] duration-300"
                 />
               </svg>
-              <span className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-[13px] font-semibold tabular-nums">
+              <span className="pointer-events-none absolute inset-0 grid place-items-center font-mono text-body font-semibold tabular-nums">
                 {percent}%
               </span>
             </div>
             <div className="min-w-0 flex-1">
-              <div className="font-mono text-[12px] font-medium tabular-nums">
+              <div className="font-mono text-caption font-medium tabular-nums">
                 {completedCount} / {todos.length} 项
               </div>
-              <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <div className="mt-1 flex items-center gap-1.5 text-caption text-muted-foreground">
                 {remaining > 0 && todos.length > 0 && (
                   <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-brand" />
                 )}
@@ -214,7 +214,7 @@ export function TasksPanel() {
         <section className="border-b border-border/70 px-4 py-3.5">
           <SectionHeading title="待办清单" meta={remaining > 0 ? `${remaining} 待完成` : undefined} />
           {todos.length === 0 ? (
-            <p className="py-0.5 text-[12.5px] text-muted-foreground/80">暂无待办</p>
+            <p className="py-0.5 text-body text-muted-foreground/80">暂无待办</p>
           ) : (
             <div className="max-h-[240px] overflow-y-auto pr-1">
               {todos.map((todo, index) => (
@@ -228,7 +228,7 @@ export function TasksPanel() {
         <section className="border-b border-border/70 px-4 py-3.5">
           <SectionHeading title="改动文件" meta={diffs.length > 0 ? diffs.length : undefined} />
           {diffs.length === 0 ? (
-            <p className="py-0.5 text-[12.5px] text-muted-foreground/80">暂无改动</p>
+            <p className="py-0.5 text-body text-muted-foreground/80">暂无改动</p>
           ) : (
             <>
               <div className="max-h-[208px] overflow-y-auto pr-1">
@@ -240,22 +240,22 @@ export function TasksPanel() {
                       title={diff.file}
                       className="flex items-baseline gap-2 py-[4px]"
                     >
-                      <FileCode2 className="size-3.5 shrink-0 self-center text-muted-foreground/60" />
+                      <FileCode2 className="size-3.5 shrink-0 self-center text-muted-2" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-semibold leading-[1.35]">
+                        <span className="block truncate text-body font-semibold leading-[1.35]">
                           {name}
                         </span>
                         {dir && (
-                          <span className="block truncate text-[11px] leading-[1.35] text-muted-foreground">
+                          <span className="block truncate text-caption leading-[1.35] text-muted-foreground">
                             {dir}
                           </span>
                         )}
                       </span>
-                      <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
-                        <span className="text-emerald-600 dark:text-emerald-400">
+                      <span className="shrink-0 font-mono text-caption tabular-nums">
+                        <span className="text-success dark:text-success">
                           +{diff.additions ?? 0}
                         </span>{" "}
-                        <span className="text-rose-600 dark:text-rose-400">
+                        <span className="text-destructive dark:text-destructive">
                           -{diff.deletions ?? 0}
                         </span>
                       </span>
@@ -263,13 +263,13 @@ export function TasksPanel() {
                   );
                 })}
               </div>
-              <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/70 pt-1.5 text-[11.5px]">
+              <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/70 pt-1.5 text-caption">
                 <span className="text-muted-foreground">合计</span>
-                <span className="font-mono text-[11.5px] tabular-nums">
-                  <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="font-mono text-caption tabular-nums">
+                  <span className="text-success dark:text-success">
                     +{totalAdditions}
                   </span>{" "}
-                  <span className="text-rose-600 dark:text-rose-400">-{totalDeletions}</span>
+                  <span className="text-destructive dark:text-destructive">-{totalDeletions}</span>
                 </span>
               </div>
             </>
@@ -288,19 +288,19 @@ export function TasksPanel() {
               }
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
                   <Database className="size-3 shrink-0 opacity-70" />
                   上下文
                 </span>
                 <span
                   className={cn(
-                    "shrink-0 font-mono text-[12px] tabular-nums",
-                    contextTone === "warn" && "text-amber-700 dark:text-amber-400",
+                    "shrink-0 font-mono text-caption tabular-nums",
+                    contextTone === "warn" && "text-warning dark:text-warning",
                     contextTone === "danger" && "text-destructive",
                   )}
                 >
                   {stats.hasUsage ? fmtTokens(stats.contextUsed) : "—"}
-                  <span className="text-muted-foreground/50"> / </span>
+                  <span className="text-muted-2"> / </span>
                   {stats.limit > 0 ? fmtTokens(stats.limit) : "—"}
                 </span>
               </div>
@@ -311,7 +311,7 @@ export function TasksPanel() {
                     contextTone === "danger"
                       ? "bg-destructive"
                       : contextTone === "warn"
-                        ? "bg-amber-500"
+                        ? "bg-warning"
                         : "bg-brand",
                   )}
                   style={{ width: `${Math.min(100, Math.round((ratio ?? 0) * 100))}%` }}
@@ -320,36 +320,36 @@ export function TasksPanel() {
             </div>
 
             <div className="flex items-baseline justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
                 <HardDrive className="size-3 shrink-0 opacity-70" />
                 缓存命中
               </span>
-              <span className="shrink-0 font-mono text-[12px] tabular-nums">
+              <span className="shrink-0 font-mono text-caption tabular-nums">
                 {stats.cacheHit == null ? "—" : `${Math.round(stats.cacheHit * 100)}%`}
               </span>
             </div>
 
             <div className="flex items-baseline justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
                 <Gauge className="size-3 shrink-0 opacity-70" />
                 输出速度
               </span>
               <span
                 title={stats.streaming ? "本轮生成中" : "最近一轮的平均输出速度"}
-                className="shrink-0 font-mono text-[12px] tabular-nums"
+                className="shrink-0 font-mono text-caption tabular-nums"
               >
                 {stats.speed == null ? "—" : `${stats.speed.toFixed(0)} tok/s`}
               </span>
             </div>
 
             <div className="flex items-baseline justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
                 <Coins className="size-3 shrink-0 opacity-70" />
                 本次成本
               </span>
               <span
                 title="本会话累计花费"
-                className="shrink-0 font-mono text-[12px] tabular-nums"
+                className="shrink-0 font-mono text-caption tabular-nums"
               >
                 ${stats.cost.toFixed(4)}
               </span>

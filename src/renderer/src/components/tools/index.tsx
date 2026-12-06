@@ -36,8 +36,8 @@ const STATUS_LABEL: Record<string, string> = {
 
 const STATUS_CLASS: Record<string, string> = {
   pending: "bg-muted text-muted-foreground",
-  running: "bg-blue-500/10 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300",
-  completed: "bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400",
+  running: "bg-info/10 dark:bg-info/20 text-info dark:text-info",
+  completed: "bg-success/10 dark:bg-success/20 text-success dark:text-success",
   error: "bg-destructive/10 text-destructive",
 };
 
@@ -57,9 +57,9 @@ function firstLine(text: string, max = 120): string {
 /** 状态色竖轨：一眼看出这条工具调用是跑着、成了还是挂了 */
 const STATUS_RAIL: Record<string, string> = {
   pending: "bg-border",
-  running: "bg-blue-300 dark:bg-blue-500",
-  completed: "bg-emerald-300 dark:bg-emerald-500",
-  error: "bg-red-400 dark:bg-red-500",
+  running: "bg-info dark:bg-info",
+  completed: "bg-success dark:bg-success",
+  error: "bg-destructive dark:bg-destructive",
 };
 
 /** 所有工具卡片的共同外壳：状态轨 + 标题行 + 可折叠体 */
@@ -127,23 +127,23 @@ function ToolShell({
             <span className="size-3.5 shrink-0" />
           )}
           <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-mono text-[12px] font-semibold tracking-tight">
+          <span className="shrink-0 font-mono text-caption font-semibold tracking-tight">
             {name}
           </span>
           {summary && (
-            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate font-mono text-caption text-muted-foreground">
               {summary}
             </span>
           )}
           {accessory}
           {liveElapsed && (
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
               {liveElapsed}
             </span>
           )}
           <span
             className={cn(
-              "shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium",
+              "shrink-0 rounded-full px-1.5 py-0.5 text-caption font-medium",
               STATUS_CLASS[status] ?? "bg-muted text-muted-foreground",
             )}
           >
@@ -154,7 +154,7 @@ function ToolShell({
         {open && (
           <div className="space-y-1.5 px-2.5 pb-2">
             {status === "pending" && (
-              <div className="px-0.5 text-[12px] text-muted-foreground">正在生成调用参数…</div>
+              <div className="px-0.5 text-caption text-muted-foreground">正在生成调用参数…</div>
             )}
             {children}
           </div>
@@ -174,7 +174,7 @@ function Pre({
   return (
     <pre
       className={cn(
-        "max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md px-2.5 py-2 font-mono text-[12px] leading-[1.65]",
+        "max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-md px-2.5 py-2 font-mono text-caption leading-[1.65]",
         tone === "muted"
           ? "bg-background/70 text-foreground/85"
           : "bg-destructive/8 text-destructive",
@@ -205,7 +205,7 @@ function BashTool({ part }: { part: ToolPart }) {
       defaultOpen={failed}
       accessory={
         typeof exit === "number" && exit !== 0 ? (
-          <span className="shrink-0 rounded bg-destructive/10 px-1 text-[11px] text-destructive tabular-nums">
+          <span className="shrink-0 rounded bg-destructive/10 px-1 text-caption text-destructive tabular-nums">
             exit {exit}
           </span>
         ) : undefined
@@ -213,23 +213,23 @@ function BashTool({ part }: { part: ToolPart }) {
     >
       <div className="overflow-hidden rounded-md bg-terminal">
           {input?.command && (
-            <div className="flex gap-2 px-2.5 pt-2 pb-1 font-mono text-[12px] leading-[1.6]">
+            <div className="flex gap-2 px-2.5 pt-2 pb-1 font-mono text-caption leading-[1.6]">
               <span className="shrink-0 select-none text-terminal-dim">❯</span>
               <span className="break-all text-terminal-foreground">{input.command}</span>
             </div>
           )}
           {output && (
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-[12px] leading-[1.6] text-terminal-dim">
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-caption leading-[1.6] text-terminal-dim">
               {output}
             </pre>
           )}
           {part.state.error && (
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-[12px] leading-[1.6] text-red-300">
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all px-2.5 pb-2 font-mono text-caption leading-[1.6] text-destructive">
               {part.state.error}
             </pre>
           )}
           {!input?.command && !output && !part.state.error && (
-            <div className="px-2.5 py-2 font-mono text-[12px] text-terminal-dim">（等待输出）</div>
+            <div className="px-2.5 py-2 font-mono text-caption text-terminal-dim">（等待输出）</div>
           )}
         </div>
     </ToolShell>
@@ -270,9 +270,9 @@ function PatchTool({ part }: { part: ToolPart }) {
       defaultOpen
       accessory={
         totals.a || totals.d ? (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
-            <span className="text-emerald-700 dark:text-emerald-400">+{totals.a}</span>{" "}
-            <span className="text-rose-700 dark:text-rose-400">-{totals.d}</span>
+          <span className="shrink-0 font-mono text-caption tabular-nums">
+            <span className="text-success dark:text-success">+{totals.a}</span>{" "}
+            <span className="text-destructive dark:text-destructive">-{totals.d}</span>
           </span>
         ) : undefined
       }
@@ -281,14 +281,14 @@ function PatchTool({ part }: { part: ToolPart }) {
         <div className="space-y-2">
           {files.map((file) => (
             <div key={file.relativePath + file.type} className="space-y-1">
-              <div className="flex items-baseline gap-1.5 text-[12px]">
-                <span className="rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
+              <div className="flex items-baseline gap-1.5 text-caption">
+                <span className="rounded bg-muted px-1 py-0.5 text-caption text-muted-foreground">
                   {PATCH_LABEL[file.type] ?? file.type}
                 </span>
                 <span className="min-w-0 truncate font-mono">{file.relativePath}</span>
-                <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">
-                  <span className="text-emerald-700 dark:text-emerald-400">+{file.additions}</span>{" "}
-                  <span className="text-rose-700 dark:text-rose-400">-{file.deletions}</span>
+                <span className="ml-auto shrink-0 font-mono text-caption tabular-nums">
+                  <span className="text-success dark:text-success">+{file.additions}</span>{" "}
+                  <span className="text-destructive dark:text-destructive">-{file.deletions}</span>
                 </span>
               </div>
               <DiffView diff={file.diff} />
@@ -338,14 +338,14 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
   return (
     <ul className="space-y-1">
       {todos.map((todo, i) => (
-        <li key={`${todo.content}-${i}`} className="flex items-start gap-2 text-[12.5px]">
+        <li key={`${todo.content}-${i}`} className="flex items-start gap-2 text-body">
           <span
             className={cn(
               "mt-[1px] shrink-0 font-mono",
-              todo.status === "completed" && "text-emerald-600 dark:text-emerald-400",
-              todo.status === "in_progress" && "text-blue-600 dark:text-blue-400",
+              todo.status === "completed" && "text-success dark:text-success",
+              todo.status === "in_progress" && "text-info dark:text-info",
               todo.status === "cancelled" && "text-muted-foreground",
-              todo.status === "pending" && "text-muted-foreground/60",
+              todo.status === "pending" && "text-muted-2",
             )}
           >
             {TODO_MARK[todo.status] ?? "○"}
@@ -360,7 +360,7 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
             {todo.content}
           </span>
           {todo.priority === "high" && (
-            <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">高</span>
+            <span className="shrink-0 text-caption text-warning dark:text-warning">高</span>
           )}
         </li>
       ))}
@@ -458,7 +458,7 @@ function TaskTool({ part }: { part: ToolPart }) {
       startedAt={part.state.time?.start}
       accessory={
         input.subagent_type ? (
-          <span className="shrink-0 rounded bg-muted px-1 text-[11px] text-muted-foreground">
+          <span className="shrink-0 rounded bg-muted px-1 text-caption text-muted-foreground">
             {input.subagent_type}
           </span>
         ) : undefined

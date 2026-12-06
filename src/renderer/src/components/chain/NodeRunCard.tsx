@@ -244,8 +244,8 @@ function MapStats({ node, nodeRun }: { node: ChainNode; nodeRun: ChainNodeRun })
   return (
     <section aria-label="Map 分片统计" className="mt-3 rounded-md border border-border bg-muted/25 p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <h4 className="flex items-center gap-1.5 text-[11px] font-semibold"><Split aria-hidden="true" className="size-3.5 text-brand" />Map 分片</h4>
-        <span className="text-[10px] text-muted-foreground">并发上限 {node.config.concurrency ?? "—"}</span>
+        <h4 className="flex items-center gap-1.5 text-caption font-semibold"><Split aria-hidden="true" className="size-3.5 text-brand" />Map 分片</h4>
+        <span className="text-meta text-muted-foreground">并发上限 {node.config.concurrency ?? "—"}</span>
       </div>
       <dl className="mt-2 grid grid-cols-4 gap-2 text-center">
         {[
@@ -255,23 +255,23 @@ function MapStats({ node, nodeRun }: { node: ChainNode; nodeRun: ChainNodeRun })
           ["待完成", remaining],
         ].map(([label, value]) => (
           <div key={String(label)} className="rounded border border-border/70 bg-background px-1 py-1.5">
-            <dt className="text-[9.5px] text-muted-foreground">{label}</dt>
-            <dd className="mt-0.5 font-mono text-[12px] font-semibold tabular-nums">{value ?? "—"}</dd>
+            <dt className="text-meta text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 font-mono text-caption font-semibold tabular-nums">{value ?? "—"}</dd>
           </div>
         ))}
       </dl>
       {percent !== null ? (
         <div className="mt-2">
-          <div className="mb-1 flex justify-between text-[9.5px] text-muted-foreground"><span>分片完成进度</span><span>{percent}%</span></div>
+          <div className="mb-1 flex justify-between text-meta text-muted-foreground"><span>分片完成进度</span><span>{percent}%</span></div>
           <div role="progressbar" aria-label="Map 分片完成进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-1 overflow-hidden rounded-full bg-border">
             <div className="h-full rounded-full bg-brand" style={{ width: `${percent}%` }} />
           </div>
         </div>
       ) : (
-        <p className="mt-2 text-[10px] text-muted-foreground">执行器尚未上报分片总数，不展示估算进度。</p>
+        <p className="mt-2 text-meta text-muted-foreground">执行器尚未上报分片总数，不展示估算进度。</p>
       )}
-      {truncated && <p className="mt-1.5 text-[10px] text-amber-700 dark:text-amber-300">输入 {itemCount} 项，按 maxItems={maxItems} 截断为 {total} 项。</p>}
-      <p className="mt-1.5 text-[10px] text-muted-foreground">失败策略 {node.config.failureStrategy ?? "fail"} · 合并规则 {node.config.mergeRule ?? "array"}</p>
+      {truncated && <p className="mt-1.5 text-meta text-warning dark:text-warning">输入 {itemCount} 项，按 maxItems={maxItems} 截断为 {total} 项。</p>}
+      <p className="mt-1.5 text-meta text-muted-foreground">失败策略 {node.config.failureStrategy ?? "fail"} · 合并规则 {node.config.mergeRule ?? "array"}</p>
     </section>
   );
 }
@@ -304,27 +304,27 @@ function AgentSessionDialog({ sessionId, onClose }: { sessionId: string; onClose
   return (
     <ChainDialog title="Agent 会话" description={`Session ID: ${sessionId}`} onClose={onClose} className="max-w-2xl">
       {loading ? (
-        <div role="status" className="flex items-center gap-2 py-8 text-[12px] text-muted-foreground"><Activity aria-hidden="true" className="size-4 animate-pulse" />正在读取会话消息…</div>
+        <div role="status" className="flex items-center gap-2 py-8 text-caption text-muted-foreground"><Activity aria-hidden="true" className="size-4 animate-pulse" />正在读取会话消息…</div>
       ) : error ? (
-        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-[12px] text-destructive">
+        <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-caption text-destructive">
           <p>{error}</p>
-          <button type="button" onClick={() => setReload((value) => value + 1)} className="mt-2 rounded border border-destructive/30 px-2 py-1 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">重新加载</button>
+          <button type="button" onClick={() => setReload((value) => value + 1)} className="mt-2 rounded border border-destructive/30 px-2 py-1 text-caption focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">重新加载</button>
         </div>
       ) : messages.length === 0 ? (
-        <p className="py-8 text-center text-[12px] text-muted-foreground">此会话还没有消息。</p>
+        <p className="py-8 text-center text-caption text-muted-foreground">此会话还没有消息。</p>
       ) : (
         <ol className="space-y-3" aria-label="会话消息">
           {messages.map((message) => (
             <li key={message.info.id} className="rounded-md border border-border bg-card p-3">
-              <div className="mb-1.5 flex items-center gap-2 text-[10.5px] text-muted-foreground">
+              <div className="mb-1.5 flex items-center gap-2 text-meta text-muted-foreground">
                 <Bot aria-hidden="true" className="size-3" />
                 <span className="font-medium text-foreground">{message.info.role === "assistant" ? "Agent" : "用户"}</span>
                 <time>{new Date(message.info.time.created).toLocaleString("zh-CN")}</time>
               </div>
-              <div className="space-y-1.5 text-[11.5px] leading-relaxed whitespace-pre-wrap break-words">
+              <div className="space-y-1.5 text-caption leading-relaxed whitespace-pre-wrap break-words">
                 {message.parts.map((part, index) => {
                   if (isTextPart(part)) return <p key={part.id ?? index}>{part.text}</p>;
-                  if (isToolPart(part)) return <p key={part.id ?? index} className="rounded bg-muted px-2 py-1 font-mono text-[10.5px]">工具 {part.tool} · {part.state.status}{part.state.title ? ` · ${part.state.title}` : ""}</p>;
+                  if (isToolPart(part)) return <p key={part.id ?? index} className="rounded bg-muted px-2 py-1 font-mono text-meta">工具 {part.tool} · {part.state.status}{part.state.title ? ` · ${part.state.title}` : ""}</p>;
                   if (isFilePart(part)) return <p key={part.id ?? index} className="text-muted-foreground">文件：{part.filename ?? part.url ?? "未命名附件"}</p>;
                   return null;
                 })}
@@ -372,7 +372,7 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
         className={cn(
           "min-w-0 rounded-lg border bg-card text-card-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand/50",
           selected ? "border-brand/60" : "border-border",
-          waiting && "border-amber-600/40",
+          waiting && "border-warning/40",
           nodeRun.status === "failed" && "border-destructive/40",
         )}
       >
@@ -386,18 +386,18 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
                 disabled={!onSelect}
                 className="min-w-0 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-default"
               >
-                <h3 id={titleId} className="truncate text-[12.5px] font-semibold">{node.name}</h3>
-                <span className="mt-0.5 block text-[10px] text-muted-foreground">{CHAIN_NODE_LABELS[node.type]}{nodeRun.iteration > 1 ? ` · 第 ${nodeRun.iteration} 轮` : ""}</span>
+                <h3 id={titleId} className="truncate text-body font-semibold">{node.name}</h3>
+                <span className="mt-0.5 block text-meta text-muted-foreground">{CHAIN_NODE_LABELS[node.type]}{nodeRun.iteration > 1 ? ` · 第 ${nodeRun.iteration} 轮` : ""}</span>
               </button>
               <ChainBadge tone={STATUS_TONES[nodeRun.status]}><ChainStatusIcon status={nodeRun.status} />{NODE_STATUS_LABELS[nodeRun.status]}</ChainBadge>
             </div>
-            <p className={cn("mt-2 line-clamp-2 text-[11px] leading-relaxed", nodeRun.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+            <p className={cn("mt-2 line-clamp-2 text-caption leading-relaxed", nodeRun.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
               {nodeCurrentAction(node, nodeRun)}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 px-3 py-1.5 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 px-3 py-1.5 text-meta text-muted-foreground">
           <span className="inline-flex items-center gap-1"><Clock3 aria-hidden="true" className="size-3" />耗时 {formatDuration(duration)}</span>
           <span>尝试 {nodeRun.attempt ?? 0} 次</span>
           <span>Token {(nodeRun.usage?.tokens ?? 0).toLocaleString("zh-CN")}</span>
@@ -410,7 +410,7 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
         </div>
 
         {branchReason ? (
-          <div className="mx-3 mt-2 flex items-start gap-1.5 rounded border border-brand/20 bg-brand-soft/40 px-2 py-1.5 text-[10px] leading-relaxed text-brand">
+          <div className="mx-3 mt-2 flex items-start gap-1.5 rounded border border-brand/20 bg-brand-soft/40 px-2 py-1.5 text-meta leading-relaxed text-brand">
             <GitBranch aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
             <span><span className="font-medium">进入原因：</span>{branchReason}</span>
           </div>
@@ -420,14 +420,14 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
 
         {nodeRun.status === "failed" && (
           <div role="alert" className="mx-3 mb-2 rounded-md border border-destructive/30 bg-destructive/5 p-2.5">
-            <div className="flex items-start gap-1.5 text-[10.5px] text-destructive">
+            <div className="flex items-start gap-1.5 text-meta text-destructive">
               <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
               <div className="min-w-0">
                 <p className="font-medium">{nodeRun.error?.code ?? "NODE_FAILED"}</p>
                 <p className="mt-0.5 leading-relaxed">{errorText(nodeRun.error) || "节点执行失败"}</p>
               </div>
             </div>
-            <button type="button" onClick={locate} className="mt-2 inline-flex items-center gap-1 rounded border border-destructive/30 px-2 py-1 text-[10px] text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+            <button type="button" onClick={locate} className="mt-2 inline-flex items-center gap-1 rounded border border-destructive/30 px-2 py-1 text-meta text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
               <LocateFixed aria-hidden="true" className="size-3" />定位失败节点
             </button>
           </div>
@@ -436,9 +436,9 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
         <div className="grid gap-2 px-3 py-2 sm:grid-cols-2">
           {ioPairs.map(([label, value]) => (
             <details key={String(label)} className="min-w-0 rounded border border-border/70 bg-background">
-              <summary className="cursor-pointer px-2 py-1.5 text-[10px] font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">{label}摘要</summary>
-              <p className="border-t border-border/60 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">{summarizeValue(value)}</p>
-              <pre className="max-h-40 overflow-auto border-t border-border/60 px-2 py-1.5 font-mono text-[9.5px] leading-relaxed whitespace-pre-wrap break-words">{stringifyValue(value)}</pre>
+              <summary className="cursor-pointer px-2 py-1.5 text-meta font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">{label}摘要</summary>
+              <p className="border-t border-border/60 px-2 py-1.5 text-meta leading-relaxed text-muted-foreground">{summarizeValue(value)}</p>
+              <pre className="max-h-40 overflow-auto border-t border-border/60 px-2 py-1.5 font-mono text-meta leading-relaxed whitespace-pre-wrap break-words">{stringifyValue(value)}</pre>
             </details>
           ))}
         </div>
@@ -448,11 +448,11 @@ export function NodeRunCard({ node, nodeRun, runId, branchReason, selected, now,
         ) : null}
 
         <details className="group border-t border-border/70">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[10.5px] text-muted-foreground hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-meta text-muted-foreground hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
             <ChevronDown aria-hidden="true" className="size-3 -rotate-90 transition-transform group-open:rotate-0" />
-            运行日志 <span className="rounded bg-muted px-1 font-mono text-[9.5px]">{logs.length}</span>
+            运行日志 <span className="rounded bg-muted px-1 font-mono text-meta">{logs.length}</span>
           </summary>
-          <div className="max-h-56 overflow-auto border-t border-border/70 bg-terminal px-3 py-2 font-mono text-[10px] leading-relaxed text-terminal-foreground">
+          <div className="max-h-56 overflow-auto border-t border-border/70 bg-terminal px-3 py-2 font-mono text-meta leading-relaxed text-terminal-foreground">
             {logs.length ? logs.map((log, index) => <div key={index} className="border-b border-white/5 py-0.5 last:border-0"><span className="mr-2 select-none text-terminal-dim">{String(index + 1).padStart(2, "0")}</span>{logText(log)}</div>) : <span className="text-terminal-dim">暂无日志</span>}
           </div>
         </details>

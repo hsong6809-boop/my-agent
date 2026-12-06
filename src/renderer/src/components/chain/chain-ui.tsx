@@ -44,11 +44,11 @@ type DisplayStatus = ChainRunStatus | ChainNodeStatus | ChainAssetStatus;
 
 const BADGE_TONES: Record<BadgeTone, string> = {
   fixed: "border-foreground bg-foreground text-background",
-  draft: "border-dashed border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-  testing: "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  draft: "border-dashed border-brand/50 bg-brand/10 text-brand dark:text-brand",
+  testing: "border-brand/40 bg-brand/10 text-brand dark:text-brand",
   brand: "border-brand bg-brand text-brand-foreground",
-  success: "border-emerald-600/40 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300",
-  warning: "border-amber-600/40 bg-amber-600/10 text-amber-800 dark:text-amber-300",
+  success: "border-success/40 bg-success/10 text-success dark:text-success",
+  warning: "border-warning/40 bg-warning/10 text-warning dark:text-warning",
   danger: "border-destructive/40 bg-destructive/10 text-destructive",
   neutral: "border-border bg-muted text-muted-foreground",
 };
@@ -70,18 +70,18 @@ const STATUS_ICONS: Record<DisplayStatus, { icon: LucideIcon; className: string 
   idle: { icon: CircleDashed, className: "text-muted-foreground" },
   pending: { icon: CircleDashed, className: "text-muted-foreground" },
   running: { icon: LoaderCircle, className: "text-brand motion-safe:animate-spin" },
-  paused: { icon: Pause, className: "text-amber-700 dark:text-amber-300" },
-  waiting_input: { icon: MessageSquareText, className: "text-amber-700 dark:text-amber-300" },
-  waiting_permission: { icon: ShieldQuestion, className: "text-amber-700 dark:text-amber-300" },
+  paused: { icon: Pause, className: "text-warning dark:text-warning" },
+  waiting_input: { icon: MessageSquareText, className: "text-warning dark:text-warning" },
+  waiting_permission: { icon: ShieldQuestion, className: "text-warning dark:text-warning" },
   blocked: { icon: OctagonAlert, className: "text-destructive" },
-  succeeded: { icon: CheckCircle2, className: "text-emerald-700 dark:text-emerald-400" },
-  ready: { icon: CheckCircle2, className: "text-emerald-700 dark:text-emerald-400" },
-  fixed: { icon: CheckCircle2, className: "text-emerald-700 dark:text-emerald-400" },
+  succeeded: { icon: CheckCircle2, className: "text-success dark:text-success" },
+  ready: { icon: CheckCircle2, className: "text-success dark:text-success" },
+  fixed: { icon: CheckCircle2, className: "text-success dark:text-success" },
   failed: { icon: XCircle, className: "text-destructive" },
   cancelled: { icon: Ban, className: "text-muted-foreground" },
   skipped: { icon: MinusCircle, className: "text-muted-foreground" },
-  draft: { icon: FilePenLine, className: "text-violet-700 dark:text-violet-300" },
-  testing: { icon: FlaskConical, className: "text-violet-700 dark:text-violet-300" },
+  draft: { icon: FilePenLine, className: "text-brand dark:text-brand" },
+  testing: { icon: FlaskConical, className: "text-brand dark:text-brand" },
   archived: { icon: Archive, className: "text-muted-foreground" },
 };
 
@@ -95,7 +95,7 @@ export function ChainBadge({
   className?: string;
 }) {
   return (
-    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium leading-none", BADGE_TONES[tone], className)}>
+    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 text-meta font-medium leading-none", BADGE_TONES[tone], className)}>
       {children}
     </span>
   );
@@ -127,8 +127,8 @@ export function ChainEmptyState({
   return (
     <div className={cn("rounded-lg border border-dashed border-border px-5 py-10 text-center", className)} role="status">
       <Icon aria-hidden="true" className="mx-auto size-6 text-muted-foreground" />
-      <h3 className="mt-3 text-[13px] font-medium text-foreground">{title}</h3>
-      <p className="mx-auto mt-1 max-w-md text-[12px] leading-relaxed text-muted-foreground">{description}</p>
+      <h3 className="mt-3 text-body font-medium text-foreground">{title}</h3>
+      <p className="mx-auto mt-1 max-w-md text-caption leading-relaxed text-muted-foreground">{description}</p>
       {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
@@ -214,8 +214,8 @@ export function ChainDialog({
       >
         <div className="flex shrink-0 items-start gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-[15px] font-semibold tracking-tight">{title}</h2>
-            {description && <p id={descriptionId} className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{description}</p>}
+            <h2 id={titleId} className="text-title font-semibold tracking-tight">{title}</h2>
+            {description && <p id={descriptionId} className="mt-1 text-caption leading-relaxed text-muted-foreground">{description}</p>}
           </div>
           <button type="button" onClick={onClose} aria-label="关闭弹层" className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
             <X aria-hidden="true" className="size-4" />

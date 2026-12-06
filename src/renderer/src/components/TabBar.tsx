@@ -15,7 +15,7 @@ function TabItem({ id, title, active }: { id: string; title: string; active: boo
     <div
       data-active={active || undefined}
       className={cn(
-        "group flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[12px] transition-colors",
+        "group flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-caption transition-colors",
         active
           ? "border-border bg-accent text-foreground"
           : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -38,14 +38,14 @@ function TabItem({ id, title, active }: { id: string; title: string; active: boo
       {busy && (
         <span
           title="运行中"
-          className="size-1.5 shrink-0 rounded-full bg-blue-500 dark:bg-blue-400"
+          className="size-1.5 shrink-0 rounded-full bg-info dark:bg-info"
         />
       )}
       <button
         onClick={() => closeTab(id)}
         title="关闭"
         className={cn(
-          "shrink-0 rounded px-0.5 text-[11px] text-muted-foreground transition-opacity hover:text-foreground",
+          "shrink-0 rounded px-0.5 text-caption text-muted-foreground transition-opacity hover:text-foreground",
           active ? "opacity-60" : "opacity-0 group-hover:opacity-60",
         )}
       >
@@ -111,7 +111,7 @@ export function TabBar() {
         className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden"
       >
         {tabs.length === 0 && (
-          <span className="px-2 text-[11.5px] text-muted-foreground">
+          <span className="px-2 text-caption text-muted-foreground">
             新会话（发出第一条消息后创建）
           </span>
         )}
@@ -125,13 +125,13 @@ export function TabBar() {
         ))}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 pl-2 text-[11.5px] text-muted-foreground">
-        {busy && <span className="text-blue-600 dark:text-blue-400">运行中…</span>}
+      <div className="flex shrink-0 items-center gap-2 pl-2 text-caption text-muted-foreground">
+        {busy && <span className="text-info dark:text-info">运行中…</span>}
         {active && (
           <button
             onClick={() => void summarize()}
             title="压缩上下文，长会话撞上限前用"
-            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[11px] transition-colors hover:bg-accent"
+            className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-caption transition-colors hover:bg-accent"
           >
             压缩上下文
           </button>

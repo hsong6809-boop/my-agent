@@ -73,9 +73,9 @@ function parseInput(value: string): Record<string, unknown> {
 
 function MockNotice({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={cn("flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200", compact ? "px-2.5 py-2" : "px-3 py-2.5")} role="note">
+    <div className={cn("flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 text-warning dark:text-warning", compact ? "px-2.5 py-2" : "px-3 py-2.5")} role="note">
       <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <p className={cn("leading-relaxed", compact ? "text-[10.5px]" : "text-[11.5px]")}>
+      <p className={cn("leading-relaxed", compact ? "text-meta" : "text-caption")}>
         <span className="font-semibold">Mock 不能作为固定依据。</span>
         {compact ? "仅可用于结构演示。" : " Mock 只能用于结构演示；固定必须使用真实执行器的试跑和标准用例证据。"}
       </p>
@@ -187,19 +187,19 @@ export function TestPanel() {
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <FlaskConical className="size-4 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-            <h2 id="test-panel-title" className="truncate text-[14px] font-semibold">测试与验收</h2>
+            <FlaskConical className="size-4 text-brand dark:text-brand" aria-hidden="true" />
+            <h2 id="test-panel-title" className="truncate text-title font-semibold">测试与验收</h2>
             {report && (
               <ChainBadge tone={report.eligibleToFix ? "success" : "danger"}>
                 {report.eligibleToFix ? "全部通过" : "未通过"}
               </ChainBadge>
             )}
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">四层门槛通过后，仍需你确认固定。</p>
+          <p className="mt-1 text-caption text-muted-foreground">四层门槛通过后，仍需你确认固定。</p>
         </div>
-        <fieldset className="flex items-center gap-1 rounded-md border border-violet-500/25 bg-violet-500/5 p-0.5">
+        <fieldset className="flex items-center gap-1 rounded-md border border-brand/25 bg-brand/5 p-0.5">
           <legend className="sr-only">回归范围</legend>
-          <label className={cn("cursor-pointer rounded px-2 py-1 text-[10.5px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-violet-500", !fullRegression ? "bg-violet-600 text-white" : "text-violet-800 dark:text-violet-200")}>
+          <label className={cn("cursor-pointer rounded px-2 py-1 text-meta focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-violet-500", !fullRegression ? "bg-brand text-white" : "text-brand dark:text-brand")}>
             <input
               type="radio"
               name="regression-scope"
@@ -209,7 +209,7 @@ export function TestPanel() {
             />
             受影响用例
           </label>
-          <label className={cn("cursor-pointer rounded px-2 py-1 text-[10.5px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-violet-500", fullRegression ? "bg-violet-600 text-white" : "text-violet-800 dark:text-violet-200")}>
+          <label className={cn("cursor-pointer rounded px-2 py-1 text-meta focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-violet-500", fullRegression ? "bg-brand text-white" : "text-brand dark:text-brand")}>
             <input
               type="radio"
               name="regression-scope"
@@ -230,7 +230,7 @@ export function TestPanel() {
             setDrawerOpen(true);
           }}
           disabled={running}
-          className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-[11.5px] font-medium text-white transition-colors hover:bg-violet-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:opacity-45"
+          className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-caption font-medium text-white transition-colors hover:bg-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:opacity-45"
         >
           {running ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
           {running ? "测试运行中" : report ? "配置并重跑" : "配置测试输入"}
@@ -241,13 +241,13 @@ export function TestPanel() {
         <div className="mx-auto max-w-5xl space-y-4">
           <MockNotice />
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-500/25 bg-red-500/5 px-3 py-2 text-[11.5px] leading-relaxed text-red-700 dark:text-red-300" role="alert">
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-caption leading-relaxed text-destructive dark:text-destructive" role="alert">
               <XCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               {error}
             </div>
           )}
           {running && (
-            <div className="flex items-center gap-2 rounded-lg border border-violet-500/25 bg-violet-500/5 px-3 py-2.5 text-[11.5px] text-violet-800 dark:text-violet-200" role="status" aria-live="polite">
+            <div className="flex items-center gap-2 rounded-lg border border-brand/25 bg-brand/5 px-3 py-2.5 text-caption text-brand dark:text-brand" role="status" aria-live="polite">
               <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
               正在执行真实测试，等待运行器返回结果；不显示估算进度。
             </div>
@@ -262,7 +262,7 @@ export function TestPanel() {
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-violet-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-caption font-medium text-white hover:bg-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500"
                 >
                   <Play className="size-3.5" aria-hidden="true" />
                   开始测试
@@ -331,16 +331,16 @@ function TestReportView({
 
   return (
     <>
-      <section className={cn("rounded-lg border px-3.5 py-3", report.eligibleToFix ? "border-emerald-600/35 bg-emerald-500/5" : "border-red-500/30 bg-red-500/5")} aria-live="polite">
+      <section className={cn("rounded-lg border px-3.5 py-3", report.eligibleToFix ? "border-success/35 bg-success/5" : "border-destructive/30 bg-destructive/5")} aria-live="polite">
         <div className="flex items-start gap-2.5">
           {report.eligibleToFix
-            ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            : <XCircle className="mt-0.5 size-5 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />}
+            ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success dark:text-success" aria-hidden="true" />
+            : <XCircle className="mt-0.5 size-5 shrink-0 text-destructive dark:text-destructive" aria-hidden="true" />}
           <div className="min-w-0 flex-1">
-            <h3 className={cn("text-[13px] font-semibold", report.eligibleToFix ? "text-emerald-800 dark:text-emerald-300" : "text-red-800 dark:text-red-300")}>
+            <h3 className={cn("text-body font-semibold", report.eligibleToFix ? "text-success dark:text-success" : "text-destructive dark:text-destructive")}>
               {report.eligibleToFix ? "通过固定门槛" : "尚未通过固定门槛"}
             </h3>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+            <p className="mt-1 text-caption leading-relaxed text-muted-foreground">
               {report.fullRegression ? "本次为完整回归" : "本次为受影响用例回归"} · 报告 {reportTime}
             </p>
           </div>
@@ -350,7 +350,7 @@ function TestReportView({
               {report.eligibleToFix ? "可进入固定" : "需要修复"}
             </ChainBadge>
             {!report.eligibleToFix && (
-              <button type="button" onClick={onRepair} disabled={repairing} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-2.5 text-[10.5px] font-medium text-brand-foreground hover:bg-brand/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+              <button type="button" onClick={onRepair} disabled={repairing} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-2.5 text-meta font-medium text-brand-foreground hover:bg-brand/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
                 {repairing ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <FlaskConical aria-hidden="true" className="size-3.5" />}
                 {repairing ? "修复并回归中…" : "让架构师修复并完整回归"}
               </button>
@@ -361,8 +361,8 @@ function TestReportView({
 
       <section aria-labelledby="gate-results-title">
         <div className="mb-2 flex items-center justify-between">
-          <h3 id="gate-results-title" className="text-[12.5px] font-semibold">四层门槛</h3>
-          <span className="text-[10.5px] text-muted-foreground">期望：四层全部通过</span>
+          <h3 id="gate-results-title" className="text-body font-semibold">四层门槛</h3>
+          <span className="text-meta text-muted-foreground">期望：四层全部通过</span>
         </div>
         <div className="grid gap-2 md:grid-cols-2">
           {(Object.keys(GATE_LABELS) as GateKey[]).map((key) => (
@@ -379,12 +379,12 @@ function TestReportView({
 
       <section className="overflow-hidden rounded-lg border border-border" aria-labelledby="threshold-results-title">
         <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
-          <ListChecks className="size-3.5 text-violet-600" aria-hidden="true" />
-          <h3 id="threshold-results-title" className="text-[12.5px] font-semibold">期望阈值与实际值</h3>
+          <ListChecks className="size-3.5 text-brand" aria-hidden="true" />
+          <h3 id="threshold-results-title" className="text-body font-semibold">期望阈值与实际值</h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-left text-[11px]">
-            <thead className="bg-muted/20 text-[10.5px] text-muted-foreground">
+          <table className="w-full min-w-[560px] border-collapse text-left text-caption">
+            <thead className="bg-muted/20 text-meta text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">验收项</th>
                 <th className="px-3 py-2 font-medium">期望阈值</th>
@@ -429,8 +429,8 @@ function TestReportView({
       </section>
 
       {!!report.affectedNodeIds.length && (
-        <section className="rounded-lg border border-violet-500/25 bg-violet-500/5 px-3 py-2.5" aria-labelledby="affected-nodes-title">
-          <h3 id="affected-nodes-title" className="flex items-center gap-1.5 text-[11.5px] font-medium text-violet-800 dark:text-violet-200">
+        <section className="rounded-lg border border-brand/25 bg-brand/5 px-3 py-2.5" aria-labelledby="affected-nodes-title">
+          <h3 id="affected-nodes-title" className="flex items-center gap-1.5 text-caption font-medium text-brand dark:text-brand">
             <GitCompareArrows className="size-3.5" aria-hidden="true" />
             受影响节点
           </h3>
@@ -442,7 +442,7 @@ function TestReportView({
                   key={nodeId}
                   type="button"
                   onClick={() => onLocateNode(nodeId)}
-                  className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-background px-2 py-1 text-[10.5px] text-violet-800 hover:bg-violet-500/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 dark:text-violet-200"
+                  className="inline-flex items-center gap-1 rounded border border-brand/30 bg-background px-2 py-1 text-meta text-brand hover:bg-brand/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 dark:text-brand"
                 >
                   {node && <ChainNodeIcon type={node.type} className="size-3" />}
                   {node?.name ?? nodeId}
@@ -455,12 +455,12 @@ function TestReportView({
       )}
 
       {report.permissionRisks.length > 0 && (
-        <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5" aria-labelledby="permission-risks-title">
-          <h3 id="permission-risks-title" className="flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-800 dark:text-amber-200">
+        <section className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5" aria-labelledby="permission-risks-title">
+          <h3 id="permission-risks-title" className="flex items-center gap-1.5 text-caption font-semibold text-warning dark:text-warning">
             <ShieldAlert className="size-3.5" aria-hidden="true" />
             权限与脚本风险
           </h3>
-          <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+          <ul className="mt-1.5 space-y-1 text-caption leading-relaxed text-warning dark:text-warning">
             {report.permissionRisks.map((risk, index) => <li key={`${risk}-${index}`} className="flex gap-1.5"><span aria-hidden="true">•</span><span>{risk}</span></li>)}
           </ul>
         </section>
@@ -468,8 +468,8 @@ function TestReportView({
 
       <section aria-labelledby="case-results-title">
         <div className="mb-2 flex items-center justify-between">
-          <h3 id="case-results-title" className="text-[12.5px] font-semibold">标准用例与重复运行</h3>
-          <span className="text-[10.5px] text-muted-foreground">{report.cases.length} 个用例</span>
+          <h3 id="case-results-title" className="text-body font-semibold">标准用例与重复运行</h3>
+          <span className="text-meta text-muted-foreground">{report.cases.length} 个用例</span>
         </div>
         {report.cases.length === 0 ? (
           <ChainEmptyState icon={ListChecks} title="没有标准用例证据" description="至少配置一组标准输入，并运行真实执行器后才能进入固定阶段。" />
@@ -503,14 +503,14 @@ function GateCard({
   onLocateNode: (nodeId: string) => void;
 }) {
   return (
-    <article className={cn("rounded-lg border p-3", gate.passed ? "border-emerald-600/30 bg-emerald-500/5" : "border-red-500/30 bg-red-500/5")}>
+    <article className={cn("rounded-lg border p-3", gate.passed ? "border-success/30 bg-success/5" : "border-destructive/30 bg-destructive/5")}>
       <div className="flex items-start gap-2">
         <ChainStatusIcon status={gate.passed ? "succeeded" : "failed"} className="mt-0.5 size-4" />
         <div className="min-w-0 flex-1">
-          <h4 className={cn("text-[12px] font-semibold", gate.passed ? "text-emerald-800 dark:text-emerald-300" : "text-red-800 dark:text-red-300")}>
+          <h4 className={cn("text-caption font-semibold", gate.passed ? "text-success dark:text-success" : "text-destructive dark:text-destructive")}>
             {title} · {gate.passed ? "通过" : "未通过"}
           </h4>
-          <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-0.5 text-meta leading-relaxed text-muted-foreground">{description}</p>
         </div>
       </div>
       <IssueList issues={gate.issues} onLocateNode={onLocateNode} />
@@ -523,9 +523,9 @@ function ThresholdRow({ label, expected, actual, passed }: { label: string; expe
     <tr className="border-t border-border">
       <td className="px-3 py-2 font-medium">{label}</td>
       <td className="px-3 py-2 text-muted-foreground">{expected}</td>
-      <td className="px-3 py-2 font-mono text-[10.5px]">{actual}</td>
+      <td className="px-3 py-2 font-mono text-meta">{actual}</td>
       <td className="px-3 py-2">
-        <span className={cn("inline-flex items-center gap-1 text-[10.5px] font-medium", passed ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300")}>
+        <span className={cn("inline-flex items-center gap-1 text-meta font-medium", passed ? "text-success dark:text-success" : "text-destructive dark:text-destructive")}>
           {passed ? <CheckCircle2 className="size-3" aria-hidden="true" /> : <XCircle className="size-3" aria-hidden="true" />}
           {passed ? "通过" : "未通过"}
         </span>
@@ -539,15 +539,15 @@ function IssueList({ issues, onLocateNode }: { issues: ChainValidationIssue[]; o
   return (
     <ul className="mt-2 space-y-1.5">
       {issues.map((issue, index) => (
-        <li key={`${issue.code}-${issue.nodeId ?? "global"}-${index}`} className="rounded border border-border bg-background px-2 py-1.5 text-[10.5px] leading-relaxed">
+        <li key={`${issue.code}-${issue.nodeId ?? "global"}-${index}`} className="rounded border border-border bg-background px-2 py-1.5 text-meta leading-relaxed">
           <div className="flex items-start gap-1.5">
-            <AlertTriangle className="mt-0.5 size-3 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+            <AlertTriangle className="mt-0.5 size-3 shrink-0 text-destructive dark:text-destructive" aria-hidden="true" />
             <span className="min-w-0 flex-1">{issue.message}</span>
           </div>
           <div className="mt-1 flex items-center gap-2 pl-4">
-            <code className="text-[9.5px] text-muted-foreground">{issue.code}</code>
+            <code className="text-meta text-muted-foreground">{issue.code}</code>
             {issue.nodeId && (
-              <button type="button" onClick={() => onLocateNode(issue.nodeId!)} className="inline-flex items-center gap-0.5 text-[10px] font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+              <button type="button" onClick={() => onLocateNode(issue.nodeId!)} className="inline-flex items-center gap-0.5 text-meta font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
                 定位节点 <ArrowRight className="size-2.5" aria-hidden="true" />
               </button>
             )}
@@ -571,12 +571,12 @@ function CaseReportCard({
 }) {
   const passedRuns = caseReport.runs.filter((run) => run.passed).length;
   return (
-    <article className={cn("overflow-hidden rounded-lg border", caseReport.passed ? "border-emerald-600/30" : "border-red-500/30")}>
+    <article className={cn("overflow-hidden rounded-lg border", caseReport.passed ? "border-success/30" : "border-destructive/30")}>
       <div className="flex flex-wrap items-start gap-2 px-3 py-2.5">
         <ChainStatusIcon status={caseReport.passed ? "succeeded" : "failed"} className="mt-0.5 size-4" />
         <div className="min-w-0 flex-1">
-          <h4 className="truncate text-[12px] font-semibold">{caseReport.name}</h4>
-          <p className="mt-0.5 font-mono text-[9.5px] text-muted-foreground">{caseReport.testCaseId}</p>
+          <h4 className="truncate text-caption font-semibold">{caseReport.name}</h4>
+          <p className="mt-0.5 font-mono text-meta text-muted-foreground">{caseReport.testCaseId}</p>
         </div>
         <ChainBadge tone={caseReport.passed ? "success" : "danger"}>
           {caseReport.passed ? "通过" : "未通过"}
@@ -599,7 +599,7 @@ function CaseReportCard({
       <div className="space-y-2 p-3">
         {testCase && (
           <details className="rounded border border-border bg-muted/20">
-            <summary className="cursor-pointer px-2 py-1.5 text-[10.5px] font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">用例输入与期望</summary>
+            <summary className="cursor-pointer px-2 py-1.5 text-meta font-medium text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">用例输入与期望</summary>
             <div className="grid gap-3 border-t border-border p-2 md:grid-cols-2">
               <JsonBlock title="输入" value={testCase.input} />
               <JsonBlock title="期望产物" value={testCase.expected} />
@@ -609,8 +609,8 @@ function CaseReportCard({
 
         {caseReport.runs.length > 0 && (
           <div className="overflow-x-auto rounded border border-border">
-            <table className="w-full min-w-[520px] border-collapse text-left text-[10.5px]">
-              <thead className="bg-muted/40 text-[10px] text-muted-foreground">
+            <table className="w-full min-w-[520px] border-collapse text-left text-meta">
+              <thead className="bg-muted/40 text-meta text-muted-foreground">
                 <tr>
                   <th className="px-2 py-1.5 font-medium">运行</th>
                   <th className="px-2 py-1.5 font-medium">结果</th>
@@ -623,9 +623,9 @@ function CaseReportCard({
               <tbody>
                 {caseReport.runs.map((run, index) => (
                   <tr key={run.runId} className="border-t border-border">
-                    <td className="px-2 py-1.5 font-mono text-[9.5px]">#{index + 1}</td>
+                    <td className="px-2 py-1.5 font-mono text-meta">#{index + 1}</td>
                     <td className="px-2 py-1.5">
-                      <span className={cn("inline-flex items-center gap-1", run.passed ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300")}>
+                      <span className={cn("inline-flex items-center gap-1", run.passed ? "text-success dark:text-success" : "text-destructive dark:text-destructive")}>
                         {run.passed ? <CheckCircle2 className="size-3" aria-hidden="true" /> : <XCircle className="size-3" aria-hidden="true" />}
                         {run.passed ? "通过" : "失败"}
                       </span>
@@ -647,8 +647,8 @@ function CaseReportCard({
 
         {caseReport.runs.map((run) => run.output !== undefined && (
           <details key={`output-${run.runId}`} className="rounded border border-border">
-            <summary className="cursor-pointer px-2 py-1.5 text-[10.5px] text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">运行 {run.runId} 的输出</summary>
-            <pre className="max-h-52 overflow-auto border-t border-border bg-muted/20 p-2 text-[10px] leading-relaxed">{jsonText(run.output)}</pre>
+            <summary className="cursor-pointer px-2 py-1.5 text-meta text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">运行 {run.runId} 的输出</summary>
+            <pre className="max-h-52 overflow-auto border-t border-border bg-muted/20 p-2 text-meta leading-relaxed">{jsonText(run.output)}</pre>
           </details>
         ))}
 
@@ -657,7 +657,7 @@ function CaseReportCard({
           <div className="space-y-1.5">
             {caseReport.runs.map((run) => run.issues.length > 0 && (
               <div key={`issues-${run.runId}`}>
-                <p className="mb-1 text-[10px] text-muted-foreground">运行 {run.runId} 的问题</p>
+                <p className="mb-1 text-meta text-muted-foreground">运行 {run.runId} 的问题</p>
                 <IssueList issues={run.issues} onLocateNode={onLocateNode} />
               </div>
             ))}
@@ -675,9 +675,9 @@ function CaseReportCard({
 function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="bg-background px-2.5 py-2">
-      <p className="text-[9.5px] text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-mono text-[11px] font-medium">{value}</p>
-      <p className="mt-0.5 text-[9px] text-muted-foreground">{detail}</p>
+      <p className="text-meta text-muted-foreground">{label}</p>
+      <p className="mt-0.5 font-mono text-caption font-medium">{value}</p>
+      <p className="mt-0.5 text-meta text-muted-foreground">{detail}</p>
     </div>
   );
 }
@@ -685,8 +685,8 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
 function JsonBlock({ title, value }: { title: string; value: unknown }) {
   return (
     <div className="min-w-0">
-      <p className="mb-1 text-[10px] font-medium text-muted-foreground">{title}</p>
-      <pre className="max-h-48 overflow-auto rounded border border-border bg-background p-2 text-[10px] leading-relaxed">{jsonText(value)}</pre>
+      <p className="mb-1 text-meta font-medium text-muted-foreground">{title}</p>
+      <pre className="max-h-48 overflow-auto rounded border border-border bg-background p-2 text-meta leading-relaxed">{jsonText(value)}</pre>
     </div>
   );
 }
@@ -709,12 +709,12 @@ function HumanReviewActions({ caseReport }: { caseReport: ChainTestCaseReport })
     }
   };
   return (
-    <section className="rounded border border-violet-500/30 bg-violet-500/5 p-2.5" aria-labelledby={`human-review-${caseReport.testCaseId}`}>
-      <h5 id={`human-review-${caseReport.testCaseId}`} className="flex items-center gap-1.5 text-[11px] font-semibold text-violet-800 dark:text-violet-200">
+    <section className="rounded border border-brand/30 bg-brand/5 p-2.5" aria-labelledby={`human-review-${caseReport.testCaseId}`}>
+      <h5 id={`human-review-${caseReport.testCaseId}`} className="flex items-center gap-1.5 text-caption font-semibold text-brand dark:text-brand">
         <UserCheck className="size-3.5" aria-hidden="true" />
         人工抽检
       </h5>
-      <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">
+      <p className="mt-1 text-meta leading-relaxed text-muted-foreground">
         主观结果需要独立人工判断。批准或拒绝后会重新运行完整验收，并把决定写入报告。
       </p>
       <div className="mt-2 flex gap-1.5">
@@ -722,7 +722,7 @@ function HumanReviewActions({ caseReport }: { caseReport: ChainTestCaseReport })
           type="button"
           disabled={busy}
           onClick={() => void review(true)}
-          className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1.5 text-[10.5px] font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-45"
+          className="inline-flex items-center gap-1 rounded-md bg-success px-2.5 py-1.5 text-meta font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:opacity-45"
         >
           {busy ? <LoaderCircle className="size-3 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="size-3" aria-hidden="true" />}
           批准抽检
@@ -731,13 +731,13 @@ function HumanReviewActions({ caseReport }: { caseReport: ChainTestCaseReport })
           type="button"
           disabled={busy}
           onClick={() => void review(false)}
-          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 px-2.5 py-1.5 text-[10.5px] font-medium text-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-45 dark:text-red-300"
+          className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-2.5 py-1.5 text-meta font-medium text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-45 dark:text-destructive"
         >
           <XCircle className="size-3" aria-hidden="true" />
           拒绝抽检
         </button>
       </div>
-      {error && <p role="alert" className="mt-2 rounded border border-red-500/30 bg-red-500/5 px-2 py-1.5 text-[10.5px] text-red-700 dark:text-red-300">{error}</p>}
+      {error && <p role="alert" className="mt-2 rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-meta text-destructive dark:text-destructive">{error}</p>}
     </section>
   );
 }
@@ -785,29 +785,29 @@ function TestInputDrawer({
         <div className="grid gap-4 md:grid-cols-[0.9fr_1.1fr]">
           <div className="space-y-3">
             <section>
-              <h3 className="mb-1.5 text-[11.5px] font-semibold">入口 Schema</h3>
-              <pre className="max-h-52 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[10px] leading-relaxed">{jsonText(draft.definition.inputSchema)}</pre>
+              <h3 className="mb-1.5 text-caption font-semibold">入口 Schema</h3>
+              <pre className="max-h-52 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-meta leading-relaxed">{jsonText(draft.definition.inputSchema)}</pre>
             </section>
             <section>
               <div className="mb-1.5 flex items-center justify-between">
-                <h3 className="text-[11.5px] font-semibold">标准用例与示例</h3>
-                <span className="text-[10px] text-muted-foreground">已选 {selectedCaseIds.length} / {tests.length}</span>
+                <h3 className="text-caption font-semibold">标准用例与示例</h3>
+                <span className="text-meta text-muted-foreground">已选 {selectedCaseIds.length} / {tests.length}</span>
               </div>
               {tests.length === 0 ? (
-                <p className="rounded-md border border-dashed border-border px-2.5 py-3 text-[10.5px] leading-relaxed text-muted-foreground">尚未配置标准用例。仍可试跑入口输入，但无法满足标准用例验收门槛。</p>
+                <p className="rounded-md border border-dashed border-border px-2.5 py-3 text-meta leading-relaxed text-muted-foreground">尚未配置标准用例。仍可试跑入口输入，但无法满足标准用例验收门槛。</p>
               ) : (
                 <div className="space-y-1.5">
                   {tests.map((test) => (
                     <div key={test.id} className="rounded-md border border-border p-2">
                       <label className="flex cursor-pointer items-start gap-2">
                         <input type="checkbox" checked={selectedCaseIds.includes(test.id)} onChange={() => toggleTest(test.id)} className="mt-0.5 size-3.5 accent-violet-600" />
-                        <span className="min-w-0 flex-1 text-[10.5px] font-medium leading-relaxed">{test.name}</span>
+                        <span className="min-w-0 flex-1 text-meta font-medium leading-relaxed">{test.name}</span>
                         {test.requiresHumanReview && <ChainBadge tone="warning">需人工</ChainBadge>}
                       </label>
                       <button
                         type="button"
                         onClick={() => onInputJsonChange(JSON.stringify(test.input, null, 2))}
-                        className="ml-5 mt-1 inline-flex items-center gap-1 text-[10px] text-violet-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 dark:text-violet-300"
+                        className="ml-5 mt-1 inline-flex items-center gap-1 text-meta text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 dark:text-brand"
                       >
                         使用此示例 <ArrowRight className="size-2.5" aria-hidden="true" />
                       </button>
@@ -820,7 +820,7 @@ function TestInputDrawer({
 
           <section className="flex min-h-0 flex-col">
             <div className="mb-1.5 flex items-center justify-between">
-              <label htmlFor="test-input-json" className="text-[11.5px] font-semibold">测试输入 JSON</label>
+              <label htmlFor="test-input-json" className="text-caption font-semibold">测试输入 JSON</label>
               <button
                 type="button"
                 onClick={() => {
@@ -830,7 +830,7 @@ function TestInputDrawer({
                     onInputJsonChange(inputJson);
                   }
                 }}
-                className="text-[10px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                className="text-meta text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
               >
                 格式化
               </button>
@@ -842,32 +842,32 @@ function TestInputDrawer({
               onChange={(event) => onInputJsonChange(event.target.value)}
               spellCheck={false}
               disabled={running}
-              className="min-h-72 flex-1 resize-y rounded-md border border-border bg-terminal p-3 font-mono text-[11px] leading-relaxed text-terminal-foreground outline-none focus:border-violet-500 disabled:opacity-60"
+              className="min-h-72 flex-1 resize-y rounded-md border border-border bg-terminal p-3 font-mono text-caption leading-relaxed text-terminal-foreground outline-none focus:border-brand disabled:opacity-60"
               aria-describedby={inputError ? "test-input-error" : undefined}
               aria-invalid={!!inputError}
             />
-            <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">仅接受 JSON 对象。示例只帮助填写，不会替代真实执行。</p>
+            <p className="mt-1.5 text-meta leading-relaxed text-muted-foreground">仅接受 JSON 对象。示例只帮助填写，不会替代真实执行。</p>
           </section>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <p className="text-[10.5px] text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             本次将执行{fullRegression ? "完整回归" : "受影响用例回归"} · {selectedCaseIds.length} 个标准用例
           </p>
           <div className="flex gap-2">
-            <button type="button" onClick={onClose} disabled={running} className="rounded-md border border-border px-3 py-1.5 text-[11px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-45">取消</button>
+            <button type="button" onClick={onClose} disabled={running} className="rounded-md border border-border px-3 py-1.5 text-caption hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-45">取消</button>
             <button
               type="button"
               onClick={onRun}
               disabled={running || (tests.length > 0 && selectedCaseIds.length === 0)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-violet-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-caption font-medium text-white hover:bg-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:opacity-45"
             >
               {running ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
               {running ? "等待测试结果" : "开始真实测试"}
             </button>
           </div>
         </div>
-        {inputError && <p id="test-input-error" className="rounded border border-red-500/25 bg-red-500/5 px-2.5 py-2 text-[10.5px] text-red-700 dark:text-red-300" role="alert">{inputError}</p>}
+        {inputError && <p id="test-input-error" className="rounded border border-destructive/25 bg-destructive/5 px-2.5 py-2 text-meta text-destructive dark:text-destructive" role="alert">{inputError}</p>}
       </div>
     </ChainDialog>
   );

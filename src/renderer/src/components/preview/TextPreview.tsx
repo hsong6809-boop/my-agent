@@ -21,7 +21,7 @@ export function TextPreview({ text, truncated }: { text: string; truncated?: boo
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-1 text-[11px] text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3 py-1 text-caption text-muted-foreground">
         <button
           onClick={() => setWrap((value) => !value)}
           className="rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
@@ -30,9 +30,9 @@ export function TextPreview({ text, truncated }: { text: string; truncated?: boo
         </button>
         <span className="ml-auto font-mono tabular-nums">{allLines.length} 行</span>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-[1.65]">
+      <div className="min-h-0 flex-1 overflow-auto font-mono text-caption leading-[1.65]">
         <div className="flex min-h-full">
-          <div className="shrink-0 select-none border-r border-border/60 bg-muted/30 px-2 py-2 text-right text-muted-foreground/50 tabular-nums">
+          <div className="shrink-0 select-none border-r border-border/60 bg-muted/30 px-2 py-2 text-right text-muted-2 tabular-nums">
             {lines.map((_, index) => (
               <div key={index}>{index + 1}</div>
             ))}
@@ -50,7 +50,7 @@ export function TextPreview({ text, truncated }: { text: string; truncated?: boo
         </div>
       </div>
       {clipped && (
-        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground">
+        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-caption text-muted-foreground">
           内容较长，仅显示前 {Math.min(lines.length, MAX_RENDERED_LINES)} 行；用「系统程序打开」查看全文
         </div>
       )}
@@ -108,7 +108,7 @@ const MAX_COLS = 30;
 export function GridTable({ rows, label }: { rows: string[][]; label?: string }) {
   if (rows.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-[12.5px] text-muted-foreground">
+      <div className="flex flex-1 items-center justify-center text-body text-muted-foreground">
         表格为空
       </div>
     );
@@ -122,12 +122,12 @@ export function GridTable({ rows, label }: { rows: string[][]; label?: string })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {label && (
-        <div className="shrink-0 border-b border-border/70 px-3 py-1 text-[11px] text-muted-foreground">
+        <div className="shrink-0 border-b border-border/70 px-3 py-1 text-caption text-muted-foreground">
           {label}
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-[11.5px]">
+        <table className="w-full border-collapse text-caption">
           <thead className="sticky top-0 z-10">
             <tr>
               {Array.from({ length: columns }, (_, index) => (
@@ -158,7 +158,7 @@ export function GridTable({ rows, label }: { rows: string[][]; label?: string })
         </table>
       </div>
       {clippedRows && (
-        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground">
+        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-caption text-muted-foreground">
           仅显示前 {MAX_ROWS} 行
         </div>
       )}
@@ -181,7 +181,7 @@ export function CsvPreview({
     <div className="flex min-h-0 flex-1 flex-col">
       <GridTable rows={rows} />
       {truncated && (
-        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground">
+        <div className="shrink-0 border-t border-border/70 bg-muted/40 px-3 py-1 text-caption text-muted-foreground">
           文件较大，仅解析了前部分内容
         </div>
       )}

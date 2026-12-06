@@ -14,9 +14,9 @@ export function PermissionPrompts() {
         {list.map((req) => (
           <div
             key={req.id}
-            className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/10"
+            className="rounded-xl border border-warning/70 bg-warning px-3 py-2.5 dark:border-warning/30 dark:bg-warning/10"
           >
-            <div className="mb-1 text-[12.5px] font-medium text-amber-900 dark:text-amber-200">
+            <div className="mb-1 text-body font-medium text-warning dark:text-warning">
               等待授权：<span className="font-mono">{req.permission}</span>
             </div>
             {req.patterns?.length > 0 && (
@@ -24,7 +24,7 @@ export function PermissionPrompts() {
                 {req.patterns.slice(0, 4).map((line, i) => (
                   <div
                     key={i}
-                    className="truncate font-mono text-[12px] text-amber-800/80 dark:text-amber-200/70"
+                    className="truncate font-mono text-caption text-warning dark:text-warning"
                   >
                     {line}
                   </div>
@@ -34,7 +34,7 @@ export function PermissionPrompts() {
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => void reply(req.id, "once")}
-                className="rounded-lg bg-amber-600 px-2.5 py-1 text-[12.5px] text-white transition-opacity hover:opacity-90 dark:bg-amber-500"
+                className="rounded-lg bg-warning px-2.5 py-1 text-body text-white transition-opacity hover:opacity-90 dark:bg-warning"
               >
                 允许一次
               </button>
@@ -43,13 +43,13 @@ export function PermissionPrompts() {
                 title={
                   req.always?.length ? `之后放行：${req.always.join("  ")}` : undefined
                 }
-                className="rounded-lg border border-amber-400 px-2.5 py-1 text-[12.5px] text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-500/50 dark:text-amber-200 dark:hover:bg-amber-500/20"
+                className="rounded-lg border border-warning px-2.5 py-1 text-body text-warning transition-colors hover:bg-warning dark:border-warning/50 dark:text-warning dark:hover:bg-warning/20"
               >
                 总是允许
               </button>
               <button
                 onClick={() => void reply(req.id, "reject")}
-                className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent"
+                className="rounded-lg border border-border px-2.5 py-1 text-body transition-colors hover:bg-accent"
               >
                 拒绝
               </button>

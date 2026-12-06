@@ -225,8 +225,8 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold">添加节点</h2>
-          <p className="text-[10.5px] text-muted-foreground">当前支持 10 类执行器</p>
+          <h2 className="text-body font-semibold">添加节点</h2>
+          <p className="text-meta text-muted-foreground">当前支持 10 类执行器</p>
         </div>
         <button
           type="button"
@@ -247,13 +247,13 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索节点"
             aria-label="搜索节点"
-            className="h-9 w-full rounded-md border border-input bg-background pr-2 pl-8 text-[12px] outline-none focus:border-brand/60"
+            className="h-9 w-full rounded-md border border-input bg-background pr-2 pl-8 text-caption outline-none focus:border-brand/60"
           />
         </label>
-        <div aria-live="polite" className="mt-2 min-h-4 text-[10.5px] text-muted-foreground">
+        <div aria-live="polite" className="mt-2 min-h-4 text-meta text-muted-foreground">
           {saveState === "saving" && "正在保存节点…"}
           {saveState === "saved" && (
-            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-success dark:text-success">
               <CheckCircle2 className="size-3" />已自动保存到临时草稿
             </span>
           )}
@@ -264,7 +264,7 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {groups.map(({ group, types }) => (
           <section key={group} className="mb-5 last:mb-0">
-            <h3 className="mb-2 flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+            <h3 className="mb-2 flex items-center justify-between text-caption font-semibold text-muted-foreground">
               <span>{GROUP_LABELS[group]}</span>
               <span className="font-normal">{types.length}</span>
             </h3>
@@ -285,14 +285,14 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
-                        <span className="text-[12px] font-medium">{CHAIN_NODE_LABELS[type]}</span>
+                        <span className="text-caption font-medium">{CHAIN_NODE_LABELS[type]}</span>
                         {!available && (
-                          <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-[9.5px] text-muted-foreground">
+                          <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-meta text-muted-foreground">
                             即将支持
                           </span>
                         )}
                       </span>
-                      <span className="mt-1 block text-[10.5px] leading-relaxed text-muted-foreground">
+                      <span className="mt-1 block text-meta leading-relaxed text-muted-foreground">
                         {NODE_DESCRIPTIONS[type]}
                       </span>
                     </span>
@@ -304,7 +304,7 @@ export function NodePalette({ draft, onClose, onAdded }: NodePaletteProps) {
           </section>
         ))}
         {groups.length === 0 && (
-          <p className="px-2 py-8 text-center text-[12px] text-muted-foreground">没有匹配的节点类型。</p>
+          <p className="px-2 py-8 text-center text-caption text-muted-foreground">没有匹配的节点类型。</p>
         )}
       </div>
     </section>

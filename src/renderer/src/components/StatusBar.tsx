@@ -25,15 +25,13 @@ export function StatusBar() {
   }, [projectDir]);
 
   return (
-    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-muted/30 px-3 text-[11px] text-muted-foreground">
+    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border bg-muted/30 px-3 text-caption text-muted-foreground">
+      {/* 全站唯一的常驻引擎连接指示；标题栏与右栏的点是重复信息，已删除 */}
       <span className="flex items-center gap-1.5">
         <span
-          className={cn(
-            "size-1.5 rounded-full",
-            connected ? "bg-emerald-500" : "bg-muted-foreground/40",
-          )}
+          className={cn("size-1.5 rounded-full", connected ? "bg-success" : "bg-muted-2")}
         />
-        {connected ? "sidecar connected" : "sidecar 未连接"}
+        {connected ? "引擎已连接" : "引擎未连接"}
       </span>
 
       {branch && (
@@ -43,12 +41,9 @@ export function StatusBar() {
         </span>
       )}
 
-      <span className="hidden sm:inline">UTF-8</span>
-      <span className="hidden md:inline">TypeScript / React</span>
-
       <span className="ml-auto flex min-w-0 items-center gap-1">
         <span className="truncate font-mono">
-          {sessionId ? `session / ${sessionId.slice(0, 12)}` : "no session"}
+          {sessionId ? `会话 / ${sessionId.slice(0, 12)}` : "未选择会话"}
         </span>
       </span>
     </footer>

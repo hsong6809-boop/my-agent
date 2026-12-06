@@ -14,11 +14,25 @@ import {
 import { modelKey, useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { requestScrollToMessage } from "@/lib/message-scroll";
+import { requestComposerInsert } from "@/lib/composer-bridge";
 import { pushEscapeHandler } from "@/lib/escape-stack";
 import type { Message } from "@/lib/types";
 import type { ProjectAgentsPreview, ProjectAgentsWriteMode } from "@/lib/agent";
 
 const EMPTY_MESSAGES: Message[] = [];
+
+/**
+ * 没有输入框接管这段文本时的退路：复制到剪贴板，绝不猜着往别的表单里写。
+ * 命令面板在任务页/技能页也能打开，那边没有输入框，写进去就是污染别人的表单。
+ */
+async function copyToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    useApp.setState({ notice: "已复制到剪贴板" });
+  } catch {
+    useApp.setState({ notice: `复制失败，请手动输入 ${text.trim()}` });
+  }
+}
 
 interface Entry {
   id: string;
@@ -56,7 +70,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 
 function Key({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border bg-background px-1 py-0.5 font-sans text-[10px] leading-none text-muted-foreground shadow-sm">
+    <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border bg-background px-1 py-0.5 font-sans text-meta leading-none text-muted-foreground shadow-sm">
       {children}
     </kbd>
   );
@@ -66,7 +80,7 @@ function Key({ children }: { children: ReactNode }) {
 function DiffBody({ diff }: { diff: string }) {
   const lines = diff.split("\n");
   return (
-    <pre className="min-h-0 flex-1 overflow-auto px-4 py-3 text-[12px] leading-relaxed">
+    <pre className="min-h-0 flex-1 overflow-auto px-4 py-3 text-caption leading-relaxed">
       {lines.map((line, lineIndex) => {
         const added = line.startsWith("+");
         const removed = line.startsWith("-");
@@ -75,8 +89,8 @@ function DiffBody({ diff }: { diff: string }) {
             key={lineIndex}
             className={cn(
               "whitespace-pre-wrap break-all",
-              added && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-              removed && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+              added && "bg-success/10 text-success dark:text-success",
+              removed && "bg-destructive/10 text-destructive dark:text-destructive",
               !added && !removed && "text-muted-foreground",
             )}
           >
@@ -224,11 +238,10 @@ export function CommandPalette() {
         label: `/${c.name}`,
         hint: c.description ?? c.source,
         run: () => {
-          const el = document.querySelector<HTMLTextAreaElement>("textarea");
-          if (el) {
-            el.value = `/${c.name} `;
-            el.focus();
-          }
+          const text = `/${c.name} `;
+          // 由 Composer 通过 composer-bridge 接管；返回 false 说明当前页没有输入框
+          if (requestComposerInsert(text)) return;
+          void copyToClipboard(text);
         },
       });
     }
@@ -329,7 +342,7 @@ export function CommandPalette() {
     <>
       {open && (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-[var(--z-palette,70)] flex items-start justify-center bg-black/30 pt-[12vh] backdrop-blur-[2px]"
       onMouseDown={() => setOpen(false)}
     >
       <div
@@ -360,7 +373,7 @@ export function CommandPalette() {
               }
             }}
             placeholder="搜索会话、命令、模型、Agent、消息…"
-            className="min-w-0 flex-1 bg-transparent py-3.5 text-[14px] outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent py-3.5 text-title outline-none placeholder:text-muted-foreground"
           />
           {query && (
             <button
@@ -380,7 +393,7 @@ export function CommandPalette() {
 
         <div ref={listRef} className="max-h-[52vh] overflow-y-auto px-2 py-2">
           {filtered.length === 0 && (
-            <div className="px-3 py-8 text-center text-[13px] text-muted-foreground">
+            <div className="px-3 py-8 text-center text-body text-muted-foreground">
               没有找到“{query}”
             </div>
           )}
@@ -388,7 +401,7 @@ export function CommandPalette() {
             const GroupIcon = GROUP_ICON[group.name] ?? Search;
             return (
               <div key={group.name} className="mb-1 last:mb-0">
-                <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-1.5 text-[11px] font-medium tracking-wide text-muted-foreground">
+                <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-1.5 text-caption font-medium tracking-wide text-muted-foreground">
                   <GroupIcon className="size-3" />
                   {group.name}
                 </div>
@@ -399,7 +412,7 @@ export function CommandPalette() {
                     onMouseEnter={() => setIndex(flatIndex)}
                     onClick={() => choose(entry)}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                      "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-body transition-colors",
                       flatIndex === index
                         ? "bg-brand-soft text-foreground dark:bg-muted"
                         : "hover:bg-accent/60",
@@ -409,7 +422,7 @@ export function CommandPalette() {
                       <Highlight text={entry.label} query={query} />
                     </span>
                     {entry.hint && (
-                      <span className="max-w-[48%] shrink-0 truncate text-[11.5px] text-muted-foreground">
+                      <span className="max-w-[48%] shrink-0 truncate text-caption text-muted-foreground">
                         {entry.hint}
                       </span>
                     )}
@@ -423,7 +436,7 @@ export function CommandPalette() {
           })}
         </div>
 
-        <div className="flex items-center gap-4 border-t border-border bg-muted/30 px-4 py-2 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-4 border-t border-border bg-muted/30 px-4 py-2 text-caption text-muted-foreground">
           <span className="flex items-center gap-1">
             <Key><ArrowUp className="size-3" /></Key>
             <Key><ArrowDown className="size-3" /></Key>
@@ -446,7 +459,7 @@ export function CommandPalette() {
       )}
       {agentsPreview && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[var(--z-dialog,60)] flex items-center justify-center bg-black/40 p-4"
           onMouseDown={() => setAgentsPreview(null)}
         >
           <div
@@ -457,10 +470,10 @@ export function CommandPalette() {
           >
             <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold">
+                <div className="text-title font-semibold">
                   {agentsPreview.exists ? "更新 AGENTS.md" : "生成 AGENTS.md"}
                 </div>
-                <div className="truncate text-[11.5px] text-muted-foreground">
+                <div className="truncate text-caption text-muted-foreground">
                   {agentsPreview.path}
                 </div>
               </div>
@@ -478,7 +491,7 @@ export function CommandPalette() {
                   onClick={() => setAgentsView("side")}
                   aria-pressed={agentsView === "side"}
                   className={cn(
-                    "rounded-md px-2 py-1 text-[11.5px] transition-colors",
+                    "rounded-md px-2 py-1 text-caption transition-colors",
                     agentsView === "side"
                       ? "bg-brand-soft text-foreground dark:bg-muted"
                       : "text-muted-foreground hover:bg-accent/60",
@@ -490,7 +503,7 @@ export function CommandPalette() {
                   onClick={() => setAgentsView("diff")}
                   aria-pressed={agentsView === "diff"}
                   className={cn(
-                    "rounded-md px-2 py-1 text-[11.5px] transition-colors",
+                    "rounded-md px-2 py-1 text-caption transition-colors",
                     agentsView === "diff"
                       ? "bg-brand-soft text-foreground dark:bg-muted"
                       : "text-muted-foreground hover:bg-accent/60",
@@ -498,7 +511,7 @@ export function CommandPalette() {
                 >
                   差异
                 </button>
-                <span className="ml-auto text-[11px] text-muted-foreground">
+                <span className="ml-auto text-caption text-muted-foreground">
                   {agentsView === "diff" ? "当前文件 → 合并后内容" : "左侧为当前文件，右侧为草稿"}
                 </span>
               </div>
@@ -508,29 +521,29 @@ export function CommandPalette() {
             ) : agentsPreview.exists ? (
               <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border overflow-hidden">
                 <section className="flex min-h-0 flex-col">
-                  <div className="border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+                  <div className="border-b border-border px-3 py-1 text-caption text-muted-foreground">
                     当前文件
                   </div>
-                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-[12px] leading-relaxed">
+                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-caption leading-relaxed">
                     {agentsPreview.current ?? "（当前文件无法读取，只能覆盖写入或手动处理）"}
                   </pre>
                 </section>
                 <section className="flex min-h-0 flex-col">
-                  <div className="border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+                  <div className="border-b border-border px-3 py-1 text-caption text-muted-foreground">
                     草稿
                   </div>
-                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-[12px] leading-relaxed">
+                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-caption leading-relaxed">
                     {agentsPreview.draft}
                   </pre>
                 </section>
               </div>
             ) : (
-              <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 text-[12.5px] leading-relaxed">
+              <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 text-body leading-relaxed">
                 {agentsPreview.draft}
               </pre>
             )}
             <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
-              <span className="max-w-[54%] text-[11.5px] text-muted-foreground">
+              <span className="max-w-[54%] text-caption text-muted-foreground">
                 {agentsPreview.exists
                   ? "合并只替换 <!-- lian:auto --> 区块，区块外手写内容保留；写入前备份为 AGENTS.md.bak-<时间戳>，只保留最近 5 份"
                   : "将写入项目根目录"}
@@ -538,7 +551,7 @@ export function CommandPalette() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setAgentsPreview(null)}
-                  className="rounded-lg border border-border px-3 py-1.5 text-[12.5px] transition-colors hover:bg-accent"
+                  className="rounded-lg border border-border px-3 py-1.5 text-body transition-colors hover:bg-accent"
                 >
                   取消
                 </button>
@@ -546,7 +559,7 @@ export function CommandPalette() {
                   <button
                     onClick={() => void writeAgents("replace")}
                     disabled={agentsBusy}
-                    className="rounded-lg border border-rose-500/40 px-3 py-1.5 text-[12.5px] text-rose-600 transition-colors hover:bg-rose-500/10 disabled:opacity-60 dark:text-rose-300"
+                    className="rounded-lg border border-destructive/40 px-3 py-1.5 text-body text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-60 dark:text-destructive"
                   >
                     覆盖写入（危险）
                   </button>
@@ -554,7 +567,7 @@ export function CommandPalette() {
                 <button
                   onClick={() => void writeAgents("merge")}
                   disabled={agentsBusy}
-                  className="rounded-lg bg-foreground px-3 py-1.5 text-[12.5px] font-medium text-background transition-opacity disabled:opacity-60"
+                  className="rounded-lg bg-foreground px-3 py-1.5 text-body font-medium text-background transition-opacity disabled:opacity-60"
                 >
                   {agentsBusy ? "写入中…" : agentsPreview.exists ? "合并写入" : "写入"}
                 </button>

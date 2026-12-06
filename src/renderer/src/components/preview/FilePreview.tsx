@@ -39,7 +39,7 @@ export function FilePreview({ file }: { file: OpenedFile }) {
 
 function Fallback({ message }: { message: string }) {
   return (
-    <div className="flex flex-1 items-center justify-center px-4 text-center text-[12.5px] text-muted-foreground">
+    <div className="flex flex-1 items-center justify-center px-4 text-center text-body text-muted-foreground">
       {message}
     </div>
   );

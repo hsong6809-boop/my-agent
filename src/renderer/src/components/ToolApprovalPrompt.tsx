@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { ChevronRight, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { sessionTitleOf, useApp } from "@/store/app-store";
+import type { SessionInfo } from "@/lib/types";
 import {
-  approvalScopeKey,
-  canRememberApproval,
+  approvalScopeOptions,
+  splitApprovalQueue,
   useApproval,
   type ApprovalRequest,
+  type ApprovalScope,
 } from "@/store/approval";
 
 const FIELD_FOLD_CHARS = 2000;
@@ -140,7 +143,7 @@ function FieldValue({ text }: { text: string }) {
       </span>
       <button
         onClick={() => setExpanded((value) => !value)}
-        className="self-start rounded border border-amber-400/70 px-1.5 py-0.5 text-[11px] text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:text-amber-200 dark:hover:bg-amber-500/20"
+        className="self-start rounded border border-warning/60 px-1.5 py-0.5 text-caption text-warning hover:bg-warning/10"
       >
         {expanded ? "收起" : `展开全部（共 ${text.length} 字符）`}
       </button>
@@ -150,22 +153,22 @@ function FieldValue({ text }: { text: string }) {
 
 function DiffBlock({ ops }: { ops: DiffOp[] }) {
   return (
-    <div className="max-h-[320px] overflow-auto rounded-md border border-amber-300/60 bg-background font-mono text-[11.5px] leading-[1.55] dark:border-amber-500/30">
+    <div className="max-h-[320px] overflow-auto rounded-md border border-warning/50 bg-background font-mono text-caption leading-[1.55]">
       {ops.map((op, index) => (
         <div
           key={index}
           className={cn(
             "flex gap-1 px-2",
-            op.kind === "hunk" && "select-none bg-muted/60 text-[10.5px] text-muted-foreground",
-            op.kind === "add" && "bg-emerald-500/10 dark:bg-emerald-500/20",
-            op.kind === "del" && "bg-rose-500/10 dark:bg-rose-500/20",
+            op.kind === "hunk" && "select-none bg-muted/60 text-meta text-muted-foreground",
+            op.kind === "add" && "bg-success/10",
+            op.kind === "del" && "bg-destructive/10",
           )}
         >
           <span
             className={cn(
               "w-2.5 shrink-0 select-none",
-              op.kind === "add" && "text-emerald-700 dark:text-emerald-400",
-              op.kind === "del" && "text-rose-700 dark:text-rose-400",
+              op.kind === "add" && "text-success",
+              op.kind === "del" && "text-destructive",
             )}
           >
             {op.kind === "add" ? "+" : op.kind === "del" ? "-" : " "}
@@ -177,13 +180,14 @@ function DiffBlock({ ops }: { ops: DiffOp[] }) {
   );
 }
 
-function ApprovalCard({ request }: { request: ApprovalRequest }) {
+function ApprovalCard({ request, sessions }: { request: ApprovalRequest; sessions: SessionInfo[] }) {
   const approve = useApproval((s) => s.approve);
   const reject = useApproval((s) => s.reject);
-  const [remember, setRemember] = useState(false);
+  const [scope, setScope] = useState<ApprovalScope>("once");
 
-  const rememberEnabled = canRememberApproval(request);
-  const sessionScope = approvalScopeKey(request);
+  const options = useMemo(() => approvalScopeOptions(request), [request]);
+  const selected = options.find((option) => option.value === scope) ?? options[0];
+  const sessionLabel = sessionTitleOf(sessions, request.sessionId);
   const args = useMemo(() => maskedArgs(request.args), [request.args]);
   const entries = Object.entries(args);
   const payload = writePayload(request);
@@ -200,31 +204,33 @@ function ApprovalCard({ request }: { request: ApprovalRequest }) {
     <div
       role="alertdialog"
       aria-label="高风险操作确认"
-      className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/10"
+      className="rounded-xl border border-warning/60 bg-warning/10 px-3 py-2.5"
     >
-      <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-900 dark:text-amber-200">
+      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-body font-medium text-warning">
         <ShieldAlert className="size-3.5 shrink-0" />
         需要你确认：<span className="font-mono">{request.tool}</span>
-        {request.origin && <span className="truncate font-normal opacity-70">· {request.origin}</span>}
+        {request.sessionId && (
+          <span className="rounded border border-warning/50 px-1 text-caption font-normal text-foreground">
+            会话「{sessionLabel}」
+          </span>
+        )}
+        {request.origin && <span className="truncate font-normal text-muted-foreground">· {request.origin}</span>}
       </div>
       {oversized ? (
-        <div className="mb-2 rounded-md border border-amber-400/70 px-2 py-1 text-[11.5px] text-amber-900 dark:border-amber-500/40 dark:text-amber-200">
+        <div className="mb-2 rounded-md border border-warning/60 px-2 py-1 text-caption text-warning">
           内容过大，请在文件系统核对（{formatBytes(bytes)}，展示上限 {formatBytes(MAX_DISPLAY_BYTES)}）
         </div>
       ) : (
         <>
           {entries.filter(([key]) => key !== contentKey).map(([key, value]) => (
-            <div
-              key={key}
-              className="mb-1 break-words font-mono text-[12px] text-amber-800/80 dark:text-amber-200/70"
-            >
-              <span className="opacity-70">{key}: </span>
+            <div key={key} className="mb-1 break-words font-mono text-caption text-foreground">
+              <span className="text-muted-foreground">{key}: </span>
               <FieldValue text={formatValue(value)} />
             </div>
           ))}
           {payload && (
             <div className="mb-2">
-              <div className="mb-1 text-[11px] text-amber-800/80 dark:text-amber-200/70">
+              <div className="mb-1 text-caption text-muted-foreground">
                 {diff ? `写入内容差异（${payload.key}）` : `写入内容全文（${payload.key}）`}
               </div>
               {diff ? <DiffBlock ops={diff} /> : <FieldValue text={payload.text} />}
@@ -233,49 +239,100 @@ function ApprovalCard({ request }: { request: ApprovalRequest }) {
         </>
       )}
       {request.callId && (
-        <div className="mb-1 break-all font-mono text-[11px] text-amber-800/70 dark:text-amber-200/60">
+        <div className="mb-1 break-all font-mono text-caption text-muted-foreground">
           调用 ID：{request.callId}
         </div>
       )}
-      <div className="mb-2 text-[11px] text-amber-800/70 dark:text-amber-200/60">
-        {rememberEnabled
-          ? `授权范围：${request.tool} @ ${request.origin}，参数完全匹配；本次仅限调用 ${request.callId}`
-          : "授权范围：仅本次调用，不记住站点"}
-      </div>
-      <label className="mb-2 flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200">
-        <input
-          type="checkbox"
-          checked={remember}
-          disabled={!sessionScope}
-          onChange={(event) => setRemember(event.target.checked)}
-          className="size-3 accent-amber-600"
-        />
-        本次会话允许该工具（参数完全一致时不再询问）
-      </label>
+
+      {/* 记住范围只剩这一组单选：两个规则相反的旧入口合并掉，不可选的档位就地说明原因 */}
+      <fieldset className="mb-2 flex flex-col gap-1">
+        <legend className="mb-1 text-caption text-foreground">记住范围</legend>
+        {options.map((option) => {
+          const disabled = Boolean(option.disabledReason);
+          const active = selected.value === option.value;
+          return (
+            <label
+              key={option.value}
+              className={cn(
+                "flex items-start gap-1.5 rounded-md border px-2 py-1 transition-colors",
+                active && !disabled ? "border-warning/60 bg-warning/10" : "border-border",
+                disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-accent",
+              )}
+            >
+              <input
+                type="radio"
+                name={`approval-scope-${request.id}`}
+                value={option.value}
+                checked={active}
+                disabled={disabled}
+                onChange={() => setScope(option.value)}
+                className="mt-0.5 size-3 shrink-0 accent-warning"
+              />
+              <span className="min-w-0">
+                <span className="block text-caption text-foreground">{option.label}</span>
+                <span className="block text-caption text-muted-foreground">
+                  {disabled ? option.disabledReason : option.hint}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+
       <div className="flex flex-wrap items-center gap-2">
         <button
-          onClick={() => void approve(request.id, remember)}
-          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[12.5px] text-white transition-opacity hover:opacity-90 dark:bg-amber-500"
+          onClick={() => void approve(request.id, selected.value)}
+          className="rounded-lg bg-warning px-2.5 py-1 text-body text-warning-foreground transition-opacity hover:opacity-90"
         >
-          {remember ? "允许（连同会话范围）" : "允许这一次"}
-        </button>
-        <button
-          onClick={() => void approve(request.id, true)}
-          disabled={!rememberEnabled}
-          title={rememberEnabled ? "仅本会话内对相同站点、相同浏览器工具和完全相同参数生效" : "只有带完整调用身份的浏览器写工具才能记住授权范围"}
-          className="rounded-lg border border-amber-400 px-2.5 py-1 text-[12.5px] text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/50 dark:text-amber-200 dark:hover:bg-amber-500/20"
-        >
-          记住此工具与参数范围
+          允许（{selected.label}）
         </button>
         <button
           onClick={() => void reject(request.id)}
-          className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent"
+          className="rounded-lg border border-border px-2.5 py-1 text-body transition-colors hover:bg-accent"
         >
           拒绝
         </button>
-        <span className="ml-auto text-[11px] text-amber-800/70 dark:text-amber-200/60">
+        <span className="ml-auto text-caption text-muted-foreground">
           25 秒内未确认将自动拒绝
         </span>
+      </div>
+    </div>
+  );
+}
+
+export interface ApprovalPromptViewProps {
+  queue: ApprovalRequest[];
+  currentSessionId: string | null | undefined;
+  sessions: SessionInfo[];
+}
+
+/** 纯展示层：分组与折叠不依赖订阅，便于单测直接喂数据 */
+export function ApprovalPromptView({ queue, currentSessionId, sessions }: ApprovalPromptViewProps) {
+  const { current, others } = splitApprovalQueue(queue, currentSessionId);
+  if (!queue.length) return null;
+
+  return (
+    <div className="shrink-0 px-6">
+      <div className="mx-auto flex max-w-[920px] flex-col gap-2 pb-2">
+        {current.map((request) => (
+          <ApprovalCard key={request.id} request={request} sessions={sessions} />
+        ))}
+        {others.length > 0 && (
+          <details className="group rounded-xl border border-border bg-card px-3 py-2">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-body text-muted-foreground marker:hidden [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+              其他会话 {others.length} 条待审批
+              <span className="truncate text-caption text-muted-2">
+                · 展开查看详情，这些审批只作用于各自会话
+              </span>
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              {others.map((request) => (
+                <ApprovalCard key={request.id} request={request} sessions={sessions} />
+              ))}
+            </div>
+          </details>
+        )}
       </div>
     </div>
   );
@@ -287,14 +344,7 @@ function ApprovalCard({ request }: { request: ApprovalRequest }) {
  */
 export function ToolApprovalPrompt() {
   const queue = useApproval((s) => s.queue);
-
-  if (!queue.length) return null;
-
-  return (
-    <div className="shrink-0 px-6">
-      <div className="mx-auto flex max-w-[920px] flex-col gap-2 pb-2">
-        {queue.map((request) => <ApprovalCard key={request.id} request={request} />)}
-      </div>
-    </div>
-  );
+  const currentSessionId = useApp((s) => s.sessionId);
+  const sessions = useApp((s) => s.allSessions);
+  return <ApprovalPromptView queue={queue} currentSessionId={currentSessionId} sessions={sessions} />;
 }

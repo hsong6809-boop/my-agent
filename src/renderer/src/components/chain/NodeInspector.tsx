@@ -24,9 +24,9 @@ import {
 import { cn } from "@/lib/utils";
 import { ChainNodeIcon } from "./chain-ui";
 
-const INPUT_CLASS = "mt-1 h-9 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground outline-none focus:border-brand/60";
-const TEXTAREA_CLASS = "mt-1 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-[12px] leading-relaxed text-foreground outline-none focus:border-brand/60";
-const MONO_CLASS = "mt-1 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground outline-none focus:border-brand/60";
+const INPUT_CLASS = "mt-1 h-9 w-full rounded-md border border-input bg-background px-2.5 text-caption text-foreground outline-none focus:border-brand/60";
+const TEXTAREA_CLASS = "mt-1 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-caption leading-relaxed text-foreground outline-none focus:border-brand/60";
+const MONO_CLASS = "mt-1 w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 font-mono text-caption leading-relaxed text-foreground outline-none focus:border-brand/60";
 
 type SaveState = "idle" | "unsaved" | "saving" | "saved" | "error";
 
@@ -49,14 +49,14 @@ function FormSection({
 }) {
   return (
     <details open={defaultOpen} className="border-b border-border">
-      <summary className="cursor-pointer list-none px-4 py-3 text-[12px] font-semibold marker:hidden">
+      <summary className="cursor-pointer list-none px-4 py-3 text-caption font-semibold marker:hidden">
         <span className="flex items-center justify-between gap-2">
           <span>{title}</span>
-          <span className="text-[10px] font-normal text-muted-foreground">收起 / 展开</span>
+          <span className="text-meta font-normal text-muted-foreground">收起 / 展开</span>
         </span>
       </summary>
       <div className="space-y-3 px-4 pt-1 pb-4">
-        {description && <p className="text-[10.5px] leading-relaxed text-muted-foreground">{description}</p>}
+        {description && <p className="text-meta leading-relaxed text-muted-foreground">{description}</p>}
         {children}
       </div>
     </details>
@@ -65,10 +65,10 @@ function FormSection({
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block text-[10.5px] font-medium text-muted-foreground">
+    <label className="block text-meta font-medium text-muted-foreground">
       <span>{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[9.5px] leading-relaxed font-normal text-muted-foreground">{hint}</span>}
+      {hint && <span className="mt-1 block text-meta leading-relaxed font-normal text-muted-foreground">{hint}</span>}
     </label>
   );
 }
@@ -93,8 +93,8 @@ function CheckRow({
         className="mt-0.5 size-3.5 accent-[var(--brand)]"
       />
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-medium text-foreground">{label}</span>
-        {description && <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted-foreground">{description}</span>}
+        <span className="block text-caption font-medium text-foreground">{label}</span>
+        {description && <span className="mt-0.5 block text-meta leading-relaxed text-muted-foreground">{description}</span>}
       </span>
     </label>
   );
@@ -141,7 +141,7 @@ function JsonField({
         }}
         className={cn(MONO_CLASS, invalid && "border-destructive/60")}
       />
-      {invalid && <span className="mt-1 block text-[9.5px] font-normal text-destructive">请输入有效 JSON，当前内容尚未保存。</span>}
+      {invalid && <span className="mt-1 block text-meta font-normal text-destructive">请输入有效 JSON，当前内容尚未保存。</span>}
     </Field>
   );
 }
@@ -232,7 +232,7 @@ function FieldsEditor({
   };
   return (
     <fieldset className="space-y-3">
-      <legend className="text-[10.5px] font-medium text-muted-foreground">表单字段</legend>
+      <legend className="text-meta font-medium text-muted-foreground">表单字段</legend>
       {fields.map((field, index) => (
         <div key={`${field.name}-${index}`} className="space-y-2 rounded-md border border-border bg-background p-2.5">
           <div className="grid grid-cols-2 gap-2">
@@ -253,7 +253,7 @@ function FieldsEditor({
                 <option value="select">单选</option>
               </select>
             </Field>
-            <label className="flex h-9 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+            <label className="flex h-9 items-center gap-1.5 text-meta text-muted-foreground">
               <input type="checkbox" checked={field.required ?? false} onChange={(event) => update(index, { required: event.target.checked })} className="size-3.5 accent-[var(--brand)]" />必填
             </label>
           </div>
@@ -287,7 +287,7 @@ function FieldsEditor({
           <button
             type="button"
             onClick={() => onChange(fields.filter((_, fieldIndex) => fieldIndex !== index))}
-            className="text-[10.5px] text-destructive hover:underline focus-visible:outline-2 focus-visible:outline-brand"
+            className="text-meta text-destructive hover:underline focus-visible:outline-2 focus-visible:outline-brand"
           >
             移除字段
           </button>
@@ -296,7 +296,7 @@ function FieldsEditor({
       <button
         type="button"
         onClick={() => onChange([...fields, { name: `field${fields.length + 1}`, label: `字段 ${fields.length + 1}`, type: "text", required: false }])}
-        className="w-full rounded-md border border-dashed border-border py-2 text-[10.5px] text-muted-foreground hover:border-brand/40 hover:text-brand focus-visible:outline-2 focus-visible:outline-brand"
+        className="w-full rounded-md border border-dashed border-border py-2 text-meta text-muted-foreground hover:border-brand/40 hover:text-brand focus-visible:outline-2 focus-visible:outline-brand"
       >
         添加字段
       </button>
@@ -464,8 +464,8 @@ export function NodeInspector({ draft, node, onClose }: NodeInspectorProps) {
         <div className="flex items-start gap-2.5">
           <ChainNodeIcon type={form.type} />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[13px] font-semibold">{form.name}</h2>
-            <p className="mt-0.5 text-[10.5px] text-muted-foreground">{CHAIN_NODE_LABELS[form.type]} · 临时草稿</p>
+            <h2 className="truncate text-body font-semibold">{form.name}</h2>
+            <p className="mt-0.5 text-meta text-muted-foreground">{CHAIN_NODE_LABELS[form.type]} · 临时草稿</p>
           </div>
           {onClose && (
             <button type="button" onClick={onClose} aria-label="关闭节点检查器" className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
@@ -473,21 +473,21 @@ export function NodeInspector({ draft, node, onClose }: NodeInspectorProps) {
             </button>
           )}
         </div>
-        <div aria-live="polite" className="mt-2 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+        <div aria-live="polite" className="mt-2 flex items-center gap-1.5 text-meta text-muted-foreground">
           {saveState === "saving" && <><Save className="size-3" />正在自动保存…</>}
-          {saveState === "saved" && <><CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />已自动保存</>}
+          {saveState === "saved" && <><CheckCircle2 className="size-3 text-success dark:text-success" />已自动保存</>}
           {saveState === "unsaved" && <><Clock3 className="size-3" />等待自动保存</>}
           {saveState === "error" && <><AlertCircle className="size-3 text-destructive" />保存失败</>}
           {saveState === "idle" && "修改后自动保存到临时草稿"}
         </div>
-        {error && <p role="alert" className="mt-2 text-[10.5px] text-destructive">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-meta text-destructive">{error}</p>}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {issues.length > 0 && (
           <div role="alert" className="border-b border-destructive/20 bg-destructive/5 px-4 py-3">
-            <p className="flex items-center gap-1.5 text-[11px] font-medium text-destructive"><AlertCircle className="size-3.5" />{issues.length} 项校验错误</p>
-            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[10px] text-destructive">
+            <p className="flex items-center gap-1.5 text-caption font-medium text-destructive"><AlertCircle className="size-3.5" />{issues.length} 项校验错误</p>
+            <ul className="mt-1.5 list-disc space-y-1 pl-4 text-meta text-destructive">
               {issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}
             </ul>
           </div>
@@ -498,11 +498,11 @@ export function NodeInspector({ draft, node, onClose }: NodeInspectorProps) {
             <input value={form.name} onChange={(event) => applyForm({ ...formRef.current, name: event.target.value })} className={INPUT_CLASS} />
           </Field>
           <div>
-            <p className="text-[10.5px] font-medium text-muted-foreground">上游依赖</p>
+            <p className="text-meta font-medium text-muted-foreground">上游依赖</p>
             {dependencyNames.length > 0
-              ? <div className="mt-1.5 flex flex-wrap gap-1.5">{dependencyNames.map((name) => <span key={name} className="rounded border border-border bg-background px-1.5 py-1 text-[9.5px]">{name}</span>)}</div>
-              : <p className="mt-1 text-[10px] text-muted-foreground">无。该节点可作为起始节点。</p>}
-            <p className="mt-1 text-[9.5px] text-muted-foreground">在画布上编辑连接；拓扑变更会立即校验。</p>
+              ? <div className="mt-1.5 flex flex-wrap gap-1.5">{dependencyNames.map((name) => <span key={name} className="rounded border border-border bg-background px-1.5 py-1 text-meta">{name}</span>)}</div>
+              : <p className="mt-1 text-meta text-muted-foreground">无。该节点可作为起始节点。</p>}
+            <p className="mt-1 text-meta text-muted-foreground">在画布上编辑连接；拓扑变更会立即校验。</p>
           </div>
         </FormSection>
 

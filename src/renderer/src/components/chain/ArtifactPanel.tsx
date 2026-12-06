@@ -235,7 +235,7 @@ function AcceptanceCriteria({ run }: { run: ChainRun }) {
   return (
     <section aria-labelledby="acceptance-title" className="rounded-lg border border-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <h3 id="acceptance-title" className="text-[12.5px] font-semibold">完成标准对照</h3>
+        <h3 id="acceptance-title" className="text-body font-semibold">完成标准对照</h3>
         <ChainBadge tone={failed ? "danger" : unknown ? "warning" : "success"}>
           {failed ? <XCircle aria-hidden="true" className="mr-1 size-3" /> : unknown ? <CircleDashed aria-hidden="true" className="mr-1 size-3" /> : <CheckCircle2 aria-hidden="true" className="mr-1 size-3" />}
           {failed ? "有未通过项" : unknown ? "部分标准待核对" : "可核对标准均通过"}
@@ -243,11 +243,11 @@ function AcceptanceCriteria({ run }: { run: ChainRun }) {
       </div>
       <ul role="list" className="divide-y divide-border/70">
         {criteria.map((criterion) => (
-          <li key={criterion.label} className="grid gap-1 px-4 py-2.5 text-[11px] sm:grid-cols-[110px_1fr_1fr_74px] sm:items-center sm:gap-3">
+          <li key={criterion.label} className="grid gap-1 px-4 py-2.5 text-caption sm:grid-cols-[110px_1fr_1fr_74px] sm:items-center sm:gap-3">
             <span className="font-medium">{criterion.label}</span>
             <span className="text-muted-foreground">标准：{criterion.expected}</span>
             <span className="break-words">实际：{criterion.actual}</span>
-            <span className={cn("inline-flex items-center gap-1 font-medium", criterion.state === "passed" && "text-emerald-700 dark:text-emerald-400", criterion.state === "failed" && "text-destructive", criterion.state === "unknown" && "text-muted-foreground")}>
+            <span className={cn("inline-flex items-center gap-1 font-medium", criterion.state === "passed" && "text-success dark:text-success", criterion.state === "failed" && "text-destructive", criterion.state === "unknown" && "text-muted-foreground")}>
               {criterion.state === "passed" ? <Check aria-hidden="true" className="size-3" /> : criterion.state === "failed" ? <XCircle aria-hidden="true" className="size-3" /> : <MinusCircle aria-hidden="true" className="size-3" />}
               {criterion.state === "passed" ? "通过" : criterion.state === "failed" ? "未通过" : "待核对"}
             </span>
@@ -296,48 +296,48 @@ function ArtifactCard({
         <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-muted/40"><Icon aria-hidden="true" className="size-4 text-muted-foreground" /></span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="min-w-0 flex-1 truncate text-[12px] font-semibold">{artifact.name || "未命名产物"}</h4>
+            <h4 className="min-w-0 flex-1 truncate text-caption font-semibold">{artifact.name || "未命名产物"}</h4>
             <ChainBadge>{subchainRunId ? "子链路运行" : isSession ? "Agent 会话" : meta.label}</ChainBadge>
           </div>
-          <p className="mt-1 text-[10px] text-muted-foreground">
+          <p className="mt-1 text-meta text-muted-foreground">
             {source ? `来源：${source.name}` : "来源：运行产物"}
             {createdAt ? ` · ${createdAt}` : ""}
           </p>
         </div>
       </div>
 
-      {subchainRunId && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">Run ID: {subchainRunId}</p>}
-      {localPath && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">{localPath}</p>}
-      {artifact.url && <p className={cn("mt-2 break-all font-mono text-[10px]", url ? "text-brand" : "text-destructive")}>{artifact.url}</p>}
-      {isSession && <p className="mt-2 break-all font-mono text-[10px] text-muted-foreground">Session ID: {artifact.sessionId}</p>}
+      {subchainRunId && <p className="mt-2 break-all font-mono text-meta text-muted-foreground">Run ID: {subchainRunId}</p>}
+      {localPath && <p className="mt-2 break-all font-mono text-meta text-muted-foreground">{localPath}</p>}
+      {artifact.url && <p className={cn("mt-2 break-all font-mono text-meta", url ? "text-brand" : "text-destructive")}>{artifact.url}</p>}
+      {isSession && <p className="mt-2 break-all font-mono text-meta text-muted-foreground">Session ID: {artifact.sessionId}</p>}
       {(kind === "text" || kind === "json" || artifact.content !== undefined || artifact.data !== undefined || artifact.output !== undefined) && (
-        <pre className={cn("mt-2 max-w-full overflow-auto rounded border border-border/70 bg-muted/25 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap break-words", !expanded && "max-h-24")}>
+        <pre className={cn("mt-2 max-w-full overflow-auto rounded border border-border/70 bg-muted/25 p-2 font-mono text-meta leading-relaxed whitespace-pre-wrap break-words", !expanded && "max-h-24")}>
           {kind === "json" ? prettyJson(value) : value}
         </pre>
       )}
-      {artifact.url && !url && <p role="alert" className="mt-1 text-[10px] text-destructive">仅支持打开 HTTP / HTTPS 链接。</p>}
+      {artifact.url && !url && <p role="alert" className="mt-1 text-meta text-destructive">仅支持打开 HTTP / HTTPS 链接。</p>}
 
       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        <button type="button" disabled={busy || !hasCopyValue} onClick={onCopy} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+        <button type="button" disabled={busy || !hasCopyValue} onClick={onCopy} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
           <Copy aria-hidden="true" className="size-3" />复制{kind === "file" || kind === "directory" ? "路径" : kind === "link" ? "链接" : "内容"}
         </button>
-        <button type="button" disabled={busy} onClick={onDownload} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={onDownload} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
           <Download aria-hidden="true" className="size-3" />{kind === "directory" ? "导出记录" : "下载"}
         </button>
         {subchainRunId && onOpenRun ? (
-          <button type="button" disabled={busy} onClick={() => onOpenRun(subchainRunId)} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={() => onOpenRun(subchainRunId)} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
             <ExternalLink aria-hidden="true" className="size-3" />查看子运行
           </button>
         ) : url ? (
-          <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+          <a href={url} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
             <ExternalLink aria-hidden="true" className="size-3" />打开链接
           </a>
         ) : localPath ? (
-          <button type="button" disabled={busy} onClick={onOpen} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={onOpen} className="inline-flex h-7 items-center gap-1 rounded border border-border px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
             <FolderOpen aria-hidden="true" className="size-3" />打开{kind === "directory" ? "目录" : "文件"}
           </button>
         ) : null}
-        {!hasCopyValue && <span className="self-center text-[10px] text-muted-foreground">没有可复制内容</span>}
+        {!hasCopyValue && <span className="self-center text-meta text-muted-foreground">没有可复制内容</span>}
       </div>
     </article>
   );
@@ -532,38 +532,38 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
   return (
     <section aria-labelledby={headingId} className={cn("min-w-0", result && "space-y-4")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="flex items-center gap-1.5 text-[12.5px] font-semibold">
+        <h2 id={headingId} className="flex items-center gap-1.5 text-body font-semibold">
           <PackageOpen aria-hidden="true" className="size-4 text-brand" />{result ? "成品与产物" : "产物"}
-          <span className="rounded bg-muted px-1.5 font-mono text-[10px] font-normal text-muted-foreground">{artifacts.length}</span>
+          <span className="rounded bg-muted px-1.5 font-mono text-meta font-normal text-muted-foreground">{artifacts.length}</span>
         </h2>
         {result ? (
-          <button type="button" disabled={exporting} onClick={() => void exportRun()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[11px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
+          <button type="button" disabled={exporting} onClick={() => void exportRun()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-caption hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">
             {exporting ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <FileArchive aria-hidden="true" className="size-3.5" />}
             {exporting ? "正在导出…" : "导出运行包"}
           </button>
         ) : run.status === "succeeded" && onShowResult ? (
-          <button type="button" onClick={onShowResult} className="inline-flex items-center gap-1 rounded text-[10.5px] text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">查看成品<ArrowRight aria-hidden="true" className="size-3" /></button>
+          <button type="button" onClick={onShowResult} className="inline-flex items-center gap-1 rounded text-meta text-brand hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">查看成品<ArrowRight aria-hidden="true" className="size-3" /></button>
         ) : null}
       </div>
 
-      {message && <p role="status" className={cn("rounded border px-2.5 py-2 text-[10.5px]", "border-emerald-600/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300")}>{message}</p>}
-      {error && <p role="alert" className="flex items-start gap-1.5 rounded border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[10.5px] text-destructive"><AlertCircle aria-hidden="true" className="mt-0.5 size-3 shrink-0" />{error}</p>}
+      {message && <p role="status" className={cn("rounded border px-2.5 py-2 text-meta", "border-success/30 bg-success/5 text-success dark:text-success")}>{message}</p>}
+      {error && <p role="alert" className="flex items-start gap-1.5 rounded border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-meta text-destructive"><AlertCircle aria-hidden="true" className="mt-0.5 size-3 shrink-0" />{error}</p>}
 
       {result && (
         <>
-          <section className="rounded-lg border border-emerald-600/35 bg-emerald-500/5 p-4">
+          <section className="rounded-lg border border-success/35 bg-success/5 p-4">
             <div className="flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-full border border-emerald-600/30 bg-background"><CheckCircle2 aria-hidden="true" className="size-5 text-emerald-700 dark:text-emerald-400" /></span>
+              <span className="grid size-9 shrink-0 place-items-center rounded-full border border-success/30 bg-background"><CheckCircle2 aria-hidden="true" className="size-5 text-success dark:text-success" /></span>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Run succeeded</p>
-                <h3 className="mt-1 text-[16px] font-semibold tracking-tight">成品已经准备好</h3>
-                <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">链路已完成。请对照下方完成标准，检查最终输出与产物。</p>
+                <p className="text-meta font-medium uppercase tracking-wide text-success dark:text-success">Run succeeded</p>
+                <h3 className="mt-1 text-display font-semibold tracking-tight">成品已经准备好</h3>
+                <p className="mt-1 text-caption leading-relaxed text-muted-foreground">链路已完成。请对照下方完成标准，检查最终输出与产物。</p>
               </div>
-              <button type="button" onClick={() => void copyText(outputText).then(() => notify("已复制最终输出。")).catch(fail)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border bg-background px-2 text-[10px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"><Copy aria-hidden="true" className="size-3" />复制输出</button>
+              <button type="button" onClick={() => void copyText(outputText).then(() => notify("已复制最终输出。")).catch(fail)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border bg-background px-2 text-meta hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"><Copy aria-hidden="true" className="size-3" />复制输出</button>
             </div>
             <details className="mt-3 rounded border border-border bg-background">
-              <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">查看最终输出</summary>
-              <pre className="max-h-72 overflow-auto border-t border-border p-3 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words">{outputText}</pre>
+              <summary className="cursor-pointer px-3 py-2 text-caption font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">查看最终输出</summary>
+              <pre className="max-h-72 overflow-auto border-t border-border p-3 font-mono text-meta leading-relaxed whitespace-pre-wrap break-words">{outputText}</pre>
             </details>
           </section>
 
@@ -572,9 +572,9 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
           <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {stats.map(({ label, value, hint, icon: Icon }) => (
               <div key={label} className="rounded-md border border-border bg-card p-3">
-                <dt className="flex items-center gap-1.5 text-[10px] text-muted-foreground"><Icon aria-hidden="true" className="size-3" />{label}</dt>
-                <dd className="mt-1.5 font-mono text-[15px] font-semibold tabular-nums">{value}</dd>
-                <dd className="mt-1 text-[9.5px] leading-relaxed text-muted-foreground">{hint}</dd>
+                <dt className="flex items-center gap-1.5 text-meta text-muted-foreground"><Icon aria-hidden="true" className="size-3" />{label}</dt>
+                <dd className="mt-1.5 font-mono text-title font-semibold tabular-nums">{value}</dd>
+                <dd className="mt-1 text-meta leading-relaxed text-muted-foreground">{hint}</dd>
               </div>
             ))}
           </dl>
@@ -610,12 +610,12 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
         <>
           <section className="rounded-lg border border-border bg-card p-4">
             <div className="flex items-start gap-2">
-              <MessageSquareWarning aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" />
+              <MessageSquareWarning aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning dark:text-warning" />
               <div className="min-w-0 flex-1">
-                <h3 className="text-[12.5px] font-semibold">结果不满意？</h3>
-                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">记录本次运行的问题，不会改写链路定义；反馈会随运行记录一起保存。</p>
+                <h3 className="text-body font-semibold">结果不满意？</h3>
+                <p className="mt-1 text-caption leading-relaxed text-muted-foreground">记录本次运行的问题，不会改写链路定义；反馈会随运行记录一起保存。</p>
               </div>
-              <button type="button" onClick={() => { setFeedbackOpen(true); setFeedbackStatus(null); setFeedbackError(null); }} className="inline-flex h-8 shrink-0 items-center rounded-md border border-border px-3 text-[11px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">填写反馈</button>
+              <button type="button" onClick={() => { setFeedbackOpen(true); setFeedbackStatus(null); setFeedbackError(null); }} className="inline-flex h-8 shrink-0 items-center rounded-md border border-border px-3 text-caption hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">填写反馈</button>
             </div>
           </section>
 
@@ -623,10 +623,10 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
             <div className="flex items-start gap-2">
               <GitBranch aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
               <div className="min-w-0 flex-1">
-                <h3 className="text-[12.5px] font-semibold">把本次运行沉淀为链路草稿</h3>
-                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">架构师会读取本次需求、节点会话和成品，重构为可测试的临时链路；旧链路和本次运行都不会被修改。</p>
+                <h3 className="text-body font-semibold">把本次运行沉淀为链路草稿</h3>
+                <p className="mt-1 text-caption leading-relaxed text-muted-foreground">架构师会读取本次需求、节点会话和成品，重构为可测试的临时链路；旧链路和本次运行都不会被修改。</p>
               </div>
-              <button type="button" onClick={() => void sedimentRun()} disabled={sedimenting} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-brand px-3 text-[11px] font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-45">{sedimenting ? "正在沉淀…" : "沉淀为草稿"}<ArrowRight aria-hidden="true" className="size-3" /></button>
+              <button type="button" onClick={() => void sedimentRun()} disabled={sedimenting} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-brand px-3 text-caption font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-45">{sedimenting ? "正在沉淀…" : "沉淀为草稿"}<ArrowRight aria-hidden="true" className="size-3" /></button>
             </div>
           </section>
         </>
@@ -636,22 +636,22 @@ export function ArtifactPanel({ run, variant = "sidebar", onShowResult }: Artifa
         <ChainDialog title="结果不满意" description="反馈只描述本次运行，不会修改链路定义或覆盖运行证据。" onClose={() => setFeedbackOpen(false)}>
           <div className="space-y-3">
             <div>
-              <label htmlFor={`${headingId}-feedback-category`} className="block text-[11px] font-medium">问题类型</label>
-              <select id={`${headingId}-feedback-category`} value={feedbackCategory} onChange={(event) => setFeedbackCategory(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-[12px] focus:border-brand/60">
+              <label htmlFor={`${headingId}-feedback-category`} className="block text-caption font-medium">问题类型</label>
+              <select id={`${headingId}-feedback-category`} value={feedbackCategory} onChange={(event) => setFeedbackCategory(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-caption focus:border-brand/60">
                 {["结果不完整", "质量不满意", "格式不符合要求", "耗时或成本过高", "其他问题"].map((category) => <option key={category}>{category}</option>)}
               </select>
             </div>
             <div>
-              <label htmlFor={`${headingId}-feedback-text`} className="block text-[11px] font-medium">问题描述<span aria-hidden="true" className="ml-0.5 text-destructive">*</span></label>
-              <textarea id={`${headingId}-feedback-text`} data-autofocus required rows={6} value={feedbackText} onChange={(event) => { setFeedbackText(event.target.value); setFeedbackError(null); }} placeholder="说明哪里不符合预期，以及希望如何调整" className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-2 text-[12px] leading-relaxed focus:border-brand/60" />
+              <label htmlFor={`${headingId}-feedback-text`} className="block text-caption font-medium">问题描述<span aria-hidden="true" className="ml-0.5 text-destructive">*</span></label>
+              <textarea id={`${headingId}-feedback-text`} data-autofocus required rows={6} value={feedbackText} onChange={(event) => { setFeedbackText(event.target.value); setFeedbackError(null); }} placeholder="说明哪里不符合预期，以及希望如何调整" className="mt-1 w-full resize-y rounded-md border border-input bg-background px-2 py-2 text-caption leading-relaxed focus:border-brand/60" />
             </div>
-            <p className="rounded border border-amber-600/30 bg-amber-500/5 px-2.5 py-2 text-[10.5px] leading-relaxed text-amber-800 dark:text-amber-300">反馈只保存在本机运行记录中，不会自动上传。</p>
-            {feedbackStatus && <p role="status" className="text-[11px] text-emerald-700 dark:text-emerald-300">{feedbackStatus}</p>}
-            {feedbackError && <p role="alert" className="text-[11px] text-destructive">{feedbackError}</p>}
+            <p className="rounded border border-warning/30 bg-warning/5 px-2.5 py-2 text-meta leading-relaxed text-warning dark:text-warning">反馈只保存在本机运行记录中，不会自动上传。</p>
+            {feedbackStatus && <p role="status" className="text-caption text-success dark:text-success">{feedbackStatus}</p>}
+            {feedbackError && <p role="alert" className="text-caption text-destructive">{feedbackError}</p>}
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("copy")} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[11px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"><Copy aria-hidden="true" className="size-3.5" />{feedbackBusy === "copy" ? "正在复制…" : "记录并复制"}</button>
-              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("download")} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-[11px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"><Download aria-hidden="true" className="size-3.5" />{feedbackBusy === "download" ? "正在下载…" : "记录并下载"}</button>
-              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("record")} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-[11px] font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">{feedbackBusy === "record" ? "正在记录…" : "记录反馈"}</button>
+              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("copy")} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-caption hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"><Copy aria-hidden="true" className="size-3.5" />{feedbackBusy === "copy" ? "正在复制…" : "记录并复制"}</button>
+              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("download")} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-caption hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50"><Download aria-hidden="true" className="size-3.5" />{feedbackBusy === "download" ? "正在下载…" : "记录并下载"}</button>
+              <button type="button" disabled={feedbackBusy !== null} onClick={() => void submitFeedback("record")} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-caption font-medium text-brand-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-50">{feedbackBusy === "record" ? "正在记录…" : "记录反馈"}</button>
             </div>
           </div>
         </ChainDialog>

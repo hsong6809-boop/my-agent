@@ -28,10 +28,10 @@ const NODE_STATUS_LABEL: Record<string, string> = {
 const ACTIVE_RUN_STATUSES = new Set(["queued", "running", "recovering", "needs_confirmation"]);
 
 function statusTone(status: string): string {
-  if (status === "succeeded") return "text-emerald-500";
-  if (status === "failed") return "text-red-500";
-  if (status === "cancelled") return "text-amber-500";
-  if (ACTIVE_RUN_STATUSES.has(status)) return "text-sky-500";
+  if (status === "succeeded") return "text-success";
+  if (status === "failed") return "text-destructive";
+  if (status === "cancelled") return "text-warning";
+  if (ACTIVE_RUN_STATUSES.has(status)) return "text-info";
   return "text-muted-foreground";
 }
 
@@ -172,8 +172,8 @@ export function WorkflowsPage() {
         </button>
       </div>
 
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">{error}</div>}
-      {notice && <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-600">{notice}</div>}
+      {error && <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>}
+      {notice && <div className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success">{notice}</div>}
 
       {importOpen && (
         <div className="rounded-xl border border-border p-3">
@@ -257,7 +257,7 @@ export function WorkflowsPage() {
               {detail.run.status === "needs_confirmation" && (
                 <button
                   onClick={() => { void runAction(() => window.agent.confirmWorkflow(detail.run.id), "已按失败确认，可进行重试"); }}
-                  className="rounded-lg border border-amber-500/50 px-2.5 py-1 text-xs text-amber-600 hover:bg-amber-500/10"
+                  className="rounded-lg border border-warning/50 px-2.5 py-1 text-xs text-warning hover:bg-warning/10"
                 >
                   确认状态不明节点
                 </button>
@@ -281,7 +281,7 @@ export function WorkflowsPage() {
             </div>
           </div>
           {detail.run.error && (
-            <div className="border-b border-border px-3 py-2 text-xs text-red-500">
+            <div className="border-b border-border px-3 py-2 text-xs text-destructive">
               {detail.run.error.code}: {detail.run.error.message}
             </div>
           )}
@@ -291,19 +291,19 @@ export function WorkflowsPage() {
                 <span className="min-w-0 flex-1 truncate font-medium">{node.nodeId}</span>
                 <span className="text-xs text-muted-foreground">第 {node.attempt} 次</span>
                 <span className={cn("text-xs", statusTone(node.status))}>{NODE_STATUS_LABEL[node.status] ?? node.status}</span>
-                {node.error && <span className="max-w-[40%] truncate text-xs text-red-500">{node.error.message}</span>}
+                {node.error && <span className="max-w-[40%] truncate text-xs text-destructive">{node.error.message}</span>}
               </div>
             ))}
           </div>
           <details className="border-t border-border px-3 py-2">
             <summary className="cursor-pointer text-xs text-muted-foreground">事件（{runEvents.length}）</summary>
-            <div className="mt-2 max-h-40 overflow-y-auto font-mono text-[11px] leading-5 text-muted-foreground">
+            <div className="mt-2 max-h-40 overflow-y-auto font-mono text-caption leading-5 text-muted-foreground">
               {runEvents.map((event) => (
                 <p key={event.seq}>{event.seq} · {event.at.slice(11, 19)} · {event.type}{event.node ? ` · ${event.node.nodeId}` : ""}</p>
               ))}
             </div>
           </details>
-          {!selectedActive && <p className="px-3 py-1 text-[11px] text-muted-foreground">运行已结束，详情为最终快照。</p>}
+          {!selectedActive && <p className="px-3 py-1 text-caption text-muted-foreground">运行已结束，详情为最终快照。</p>}
         </section>
       )}
     </div>

@@ -24,8 +24,8 @@ const STATUS_LABEL: Record<ChildStatus, string> = {
 };
 
 const STATUS_CLASS: Record<ChildStatus, string> = {
-  run: "bg-blue-500/10 text-blue-700 dark:text-blue-300",
-  done: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  run: "bg-info/10 text-info dark:text-info",
+  done: "bg-success/10 text-success dark:text-success",
   failed: "bg-destructive/10 text-destructive",
   idle: "bg-muted text-muted-foreground",
   ended: "bg-muted text-muted-foreground",
@@ -61,7 +61,7 @@ function StepRow({ part }: { part: Part }) {
     const text = ((part as { text?: string }).text ?? "").trim();
     if (!text) return null;
     return (
-      <div className="rounded-md bg-muted/40 px-2 py-1.5 text-[11.5px] leading-relaxed text-muted-foreground">
+      <div className="rounded-md bg-muted/40 px-2 py-1.5 text-caption leading-relaxed text-muted-foreground">
         <span className="mr-1 opacity-60">思考</span>
         {text.slice(0, 160)}
         {text.length > 160 ? "…" : ""}
@@ -72,7 +72,7 @@ function StepRow({ part }: { part: Part }) {
     const text = ((part as { text?: string }).text ?? "").trim();
     if (!text) return null;
     return (
-      <div className="whitespace-pre-wrap break-words px-0.5 text-[12px] leading-relaxed">
+      <div className="whitespace-pre-wrap break-words px-0.5 text-caption leading-relaxed">
         {text.slice(0, 320)}
         {text.length > 320 ? "…" : ""}
       </div>
@@ -83,16 +83,16 @@ function StepRow({ part }: { part: Part }) {
     const status = tool.state?.status ?? "pending";
     const cost = elapsed(tool.state?.time?.start, tool.state?.time?.end);
     return (
-      <div className="flex items-center gap-1.5 rounded-md border border-border/50 px-2 py-1 text-[11.5px]">
+      <div className="flex items-center gap-1.5 rounded-md border border-border/50 px-2 py-1 text-caption">
         <span
           className={cn(
             "size-1.5 shrink-0 rounded-full",
-            status === "running" ? "animate-pulse bg-blue-500" : status === "completed" ? "bg-emerald-500" : status === "error" ? "bg-destructive" : "bg-muted-foreground/50",
+            status === "running" ? "animate-pulse bg-info" : status === "completed" ? "bg-success" : status === "error" ? "bg-destructive" : "bg-muted-foreground/50",
           )}
         />
         <span className="shrink-0 font-mono font-medium">{tool.tool}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{toolSummary(tool)}</span>
-        {cost && <span className="shrink-0 tabular-nums text-muted-foreground/70">{cost}</span>}
+        {cost && <span className="shrink-0 tabular-nums text-muted-2">{cost}</span>}
       </div>
     );
   }
@@ -110,7 +110,7 @@ function ProcessFold({ processParts, visibleParts }: { processParts: Part[]; vis
     <div className="rounded-md border border-border/40 bg-muted/25 px-2 py-1.5">
       <button
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-1 text-left text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+        className="flex w-full items-center gap-1 text-left text-caption text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
         <span className="font-medium">过程</span>
@@ -178,10 +178,10 @@ function ChildDetail({ childId, onBack }: { childId: string; onBack: () => void 
           <ArrowLeft className="size-3.5" />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] font-medium">{session?.title || childId}</div>
-          <div className="truncate font-mono text-[10.5px] text-muted-foreground">{childId}</div>
+          <div className="truncate text-caption font-medium">{session?.title || childId}</div>
+          <div className="truncate font-mono text-meta text-muted-foreground">{childId}</div>
         </div>
-        <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px]", STATUS_CLASS[status])}>
+        <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-meta", STATUS_CLASS[status])}>
           {STATUS_LABEL[status]}
         </span>
         <button
@@ -199,13 +199,13 @@ function ChildDetail({ childId, onBack }: { childId: string; onBack: () => void 
 
       <div ref={boxRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 py-2">
         {loading && rows.length === 0 && (
-          <div className="flex items-center gap-1.5 px-1 py-2 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 px-1 py-2 text-caption text-muted-foreground">
             <LoaderCircle className="size-3 animate-spin" />
             正在读取子代理会话…
           </div>
         )}
         {!loading && rows.length === 0 && (
-          <div className="px-1 py-2 text-[11.5px] text-muted-foreground">这个子代理还没有产生任何步骤。</div>
+          <div className="px-1 py-2 text-caption text-muted-foreground">这个子代理还没有产生任何步骤。</div>
         )}
         {rows.map((row) =>
           row.kind === "folded" ? (
@@ -284,10 +284,10 @@ export function SubagentsPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5">
-        <span className="text-[11.5px] text-muted-foreground">
+        <span className="text-caption text-muted-foreground">
           本会话派生 {children.length} 个子代理
           {children.some((child) => statusMap[child.id] === "busy") && (
-            <span className="ml-1 text-blue-600 dark:text-blue-300">
+            <span className="ml-1 text-info dark:text-info">
               · {children.filter((child) => statusMap[child.id] === "busy").length} 个在跑
             </span>
           )}
@@ -304,13 +304,13 @@ export function SubagentsPanel() {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!sessionId && (
-          <div className="px-1 py-2 text-[11.5px] text-muted-foreground">先打开一个会话。</div>
+          <div className="px-1 py-2 text-caption text-muted-foreground">先打开一个会话。</div>
         )}
         {sessionId && children.length === 0 && (
-          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-[11.5px] text-muted-foreground">
+          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-caption text-muted-foreground">
             <Users className="size-5 opacity-40" />
             当前会话还没有派生子代理。
-            <span className="text-[10.5px] opacity-70">
+            <span className="text-meta opacity-70">
               子代理是 agent 用 task 工具并行跑的子会话，出现后会显示在这里。
             </span>
           </div>
@@ -332,17 +332,17 @@ export function SubagentsPanel() {
                 <span
                   className={cn(
                     "size-1.5 shrink-0 rounded-full",
-                    status === "run" ? "animate-pulse bg-blue-500" : "bg-muted-foreground/40",
+                    status === "run" ? "animate-pulse bg-info" : "bg-muted-foreground/40",
                   )}
                 />
-                <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                <span className="min-w-0 flex-1 truncate text-caption font-medium">
                   {child.title || child.id}
                 </span>
-                <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px]", STATUS_CLASS[status])}>
+                <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-meta", STATUS_CLASS[status])}>
                   {STATUS_LABEL[status]}
                 </span>
               </div>
-              <div className="truncate pl-3 font-mono text-[10.5px] text-muted-foreground">{child.id}</div>
+              <div className="truncate pl-3 font-mono text-meta text-muted-foreground">{child.id}</div>
             </button>
           );
         })}

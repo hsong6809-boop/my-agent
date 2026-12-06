@@ -66,13 +66,13 @@ export function DiffView({ diff }: { diff: string }) {
 
   return (
     <div className="overflow-hidden rounded-md border border-border bg-background">
-      <div className="max-h-[480px] overflow-auto font-mono text-[11.5px] leading-[1.55]">
+      <div className="max-h-[480px] overflow-auto font-mono text-caption leading-[1.55]">
         {shown.map((line, i) => {
           if (line.kind === "hunk") {
             return (
               <div
                 key={i}
-                className="select-none bg-muted/60 px-2 py-0.5 text-[10.5px] text-muted-foreground"
+                className="select-none bg-muted/60 px-2 py-0.5 text-meta text-muted-foreground"
               >
                 {line.text}
               </div>
@@ -83,21 +83,21 @@ export function DiffView({ diff }: { diff: string }) {
               key={i}
               className={cn(
                 "flex",
-                line.kind === "add" && "bg-emerald-500/10 dark:bg-emerald-500/20",
-                line.kind === "del" && "bg-rose-500/10 dark:bg-rose-500/20",
+                line.kind === "add" && "bg-success/10 dark:bg-success/20",
+                line.kind === "del" && "bg-destructive/10 dark:bg-destructive/20",
               )}
             >
-              <span className="w-9 shrink-0 select-none border-r border-border/60 px-1 text-right text-[10px] text-muted-foreground/70 tabular-nums">
+              <span className="w-9 shrink-0 select-none border-r border-border/60 px-1 text-right text-meta text-muted-2 tabular-nums">
                 {line.oldNo ?? ""}
               </span>
-              <span className="w-9 shrink-0 select-none border-r border-border/60 px-1 text-right text-[10px] text-muted-foreground/70 tabular-nums">
+              <span className="w-9 shrink-0 select-none border-r border-border/60 px-1 text-right text-meta text-muted-2 tabular-nums">
                 {line.newNo ?? ""}
               </span>
               <span
                 className={cn(
                   "w-4 shrink-0 select-none text-center",
-                  line.kind === "add" && "text-emerald-700 dark:text-emerald-400",
-                  line.kind === "del" && "text-rose-700 dark:text-rose-400",
+                  line.kind === "add" && "text-success dark:text-success",
+                  line.kind === "del" && "text-destructive dark:text-destructive",
                 )}
               >
                 {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
@@ -110,7 +110,7 @@ export function DiffView({ diff }: { diff: string }) {
       {!expanded && lines.length > MAX_LINES && (
         <button
           onClick={() => setExpanded(true)}
-          className="w-full border-t border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent"
+          className="w-full border-t border-border px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-accent"
         >
           展开剩余 {lines.length - MAX_LINES} 行
         </button>

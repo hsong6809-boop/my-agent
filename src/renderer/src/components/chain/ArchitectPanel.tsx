@@ -46,11 +46,11 @@ function BudgetRow({
   limit?: string;
 }) {
   return (
-    <div className="flex items-center gap-1.5 text-[11px]">
+    <div className="flex items-center gap-1.5 text-caption">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="text-muted-foreground">{label}</span>
       <span className="ml-auto font-mono text-foreground">{value}</span>
-      {limit && <span className="font-mono text-[10px] text-muted-foreground">/ {limit}</span>}
+      {limit && <span className="font-mono text-meta text-muted-foreground">/ {limit}</span>}
     </div>
   );
 }
@@ -147,9 +147,9 @@ export function ArchitectPanel() {
       <aside className="flex h-full w-[300px] shrink-0 flex-col border-r border-border bg-sidebar" aria-label="架构师对话">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
           <Bot className="size-4 text-brand" aria-hidden="true" />
-          <h2 className="text-[13px] font-semibold">架构师对话</h2>
+          <h2 className="text-body font-semibold">架构师对话</h2>
         </div>
-        <div className="flex flex-1 items-center px-5 text-center text-[12.5px] leading-relaxed text-muted-foreground">
+        <div className="flex flex-1 items-center px-5 text-center text-body leading-relaxed text-muted-foreground">
           请先创建或选择一条临时链路，再向架构师描述你要制作的工作流。
         </div>
       </aside>
@@ -171,7 +171,7 @@ export function ArchitectPanel() {
           <ChevronRight className="size-3" aria-hidden="true" />
         </button>
         {latestMessage?.pendingConfirmation && (
-          <span className="mt-3 flex size-6 items-center justify-center rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300" title="有待确认变更">
+          <span className="mt-3 flex size-6 items-center justify-center rounded-full bg-warning/15 text-warning dark:text-warning" title="有待确认变更">
             <AlertTriangle className="size-3.5" aria-hidden="true" />
           </span>
         )}
@@ -183,8 +183,8 @@ export function ArchitectPanel() {
     <aside className="flex h-full min-h-0 w-[300px] shrink-0 flex-col border-r border-border bg-sidebar" aria-label="架构师对话">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <Bot className="size-4 text-brand" aria-hidden="true" />
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold">架构师对话</h2>
-        <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">草稿</span>
+        <h2 className="min-w-0 flex-1 truncate text-body font-semibold">架构师对话</h2>
+        <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-meta text-muted-foreground">草稿</span>
         <button
           type="button"
           onClick={() => setCollapsed(true)}
@@ -203,8 +203,8 @@ export function ArchitectPanel() {
             <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-border bg-background text-brand">
               <SquarePen className="size-4" aria-hidden="true" />
             </div>
-            <h3 className="text-[14px] font-semibold">告诉我想制作什么链路</h3>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+            <h3 className="text-title font-semibold">告诉我想制作什么链路</h3>
+            <p className="mt-1.5 text-caption leading-relaxed text-muted-foreground">
               描述目标产物、使用场景和验收标准。架构师会先拆分职能，再生成可编辑、可测试的节点图。
             </p>
             <div className="mt-4 space-y-2" aria-label="示例需求">
@@ -216,9 +216,9 @@ export function ArchitectPanel() {
                     setInput(example);
                     requestAnimationFrame(() => inputRef.current?.focus());
                   }}
-                  className="group flex w-full items-start gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-left text-[11.5px] leading-relaxed transition-colors hover:border-brand/40 hover:bg-brand-soft/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="group flex w-full items-start gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-left text-caption leading-relaxed transition-colors hover:border-brand/40 hover:bg-brand-soft/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                 >
-                  <span className="mt-0.5 font-mono text-[10px] text-muted-foreground">0{index + 1}</span>
+                  <span className="mt-0.5 font-mono text-meta text-muted-foreground">0{index + 1}</span>
                   <span className="flex-1">{example}</span>
                   <ArrowUp className="mt-0.5 size-3 shrink-0 rotate-45 text-muted-foreground group-hover:text-brand" aria-hidden="true" />
                 </button>
@@ -239,26 +239,26 @@ export function ArchitectPanel() {
                       : "border-border bg-background",
                 )}
               >
-                <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-medium text-muted-foreground">
+                <div className="mb-1.5 flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
                   <MessageIcon message={message} />
                   <span>{message.role === "user" ? "你" : message.role === "architect" ? "链路架构师" : "系统"}</span>
-                  <time className="ml-auto text-[9.5px] font-normal" dateTime={message.createdAt}>
+                  <time className="ml-auto text-meta font-normal" dateTime={message.createdAt}>
                     {new Date(message.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}
                   </time>
                 </div>
-                <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-foreground">{message.content}</p>
+                <p className="whitespace-pre-wrap break-words text-caption leading-relaxed text-foreground">{message.content}</p>
                 {message.changeSummary && (
                   <div className="mt-2 rounded-md border border-brand/20 bg-brand-soft/30 px-2 py-1.5">
-                    <div className="mb-0.5 flex items-center gap-1 text-[10.5px] font-medium text-brand">
+                    <div className="mb-0.5 flex items-center gap-1 text-meta font-medium text-brand">
                       <GitBranch className="size-3" aria-hidden="true" />
                       变更摘要
                     </div>
-                    <p className="text-[11px] leading-relaxed text-foreground">{message.changeSummary}</p>
+                    <p className="text-caption leading-relaxed text-foreground">{message.changeSummary}</p>
                   </div>
                 )}
                 {!!message.changedNodeIds?.length && (
                   <div className="mt-2">
-                    <p className="mb-1 text-[10px] text-muted-foreground">本次变更节点</p>
+                    <p className="mb-1 text-meta text-muted-foreground">本次变更节点</p>
                     <div className="flex flex-wrap gap-1">
                       {message.changedNodeIds.map((nodeId) => {
                         const node = nodeById.get(nodeId);
@@ -268,7 +268,7 @@ export function ArchitectPanel() {
                             type="button"
                             onClick={() => locateNode(nodeId)}
                             className={cn(
-                              "inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-1 text-left text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+                              "inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-1 text-left text-meta transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
                               selectedNodeId === nodeId
                                 ? "border-brand bg-brand-soft text-brand"
                                 : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -289,7 +289,7 @@ export function ArchitectPanel() {
         )}
 
         {sending && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-[11.5px] text-muted-foreground" role="status" aria-live="polite">
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-caption text-muted-foreground" role="status" aria-live="polite">
             <LoaderCircle className="size-3.5 animate-spin text-brand" aria-hidden="true" />
             架构师正在处理，等待真实响应…
           </div>
@@ -299,19 +299,19 @@ export function ArchitectPanel() {
       </div>
 
       {pendingMessage && !sending && (
-        <section className="shrink-0 border-t border-amber-500/30 bg-amber-500/10 px-3 py-2.5" aria-labelledby="architect-confirmation-title">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-800 dark:text-amber-200">
+        <section className="shrink-0 border-t border-warning/30 bg-warning/10 px-3 py-2.5" aria-labelledby="architect-confirmation-title">
+          <div className="flex items-center gap-1.5 text-caption font-semibold text-warning dark:text-warning">
             <ShieldCheck className="size-3.5" aria-hidden="true" />
             <span id="architect-confirmation-title">敏感变更等待确认</span>
           </div>
-          <p className="mt-1 text-[10.5px] leading-relaxed text-amber-900/80 dark:text-amber-200/80">
+          <p className="mt-1 text-meta leading-relaxed text-warning dark:text-warning">
             可能涉及权限提升、脚本运行或删除节点。未确认前不会视为已批准。
           </p>
           <div className="mt-2 flex gap-1.5">
             <button
               type="button"
               onClick={() => void applyPending(true)}
-              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-amber-700 px-2 py-1.5 text-[10.5px] font-medium text-white transition-colors hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400"
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-warning px-2 py-1.5 text-meta font-medium text-white transition-colors hover:bg-warning focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:bg-warning dark:text-warning dark:hover:bg-warning"
             >
               <Check className="size-3" aria-hidden="true" />
               确认变更
@@ -319,7 +319,7 @@ export function ArchitectPanel() {
             <button
               type="button"
               onClick={() => void applyPending(false)}
-              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-amber-500/40 px-2 py-1.5 text-[10.5px] font-medium text-amber-900 transition-colors hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:text-amber-200"
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-warning/40 px-2 py-1.5 text-meta font-medium text-warning transition-colors hover:bg-warning/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:text-warning"
             >
               <X className="size-3" aria-hidden="true" />
               拒绝并调整
@@ -329,7 +329,7 @@ export function ArchitectPanel() {
       )}
 
       <section className="shrink-0 border-t border-border px-3 py-2" aria-label="架构师修复预算">
-        <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
+        <div className="mb-1.5 flex items-center justify-between text-meta">
           <span className="font-medium text-muted-foreground">修复轮次</span>
           <span className="font-mono">{architect.repairRounds} / {architect.maxRepairRounds}</span>
         </div>
@@ -354,10 +354,10 @@ export function ArchitectPanel() {
           />
         </div>
         {architect.noImprovementRounds > 0 && (
-          <p className="mt-1.5 text-[10px] text-muted-foreground">连续无改善 {architect.noImprovementRounds} 轮</p>
+          <p className="mt-1.5 text-meta text-muted-foreground">连续无改善 {architect.noImprovementRounds} 轮</p>
         )}
         {architect.stopReason && (
-          <div className="mt-1.5 flex items-start gap-1.5 rounded-md border border-red-500/25 bg-red-500/5 px-2 py-1.5 text-[10.5px] leading-relaxed text-red-700 dark:text-red-300" role="status">
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-md border border-destructive/25 bg-destructive/5 px-2 py-1.5 text-meta leading-relaxed text-destructive dark:text-destructive" role="status">
             <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
             <span>已停止：{architect.stopReason}</span>
           </div>
@@ -365,7 +365,7 @@ export function ArchitectPanel() {
       </section>
 
       {error && (
-        <div className="shrink-0 border-t border-red-500/20 bg-red-500/5 px-3 py-2 text-[10.5px] leading-relaxed text-red-700 dark:text-red-300" role="alert">
+        <div className="shrink-0 border-t border-destructive/20 bg-destructive/5 px-3 py-2 text-meta leading-relaxed text-destructive dark:text-destructive" role="alert">
           {error}
         </div>
       )}
@@ -382,10 +382,10 @@ export function ArchitectPanel() {
             rows={3}
             disabled={sending || !!pendingMessage}
             placeholder={pendingMessage ? "请先确认或拒绝上方敏感变更…" : "继续描述需求或要求调整…"}
-            className="block max-h-32 min-h-16 w-full resize-none bg-transparent px-2.5 py-2 text-[12px] leading-relaxed outline-none disabled:opacity-60"
+            className="block max-h-32 min-h-16 w-full resize-none bg-transparent px-2.5 py-2 text-caption leading-relaxed outline-none disabled:opacity-60"
           />
           <div className="flex items-center justify-between px-2 pb-1.5">
-            <span className="text-[9.5px] text-muted-foreground">{pendingMessage ? "敏感变更需要明确确认" : "Enter 发送 · Shift+Enter 换行"}</span>
+            <span className="text-meta text-muted-foreground">{pendingMessage ? "敏感变更需要明确确认" : "Enter 发送 · Shift+Enter 换行"}</span>
             <button
               type="submit"
               disabled={!input.trim() || sending || !!pendingMessage}
@@ -408,18 +408,18 @@ function NodeReference({ node, nodeById }: { node: ChainNode; nodeById: Map<stri
 
   return (
     <section className="mt-3 rounded-lg border border-brand/30 bg-brand-soft/25 px-2.5 py-2" aria-label="当前节点上下文引用">
-      <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-brand">
+      <div className="flex items-center gap-1.5 text-meta font-medium text-brand">
         <ChainNodeIcon type={node.type} className="size-3.5" />
         <span className="min-w-0 truncate">上下文：{node.name}</span>
       </div>
-      <p className="mt-1 text-[10px] text-muted-foreground">{CHAIN_NODE_LABELS[node.type]} · 依赖 {dependencyNames.length ? dependencyNames.join("、") : "无"}</p>
+      <p className="mt-1 text-meta text-muted-foreground">{CHAIN_NODE_LABELS[node.type]} · 依赖 {dependencyNames.length ? dependencyNames.join("、") : "无"}</p>
       {(node.config.role || node.config.prompt) && (
-        <p className="mt-1 line-clamp-3 text-[10.5px] leading-relaxed text-foreground">
+        <p className="mt-1 line-clamp-3 text-meta leading-relaxed text-foreground">
           {node.config.role ? `${node.config.role}：` : ""}{node.config.prompt ?? "已设置角色，未填写提示词"}
         </p>
       )}
       {permissionCount > 0 && (
-        <p className="mt-1 flex items-center gap-1 text-[10px] text-amber-700 dark:text-amber-300">
+        <p className="mt-1 flex items-center gap-1 text-meta text-warning dark:text-warning">
           <AlertTriangle className="size-3" aria-hidden="true" />
           该节点配置了 {permissionCount} 项权限
         </p>

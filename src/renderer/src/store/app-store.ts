@@ -438,7 +438,11 @@ export const useApp = create<AppState>()((set, get) => ({
   },
   handleEvent(event) {
     if (event.type === "tool.approval-request") {
-      useApproval.getState().push(event.properties as unknown as ApprovalRequest);
+      const request = event.properties as unknown as ApprovalRequest;
+      // 主进程的审批事件不带会话：按收到时正在跑的会话归属，切走之后这条审批就只属于那个会话
+      const eventSessionId = typeof request.sessionId === "string" ? request.sessionId.trim() : "";
+      const sessionId = eventSessionId || get().sessionId || undefined;
+      useApproval.getState().push({ ...request, sessionId });
       return;
     }
     if (event.type === "browser.open") {
@@ -1088,5 +1092,18 @@ export const useApp = create<AppState>()((set, get) => ({
     });
   },
 }));
+
+/**
+ * 会话标题查找：审批卡片首行、草稿保留提示都要显示「哪个会话」。
+ * 标题为空时退回 id 前 8 位，宁可难看也不能让人猜。
+ */
+export function sessionTitleOf(
+  sessions: SessionInfo[],
+  id: string | null | undefined,
+): string {
+  if (!id) return "当前会话";
+  const title = sessions.find((session) => session.id === id)?.title?.trim();
+  return title || id.slice(0, 8);
+}
 
 export { modelKey };
