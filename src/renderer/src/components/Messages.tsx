@@ -180,11 +180,12 @@ function subagentInputOf(part: Part): SubagentCardInput {
  * 子代理是被委派出去的分支，不是一次工具调用：缩进 + 左侧竖向引导线表示
  * 「从这里分叉出去」，头部是子代理自己的标识、名字、状态和步数。
  */
-export function SubagentBranch({ part }: { part: Part }) {
+export function SubagentBranch({ part, interrupted = false }: { part: Part; interrupted?: boolean }) {
   const [open, setOpen] = useState(false);
-  const card = describeSubagentCard(subagentInputOf(part));
+  const card = describeSubagentCard({ ...subagentInputOf(part), interrupted });
   const [now, setNow] = useState(() => Date.now());
-  const running = card.tone === "running";
+  // ended 之后绝不能再走秒：中断掉的委派已经在引擎那边没了，跳下去只是骗人
+  const running = card.tone === "running" && !card.ended;
 
   useEffect(() => {
     if (!running || card.startedAt === undefined) return;
@@ -283,8 +284,8 @@ function isSubagentPart(part: Part): boolean {
   return part.type === "tool" && (part as ToolPart).tool === "task";
 }
 
-function PartView({ part, streaming }: { part: Part; streaming: boolean }) {
-  if (isSubagentPart(part)) return <SubagentBranch part={part} />;
+function PartView({ part, streaming, interrupted = false }: { part: Part; streaming: boolean; interrupted?: boolean }) {
+  if (isSubagentPart(part)) return <SubagentBranch part={part} interrupted={interrupted} />;
   switch (part.type) {
     case "text":
       return <TextPartView part={part} streaming={streaming} />;
@@ -337,7 +338,7 @@ function ProcessGroup({ parts, terminal }: { parts: Part[]; terminal?: FoldTermi
       {open && (
         <div className="mt-2 flex flex-col gap-2.5">
           {parts.map((part) => (
-            <PartView key={part.id} part={part} streaming={false} />
+            <PartView key={part.id} part={part} streaming={false} interrupted={terminal === "aborted"} />
           ))}
         </div>
       )}
@@ -576,7 +577,7 @@ const MessageItem = memo(function MessageItem({
           <>
             <ProcessGroup parts={fold.processParts} terminal={foldTerminal} />
             {fold.visibleParts.map((part) => (
-              <PartView key={part.id} part={part} streaming={streaming} />
+              <PartView key={part.id} part={part} streaming={streaming} interrupted={foldTerminal === "aborted"} />
             ))}
             {fold.visibleParts.length === 0 && foldAnswerless && (
               <div

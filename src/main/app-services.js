@@ -1736,9 +1736,6 @@ class AppServices {
         port: entry.sidecar.port,
         restartCount: entry.sidecar.restartAttempt,
         exitReason: entry.sidecar.exitReason?.type ?? null,
-        liveness: entry.sidecar.liveness ?? null,
-        // 引擎 stdout 尾巴：出事时第一现场，之前只写不读
-        stdoutTail: entry.sidecar.recentStdout?.(40) ?? [],
       })),
       budget: {
         tokensUsed: snapshot.usage.all.tokens,

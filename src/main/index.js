@@ -245,14 +245,13 @@ async function boot() {
     const userData = app.getPath("userData");
     const store = new ProjectStore(path.join(userData, "projects.json"));
     ensureWorkbench(store);
-    // 先建日志再建池：sidecar.* 事件必须落进 main.jsonl，否则进程起停全是黑箱
-    const mainLogger = new Logger({ filePath: MAIN_LOG_PATH, level: "info" });
     const pool = new SidecarPool({
       exe: process.env.OPENCODE_CLI || DEFAULT_OPENCODE_CLI,
-      logger: mainLogger,
+      // 复用启动期兜底 logger：sidecar.* / engine.interrupted 必须落进 main.jsonl，否则进程起停全是黑箱
+      logger: fatalLogger(),
       environmentProvider: (project) => services?.projectEnvironment(project.id) ?? {},
     });
-    manager = new ProjectManager({ store, pool, sendToRenderer, logger: mainLogger });
+    manager = new ProjectManager({ store, pool, sendToRenderer, logger: fatalLogger() });
     services = new AppServices({
       manager,
       userData,

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronRight, ShieldAlert } from "lucide-react";
+import { ChevronRight, Clock, Crosshair, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { sessionTitleOf, useApp } from "@/store/app-store";
 import type { SessionInfo } from "@/lib/types";
@@ -20,8 +20,51 @@ const WRITE_TOOLS = new Set(["project_agents_write", "profile_update"]);
 const CONTENT_FIELDS = ["content", "text", "body"];
 const OLD_CONTENT_FIELDS = ["oldContent", "previousContent", "oldText", "originalContent", "before"];
 const MASK = "[已脱敏]";
+/** 真正的内容体才走等宽：命令、代码、文件正文。参数名和普通取值用正文样式读得更顺。 */
+const MONO_FIELDS = /^(command|cmd|script|code|source|content|text|body|snippet|patch|diff|stdin|query|oldContent|previousContent|oldText|originalContent|before)$/i;
 
 type DiffOp = { kind: "hunk" | "ctx" | "add" | "del"; text: string };
+type RiskTone = "warning" | "destructive" | "info";
+
+const RISK_META: Record<string, { label: string; tone: RiskTone }> = {
+  critical: { label: "极高风险", tone: "destructive" },
+  high: { label: "高风险", tone: "warning" },
+  medium: { label: "中风险", tone: "warning" },
+  low: { label: "低风险", tone: "info" },
+};
+
+const RISK_STYLE: Record<RiskTone, { frame: string; rail: string; strip: string; icon: string; badge: string }> = {
+  warning: {
+    frame: "border-warning/40",
+    rail: "bg-warning",
+    strip: "border-warning/30 bg-warning/10",
+    icon: "bg-warning/20 text-warning",
+    badge: "bg-warning text-warning-foreground",
+  },
+  destructive: {
+    frame: "border-destructive/40",
+    rail: "bg-destructive",
+    strip: "border-destructive/30 bg-destructive/10",
+    icon: "bg-destructive/15 text-destructive",
+    badge: "bg-destructive text-destructive-foreground",
+  },
+  info: {
+    frame: "border-info/40",
+    rail: "bg-info",
+    strip: "border-info/30 bg-info/10",
+    icon: "bg-info/15 text-info",
+    badge: "bg-info text-info-foreground",
+  },
+};
+
+/** 影响对象优先于其它参数：这几个字段决定「这条审批会动到哪儿」 */
+const TARGET_FIELDS: Array<{ keys: string[]; label: string }> = [
+  { keys: ["path", "filePath", "file", "targetPath"], label: "目标文件" },
+  { keys: ["url", "href"], label: "目标地址" },
+  { keys: ["command", "cmd"], label: "要执行的命令" },
+  { keys: ["ref", "selector"], label: "页面元素" },
+  { keys: ["dir", "cwd"], label: "工作目录" },
+];
 
 function textOf(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -50,6 +93,11 @@ function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
 }
 
+function riskOf(risk: string): { label: string; tone: RiskTone } {
+  const key = risk.trim().toLowerCase();
+  return RISK_META[key] ?? { label: risk ? `风险 ${risk}` : "风险未知", tone: "warning" };
+}
+
 /** 写文件类工具：project_agents_write、profile_update，或任何带 content/text/body 的 high 风险工具。 */
 function writePayload(request: ApprovalRequest): { key: string; text: string } | null {
   const writeTool = WRITE_TOOLS.has(request.tool)
@@ -69,6 +117,21 @@ function previousValue(args: Record<string, unknown> | undefined): string | null
     if (value != null) return value;
   }
   return null;
+}
+
+function targetOf(args: Record<string, unknown>): { key: string; label: string; value: unknown } | null {
+  for (const field of TARGET_FIELDS) {
+    for (const key of field.keys) {
+      const value = args[key];
+      if (value == null || value === "" || typeof value === "object") continue;
+      return { key, label: field.label, value };
+    }
+  }
+  return null;
+}
+
+function isMonoField(key: string, text: string): boolean {
+  return MONO_FIELDS.test(key) || text.includes("\n");
 }
 
 function diffMiddle(before: string[], after: string[], ops: DiffOp[]): void {
@@ -133,33 +196,68 @@ function buildUnifiedDiff(oldText: string, newText: string): DiffOp[] {
   return ops;
 }
 
-function FieldValue({ text }: { text: string }) {
+function FieldValue({ text, mono }: { text: string; mono?: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  if (text.length <= FIELD_FOLD_CHARS) return <span className="whitespace-pre-wrap break-all">{text}</span>;
+  const foldable = text.length > FIELD_FOLD_CHARS;
+  const shown = foldable && !expanded ? `${text.slice(0, FIELD_FOLD_CHARS)}…` : text;
   return (
-    <div className="flex flex-col gap-1">
-      <span className="whitespace-pre-wrap break-all">
-        {expanded ? text : `${text.slice(0, FIELD_FOLD_CHARS)}…`}
-      </span>
-      <button
-        onClick={() => setExpanded((value) => !value)}
-        className="self-start rounded border border-warning/60 px-1.5 py-0.5 text-caption text-warning hover:bg-warning/10"
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div
+        className={cn(
+          "min-w-0 text-body break-all whitespace-pre-wrap text-foreground",
+          mono && "font-mono leading-relaxed",
+        )}
       >
-        {expanded ? "收起" : `展开全部（共 ${text.length} 字符）`}
-      </button>
+        {shown}
+      </div>
+      {foldable && (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="min-h-7 self-start rounded-md border border-warning/50 px-2 text-caption text-warning transition-colors hover:bg-warning/10"
+        >
+          {expanded ? "收起" : `展开全部（共 ${text.length} 字符）`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 字段分块：字段名单独一行做标签，值独占一行按内容类型决定是否等宽 */
+function FieldBlock({
+  label,
+  hint,
+  text,
+  mono,
+  icon,
+}: {
+  label: string;
+  hint?: string;
+  text: string;
+  mono?: boolean;
+  icon?: boolean;
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-background px-2.5 py-2">
+      <div className="mb-1 flex items-center gap-1 text-caption text-muted-foreground">
+        {icon && <Crosshair className="size-3.5 shrink-0" aria-hidden="true" />}
+        <span className="font-medium">{label}</span>
+        {hint && <span className="font-mono text-meta">· {hint}</span>}
+      </div>
+      <FieldValue text={text} mono={mono} />
     </div>
   );
 }
 
 function DiffBlock({ ops }: { ops: DiffOp[] }) {
   return (
-    <div className="max-h-[320px] overflow-auto rounded-md border border-warning/50 bg-background font-mono text-caption leading-[1.55]">
+    <div className="max-h-80 overflow-auto rounded-lg border border-border bg-background py-1 font-mono text-body leading-relaxed">
       {ops.map((op, index) => (
         <div
           key={index}
           className={cn(
-            "flex gap-1 px-2",
-            op.kind === "hunk" && "select-none bg-muted/60 text-meta text-muted-foreground",
+            "flex gap-1.5 px-2",
+            op.kind === "hunk" && "select-none bg-muted text-caption text-muted-foreground",
             op.kind === "add" && "bg-success/10",
             op.kind === "del" && "bg-destructive/10",
           )}
@@ -173,7 +271,7 @@ function DiffBlock({ ops }: { ops: DiffOp[] }) {
           >
             {op.kind === "add" ? "+" : op.kind === "del" ? "-" : " "}
           </span>
-          <span className="whitespace-pre-wrap break-all">{op.text || " "}</span>
+          <span className="break-all whitespace-pre-wrap">{op.text || " "}</span>
         </div>
       ))}
     </div>
@@ -199,104 +297,166 @@ function ApprovalCard({ request, sessions }: { request: ApprovalRequest; session
   const bytes = useMemo(() => utf8Bytes(JSON.stringify(args)), [args]);
   const oversized = bytes > MAX_DISPLAY_BYTES;
   const contentKey = payload && payload.key !== "参数全文" ? payload.key : null;
+  const risk = riskOf(request.risk);
+  const riskStyle = RISK_STYLE[risk.tone];
+  const target = targetOf(args);
+  // 差异已经完整表达改了什么，旧正文不再作为普通参数重复一遍
+  const paramEntries = entries.filter(([key]) =>
+    key !== contentKey && key !== target?.key && !(diff && OLD_CONTENT_FIELDS.includes(key)));
+  const emptyArgs = !target && !paramEntries.length && !payload;
 
   return (
-    <div
+    <article
       role="alertdialog"
       aria-label="高风险操作确认"
-      className="rounded-xl border border-warning/60 bg-warning/10 px-3 py-2.5"
+      className={cn(
+        "relative overflow-hidden rounded-xl border bg-card shadow-sm",
+        riskStyle.frame,
+      )}
     >
-      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-body font-medium text-warning">
-        <ShieldAlert className="size-3.5 shrink-0" />
-        需要你确认：<span className="font-mono">{request.tool}</span>
-        {request.sessionId && (
-          <span className="rounded border border-warning/50 px-1 text-caption font-normal text-foreground">
-            会话「{sessionLabel}」
-          </span>
-        )}
-        {request.origin && <span className="truncate font-normal text-muted-foreground">· {request.origin}</span>}
-      </div>
-      {oversized ? (
-        <div className="mb-2 rounded-md border border-warning/60 px-2 py-1 text-caption text-warning">
-          内容过大，请在文件系统核对（{formatBytes(bytes)}，展示上限 {formatBytes(MAX_DISPLAY_BYTES)}）
-        </div>
-      ) : (
-        <>
-          {entries.filter(([key]) => key !== contentKey).map(([key, value]) => (
-            <div key={key} className="mb-1 break-words font-mono text-caption text-foreground">
-              <span className="text-muted-foreground">{key}: </span>
-              <FieldValue text={formatValue(value)} />
-            </div>
-          ))}
-          {payload && (
-            <div className="mb-2">
-              <div className="mb-1 text-caption text-muted-foreground">
-                {diff ? `写入内容差异（${payload.key}）` : `写入内容全文（${payload.key}）`}
-              </div>
-              {diff ? <DiffBlock ops={diff} /> : <FieldValue text={payload.text} />}
-            </div>
-          )}
-        </>
-      )}
-      {request.callId && (
-        <div className="mb-1 break-all font-mono text-caption text-muted-foreground">
-          调用 ID：{request.callId}
-        </div>
-      )}
-
-      {/* 记住范围只剩这一组单选：两个规则相反的旧入口合并掉，不可选的档位就地说明原因 */}
-      <fieldset className="mb-2 flex flex-col gap-1">
-        <legend className="mb-1 text-caption text-foreground">记住范围</legend>
-        {options.map((option) => {
-          const disabled = Boolean(option.disabledReason);
-          const active = selected.value === option.value;
-          return (
-            <label
-              key={option.value}
-              className={cn(
-                "flex items-start gap-1.5 rounded-md border px-2 py-1 transition-colors",
-                active && !disabled ? "border-warning/60 bg-warning/10" : "border-border",
-                disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-accent",
-              )}
-            >
-              <input
-                type="radio"
-                name={`approval-scope-${request.id}`}
-                value={option.value}
-                checked={active}
-                disabled={disabled}
-                onChange={() => setScope(option.value)}
-                className="mt-0.5 size-3 shrink-0 accent-warning"
-              />
-              <span className="min-w-0">
-                <span className="block text-caption text-foreground">{option.label}</span>
-                <span className="block text-caption text-muted-foreground">
-                  {disabled ? option.disabledReason : option.hint}
-                </span>
-              </span>
-            </label>
-          );
-        })}
-      </fieldset>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => void approve(request.id, selected.value)}
-          className="rounded-lg bg-warning px-2.5 py-1 text-body text-warning-foreground transition-opacity hover:opacity-90"
-        >
-          允许（{selected.label}）
-        </button>
-        <button
-          onClick={() => void reject(request.id)}
-          className="rounded-lg border border-border px-2.5 py-1 text-body transition-colors hover:bg-accent"
-        >
-          拒绝
-        </button>
-        <span className="ml-auto text-caption text-muted-foreground">
-          25 秒内未确认将自动拒绝
+      {/* 左侧风险引导条：滚过去也能看出这条卡片不是普通确认 */}
+      <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-1", riskStyle.rail)} />
+      {/* 风险条：一眼看出这不是普通确认 */}
+      <header className={cn("flex items-start gap-2.5 border-b px-3.5 py-2.5", riskStyle.strip)}>
+        <span className={cn("mt-0.5 grid size-6 shrink-0 place-items-center rounded-md", riskStyle.icon)}>
+          <ShieldAlert className="size-4" aria-hidden="true" />
         </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="text-title font-semibold text-foreground">需要你确认</h3>
+            <span className={cn("rounded-md px-1.5 py-0.5 text-caption font-semibold", riskStyle.badge)}>
+              {risk.label}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted-foreground">
+            <span>工具</span>
+            <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-caption text-foreground">
+              {request.tool}
+            </span>
+            {request.sessionId && (
+              <span className="rounded border border-border bg-background px-1.5 py-0.5 text-caption text-foreground">
+                会话「{sessionLabel}」
+              </span>
+            )}
+            {request.origin && <span className="truncate">· {request.origin}</span>}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex flex-col gap-3 px-3.5 py-3">
+        {oversized ? (
+          <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 px-2.5 py-2 text-body text-foreground">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+            <span>
+              内容过大，请在文件系统核对（{formatBytes(bytes)}，展示上限 {formatBytes(MAX_DISPLAY_BYTES)}）
+            </span>
+          </div>
+        ) : (
+          <>
+            {target && (
+              <FieldBlock
+                label={`影响对象 · ${target.label}`}
+                hint={target.key}
+                text={formatValue(target.value)}
+                mono={isMonoField(target.key, formatValue(target.value))}
+                icon
+              />
+            )}
+            {paramEntries.length > 0 && (
+              <section className="flex flex-col gap-1.5">
+                <h4 className="text-caption font-semibold text-muted-foreground">调用参数</h4>
+                {paramEntries.map(([key, value]) => {
+                  const text = formatValue(value);
+                  return (
+                    <FieldBlock
+                      key={key}
+                      label={key}
+                      text={text}
+                      mono={SENSITIVE_KEY.test(key) ? false : isMonoField(key, text)}
+                    />
+                  );
+                })}
+              </section>
+            )}
+            {payload && (
+              <section className="flex flex-col gap-1.5">
+                <h4 className="text-caption font-semibold text-muted-foreground">
+                  <span className="font-mono text-meta">{payload.key}</span>
+                  <span className="ml-1">{diff ? "写入内容差异" : "写入内容全文"}</span>
+                </h4>
+                {diff ? <DiffBlock ops={diff} /> : <FieldBlock label="文件内容" text={payload.text} mono />}
+              </section>
+            )}
+            {emptyArgs && <p className="text-caption text-muted-foreground">该工具没有附加参数。</p>}
+          </>
+        )}
+
+        {request.callId && (
+          <div className="text-caption break-all text-muted-foreground">
+            {`调用 ID：${request.callId}`}
+          </div>
+        )}
+
+        {/* 记住范围只剩这一组单选：两个规则相反的旧入口合并掉，不可选的档位就地说明原因 */}
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1 text-caption font-semibold text-muted-foreground">记住范围</legend>
+          {options.map((option) => {
+            const disabled = Boolean(option.disabledReason);
+            const active = selected.value === option.value;
+            return (
+              <label
+                key={option.value}
+                className={cn(
+                  "flex min-h-8 items-start gap-2 rounded-lg border px-2.5 py-2 transition-colors",
+                  active && !disabled
+                    ? "border-warning/50 bg-warning/10"
+                    : "border-border bg-background",
+                  disabled && "cursor-not-allowed border-dashed",
+                  !disabled && !active && "cursor-pointer hover:bg-accent",
+                )}
+              >
+                <input
+                  type="radio"
+                  name={`approval-scope-${request.id}`}
+                  value={option.value}
+                  checked={active}
+                  disabled={disabled}
+                  onChange={() => setScope(option.value)}
+                  className="mt-0.5 size-3.5 shrink-0 accent-warning"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-body font-medium text-foreground">{option.label}</span>
+                  <span className="mt-0.5 block text-caption text-muted-foreground">
+                    {disabled ? option.disabledReason : option.hint}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void approve(request.id, selected.value)}
+            className="min-h-8 rounded-lg bg-warning px-3.5 text-body font-medium text-warning-foreground transition-opacity hover:opacity-90"
+          >
+            允许（{selected.label}）
+          </button>
+          <button
+            type="button"
+            onClick={() => void reject(request.id)}
+            className="min-h-8 rounded-lg border border-border bg-background px-3.5 text-body font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            拒绝
+          </button>
+          <span className="ml-auto flex items-center gap-1 text-caption text-muted-foreground">
+            <Clock className="size-3.5" aria-hidden="true" />
+            25 秒内未确认将自动拒绝
+          </span>
+        </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -319,10 +479,10 @@ export function ApprovalPromptView({ queue, currentSessionId, sessions }: Approv
         ))}
         {others.length > 0 && (
           <details className="group rounded-xl border border-border bg-card px-3 py-2">
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-body text-muted-foreground marker:hidden [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
-              其他会话 {others.length} 条待审批
-              <span className="truncate text-caption text-muted-2">
+            <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 text-body text-foreground marker:hidden [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+              {`其他会话 ${others.length} 条待审批`}
+              <span className="truncate text-caption text-muted-foreground">
                 · 展开查看详情，这些审批只作用于各自会话
               </span>
             </summary>

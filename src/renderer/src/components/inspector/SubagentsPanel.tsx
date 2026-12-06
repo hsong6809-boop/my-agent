@@ -41,10 +41,20 @@ const STATUS_CLASS: Record<ChildStatus, string> = {
 
 const EMPTY_MESSAGES: Message[] = [];
 
-function elapsed(start?: number, end?: number): string {
-  if (!start) return "";
-  const ms = Math.max(0, (end ?? Date.now()) - start);
+function span(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** 终态耗时：只由「终态时间 - 开始时间」决定，拿不到就不显示，绝不按当前时间重算 */
+function spanOf(start?: number, end?: number): string {
+  if (!start || !end) return "";
+  return span(Math.max(0, end - start));
+}
+
+/** 运行中才走秒 */
+function liveSpan(start?: number): string {
+  if (!start) return "";
+  return span(Math.max(0, Date.now() - start));
 }
 
 function toolSummary(part: ToolPart): string {
@@ -99,7 +109,8 @@ function StepRow({ part }: { part: Part }) {
   if (part.type === "tool") {
     const tool = part as ToolPart;
     const status = tool.state?.status ?? "pending";
-    const cost = elapsed(tool.state?.time?.start, tool.state?.time?.end);
+    const toolStart = tool.state?.time?.start;
+    const toolEnd = tool.state?.time?.end;
     // 子代理里再派生的子代理：仍然是分支，不是一次工具调用
     if (tool.tool === "task") {
       const card = describeSubagentCard({
@@ -109,6 +120,7 @@ function StepRow({ part }: { part: Part }) {
         metadata: tool.state?.metadata,
         time: tool.state?.time,
       });
+      const cost = card.elapsedMs !== undefined ? span(card.elapsedMs) : status === "running" ? liveSpan(toolStart) : "";
       return (
         <div className="relative ml-1 pl-2.5 text-caption">
           <span className="absolute inset-y-0.5 left-0 w-[2px] rounded-full bg-border/90" aria-hidden="true" />
@@ -123,6 +135,7 @@ function StepRow({ part }: { part: Part }) {
         </div>
       );
     }
+    const toolCost = status === "running" ? liveSpan(toolStart) : spanOf(toolStart, toolEnd);
     return (
       <div className="flex items-center gap-1.5 rounded-md border border-border/50 px-2 py-1 text-caption">
         <span
@@ -133,7 +146,7 @@ function StepRow({ part }: { part: Part }) {
         />
         <span className="shrink-0 font-mono font-medium">{tool.tool}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{toolSummary(tool)}</span>
-        {cost && <span className="shrink-0 tabular-nums text-muted-2">{cost}</span>}
+        {toolCost && <span className="shrink-0 tabular-nums text-muted-2">{toolCost}</span>}
       </div>
     );
   }
@@ -364,7 +377,8 @@ export function SubagentsPanel() {
           // 就不去猜成功还是失败，点开详情才给准确结论
           const status: ChildStatus = statusMap[child.id] === "busy" ? "run" : "ended";
           const steps = stepCountOf(messagesBySession[child.id]);
-          const cost = elapsed(child.createdAt, status === "run" ? undefined : child.updatedAt);
+          // 在跑才走秒；已结束的用「终态时间 - 创建时间」，会话记录里没有终态时间就不显示
+          const cost = status === "run" ? liveSpan(child.createdAt) : spanOf(child.createdAt, child.updatedAt);
           return (
             <div key={child.id} className="relative mb-1 ml-1 pl-3">
               <span className="absolute inset-y-1 left-0 w-[2px] rounded-full bg-border/90" aria-hidden="true" />

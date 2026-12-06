@@ -376,18 +376,6 @@ class ProjectManager {
         requestId,
         projectId: project.id,
         sessionId,
-        // 重试进度上报到主日志（attempt/total），本层无需等待，只让调用方可观测
-        onRetry: (info) => this.logger.warn("engine request retry", {
-          event: "engine.request_retry",
-          requestId,
-          traceId: context.traceId,
-          projectId: project.id,
-          sessionId,
-          status: info.status,
-          attempt: info.attempt,
-          total: info.total,
-          error: info.error,
-        }),
         timeoutMs: context.timeoutMs ?? (LONG_RUNNING_ROUTES.has(validated.route.name)
           ? this.config.sidecar.longRequestTimeoutMs
           : this.config.sidecar.requestTimeoutMs),

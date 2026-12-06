@@ -13,6 +13,7 @@ import { RightInspector } from "@/components/RightInspector";
 import { StatusBar } from "@/components/StatusBar";
 import { StartupPanel } from "@/components/StartupPanel";
 import { CommandPalette } from "@/components/CommandPalette";
+import { Notice, noticeTone } from "@/components/Notice";
 import { ProjectSwitcher } from "@/components/ProjectSwitcher";
 import { EngineStatus } from "@/components/EngineStatus";
 const SkillsPage = lazy(() => import("@/components/SkillsPage").then((module) => ({ default: module.SkillsPage })));
@@ -86,6 +87,7 @@ export default function App() {
   const notice = useApp((s) => s.notice);
   const projectDir = useApp((s) => s.projectDir);
   const projectId = useApp((s) => s.projectId);
+  const projects = useApp((s) => s.projects);
   const allSessions = useApp((s) => s.allSessions);
   const connected = useApp((s) => s.engine.connected);
   const sessionId = useApp((s) => s.sessionId);
@@ -140,11 +142,28 @@ export default function App() {
   const rightInspectorOpen = useInspector((s) => s.open);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
+  const [switchNotice, setSwitchNotice] = useState<{ title: string; detail: string } | null>(null);
+  const lastLoadedProject = useRef<string | null | undefined>(undefined);
   const listRef = useRef<MessageListHandle>(null);
 
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  // 项目加载完给一条能看清的横幅：主行说切到哪儿，次行补路径和会话数
+  useEffect(() => {
+    if (!booted) return;
+    const previous = lastLoadedProject.current;
+    if (previous === projectId) return;
+    lastLoadedProject.current = projectId;
+    // 首屏加载不是「切换」，失败时也别冒充成功
+    if (previous === undefined || !projectId || bootError) return;
+    const name = projects.find((project) => project.id === projectId)?.name ?? projectId;
+    const detail = [projectDir, allSessions.length ? `${allSessions.length} 个会话` : null]
+      .filter(Boolean)
+      .join(" · ");
+    setSwitchNotice({ title: `已切换到 ${name}`, detail });
+  }, [booted, bootError, projectId, projects, projectDir, allSessions.length]);
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1180px)");
@@ -329,19 +348,38 @@ export default function App() {
             <StartupPanel />
           ) : (
             <>
-              {(bootError || notice) && (
-                <div className={cn(
-                  "flex shrink-0 items-center gap-2 border-b px-4 py-1.5 text-body",
-                  bootError
-                    ? "border-destructive/20 bg-destructive/5 text-destructive"
-                    : "border-warning/60 bg-warning text-warning dark:border-warning/30 dark:bg-warning/10 dark:text-warning",
-                )}>
-                  <AlertCircle className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 break-words">{bootError ?? notice}</span>
+              {(bootError || notice || switchNotice) && (
+                <div className="flex shrink-0 flex-col gap-1.5 border-b border-border bg-background px-4 py-2">
                   {bootError && (
-                    <button onClick={() => void resync()} className="shrink-0 rounded border border-current/20 px-2 py-0.5 text-caption hover:bg-black/5 dark:hover:bg-white/10">
-                      重新连接
-                    </button>
+                    <Notice
+                      tone="error"
+                      title="引擎连接异常"
+                      detail={bootError}
+                      duration={0}
+                      action={
+                        <button
+                          onClick={() => void resync()}
+                          className="min-h-7 rounded-md border border-border px-2 text-caption font-medium text-foreground transition-colors hover:bg-accent"
+                        >
+                          重新连接
+                        </button>
+                      }
+                    />
+                  )}
+                  {switchNotice && (
+                    <Notice
+                      tone="success"
+                      title={switchNotice.title}
+                      detail={switchNotice.detail}
+                      onClose={() => setSwitchNotice(null)}
+                    />
+                  )}
+                  {notice && (
+                    <Notice
+                      tone={noticeTone(notice)}
+                      title={notice}
+                      onClose={() => useApp.setState({ notice: null })}
+                    />
                   )}
                 </div>
               )}

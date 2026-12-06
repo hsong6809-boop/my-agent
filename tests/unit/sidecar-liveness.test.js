@@ -107,13 +107,13 @@ describe("sidecar 输出消费与探活", () => {
     await sidecar.stop();
   });
 
-  it("探活连续失败只记录被动健康信息，绝不 kill 进程或触发重启", async () => {
+  it("探活连续两次失败后判定卡死，走重启路径并标记 unresponsive", async () => {
     let providerCalls = 0;
     const { sidecar, children, logs, lifecycle } = harness(async (url, options) => {
       if (url.endsWith("/provider")) {
         providerCalls += 1;
-        // 第 1 次是就绪探针；之后的探活全部挂住（模拟活着但不回包）
-        if (providerCalls >= 2) return hangUntilAborted(options);
+        // 第 1 次是就绪探针；第 2、3 次是两次探活（挂住）；之后恢复健康供重启后的就绪探针使用
+        if (providerCalls === 2 || providerCalls === 3) return hangUntilAborted(options);
         return okResponse();
       }
       return okResponse({ ok: true });
@@ -122,21 +122,22 @@ describe("sidecar 输出消费与探活", () => {
     await sidecar.start();
     expect(sidecar.healthy).toBe(true);
 
-    await waitFor(() => providerCalls >= 4, "多次探活失败");
-    expect(sidecar.state).toBe("running");
-    expect(sidecar.generation).toBe(1);
-    expect(children).toHaveLength(1);
-    expect(children[0].killed).toBe(false);
-    expect(lifecycle.filter((item) => item.type === "restarted")).toHaveLength(0);
-    expect(sidecar.liveness.ok).toBe(false);
-    expect(sidecar.liveness.failures).toBeGreaterThan(0);
-    expect(logs.filter((item) => item.event === "sidecar.liveness_failed").length).toBeGreaterThan(0);
-    expect(logs.filter((item) => item.event === "sidecar.unresponsive")).toHaveLength(0);
+    await waitFor(() => lifecycle.some((info) => info.type === "restarted"), "restarted lifecycle");
+    const restarted = lifecycle.find((info) => info.type === "restarted");
+    expect(restarted.generation).toBe(2);
+    expect(restarted.reason).toBe("unresponsive");
+    expect(sidecar.generation).toBe(2);
+    expect(sidecar.healthy).toBe(true);
+    expect(children).toHaveLength(2);
 
-    // 进程没退出就照常服务，探活结果不参与判死
+    const unresponsive = logs.filter((item) => item.event === "sidecar.unresponsive");
+    expect(unresponsive).toHaveLength(1);
+    expect(unresponsive[0].reason).toBe("unresponsive");
+
+    // 重启后的引擎仍可正常服务
     const response = await sidecar.request("GET", "/session");
     expect(response.ok).toBe(true);
-    expect(children).toHaveLength(1);
+    expect(response.generation).toBe(2);
     await sidecar.stop();
   });
 

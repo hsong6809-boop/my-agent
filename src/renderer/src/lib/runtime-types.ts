@@ -197,8 +197,17 @@ export interface SubagentRun {
 /** 卡片上只需要这四种语义：跑着、成了、挂了、还没有结论 */
 export type SubagentTone = "running" | "success" | "failed" | "idle";
 
+/** 卡片标题前缀：用户要的是「这是一次委派」，不是工具名 */
+export const SUBAGENT_TITLE_PREFIX = "委派子代理";
+
+/** 终态徽标文案：中断过的子代理不可能再有结论，只能读作已结束 */
+export const SUBAGENT_ENDED_LABEL = "已结束";
+
+/** 已有结论、不会再变的状态（耗时在这里定型，界面不许再走秒） */
+const TERMINAL_STATUSES = new Set(["completed", "succeeded", "error", "failed", "cancelled", "interrupted"]);
+
 export interface SubagentCard {
-  /** 卡片标题，统一是「委派给 <名字>」，不再出现工具名 */
+  /** 卡片标题：「委派子代理」或「委派子代理 · <名字>」，不再出现工具名 */
   title: string;
   name: string;
   /** 副标题：派发时的描述或提示词首行 */
@@ -207,9 +216,12 @@ export interface SubagentCard {
   statusLabel: string;
   /** 子代理自己的步数，取不到就不显示 */
   steps?: number;
-  /** 已完成时是总耗时；运行中交给组件实时走秒 */
+  /** 已经收尾：组件不能再按 Date.now() 走秒 */
+  ended: boolean;
+  /** 已完成/失败/中断时的总耗时；拿不到终态时间就不给，不编数字 */
   elapsedMs?: number;
   startedAt?: number;
+  endedAt?: number;
 }
 
 /** 派发时拿不到 agent 名/描述时的回退名 */
@@ -225,6 +237,8 @@ export interface SubagentCardInput {
   output?: string;
   metadata?: Record<string, unknown>;
   time?: { start?: number; end?: number };
+  /** 这条委派所在的回合被中断了：引擎没了，子代理不可能再有结论 */
+  interrupted?: boolean;
 }
 
 function cardText(value: unknown): string {
@@ -271,25 +285,37 @@ function subagentStatusLabel(status: string | undefined, tone: SubagentTone): st
   }
 }
 
-/** 名字取派发时的 agent 名，其次描述，最后回退「子代理」 */
-export function subagentDisplayName(input: SubagentCardInput): string {
+/** 名字取派发时的 agent 名，其次描述；都没有时返回空串（标题就只说「委派子代理」） */
+function subagentNamed(input: SubagentCardInput): string {
   return (
     cardText(input.agent) ||
     cardText(input.input?.subagent_type) ||
     cardText(input.input?.agent) ||
     cardText(input.description) ||
-    cardText(input.input?.description) ||
-    SUBAGENT_FALLBACK_NAME
+    cardText(input.input?.description)
   );
 }
 
+export function subagentDisplayName(input: SubagentCardInput): string {
+  return subagentNamed(input) || SUBAGENT_FALLBACK_NAME;
+}
+
 export function describeSubagentCard(input: SubagentCardInput): SubagentCard {
-  const name = subagentDisplayName(input);
-  const tone = subagentTone(input.status);
+  const named = subagentNamed(input);
+  const name = named || SUBAGENT_FALLBACK_NAME;
+  const interrupted = Boolean(input.interrupted);
+  const tone: SubagentTone = interrupted ? "failed" : subagentTone(input.status);
+  const ended = interrupted || TERMINAL_STATUSES.has(input.status ?? "");
   const startedAt = cardNumber(input.time?.start);
-  const endedAt = cardNumber(input.time?.end);
+  // 终态时间优先取工具调用自己的 time.end，其次才是对象上已有的收尾时间戳
+  const endedAt = cardNumber(
+    input.time?.end,
+    input.metadata?.endedAt,
+    input.metadata?.finishedAt,
+    input.metadata?.updatedAt,
+  );
   return {
-    title: `委派给 ${name}`,
+    title: named ? `${SUBAGENT_TITLE_PREFIX} · ${named}` : SUBAGENT_TITLE_PREFIX,
     name,
     detail:
       cardText(input.description) ||
@@ -297,9 +323,12 @@ export function describeSubagentCard(input: SubagentCardInput): SubagentCard {
       cardText(input.prompt) ||
       cardText(input.output),
     tone,
-    statusLabel: subagentStatusLabel(input.status, tone),
+    // 中断掉的那次委派没有结论可等，徽标只能读作「已结束」
+    statusLabel: interrupted ? SUBAGENT_ENDED_LABEL : subagentStatusLabel(input.status, tone),
     steps: cardNumber(input.metadata?.steps, input.metadata?.stepCount, input.input?.steps),
+    ended,
     startedAt,
+    endedAt,
     elapsedMs: startedAt !== undefined && endedAt !== undefined ? Math.max(0, endedAt - startedAt) : undefined,
   };
 }

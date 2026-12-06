@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { formatDuration, formatTokens, sessionMetrics } from "@/lib/metrics";
 import type { Message, SessionDiffEntry, TodoItem } from "@/lib/types";
 
 /**
@@ -26,12 +27,6 @@ const RING_SIZE = 64;
 const RING_STROKE = 5;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
-
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-  return String(Math.round(n));
-}
 
 function splitPath(file: string): { name: string; dir: string } {
   const segments = file.split(/[\\/]/).filter(Boolean);
@@ -107,40 +102,18 @@ export function TasksPanel() {
   const totalAdditions = diffs.reduce((n, d) => n + (d.additions ?? 0), 0);
   const totalDeletions = diffs.reduce((n, d) => n + (d.deletions ?? 0), 0);
 
-  const stats = useMemo(() => {
-    let cost = 0;
-    let last: Message | undefined;
-    for (const m of messages) {
-      if (m.info.role !== "assistant") continue;
-      cost += m.info.cost ?? 0;
-      last = m;
-    }
+  // 会话级累计：流式期间 store 每 16ms 合批一次，messages 引用一变就重算，
+  // 正在跑的那条按已流出字符估算，回合结束后被真实 usage 校正。
+  const stats = useMemo(
+    () => sessionMetrics(messages, { now: Date.now(), contextLimit: model?.contextLimit }),
+    [messages, model],
+  );
 
-    const tokens = last?.info.tokens;
-    const cached = tokens?.cache?.read ?? 0;
-    const input = tokens?.input ?? 0;
-    const output = tokens?.output ?? 0;
-    const prompt = input + cached;
-    const limit = model?.contextLimit ?? 0;
-    const elapsed = last ? (last.info.time.completed ?? Date.now()) - last.info.time.created : 0;
-
-    return {
-      hasUsage: Boolean(last),
-      cost,
-      contextUsed: prompt,
-      limit,
-      ratio: limit > 0 ? prompt / limit : null,
-      cacheHit: prompt > 0 ? cached / prompt : null,
-      // 少于 400ms 的回合算出来的速度是噪音
-      speed: output > 0 && elapsed > 400 ? output / (elapsed / 1000) : null,
-      streaming: last ? !last.info.time.completed : false,
-    };
-  }, [messages, model]);
-
-  const ratio = stats.ratio;
+  const ratio = stats.context.ratio;
   const contextTone =
     ratio == null ? "normal" : ratio > 0.9 ? "danger" : ratio > 0.7 ? "warn" : "normal";
   const dashoffset = RING_LENGTH * (1 - percent / 100);
+  const promptTotal = stats.totals.input + stats.totals.cacheRead + stats.totals.cacheWrite;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
@@ -278,13 +251,25 @@ export function TasksPanel() {
 
         {/* 运行指标 */}
         <section className="border-b border-border/70 px-4 py-3.5">
-          <SectionHeading title="运行指标" meta={<Activity className="size-3" />} />
+          <SectionHeading
+            title="运行指标"
+            meta={
+              <>
+                {stats.hasUsage ? (
+                  <span title="本会话累计 输入/输出 tokens">
+                    ↑{formatTokens(stats.totals.input)} ↓{formatTokens(stats.totals.output)}
+                  </span>
+                ) : null}
+                <Activity className="size-3" />
+              </>
+            }
+          />
           <div className="space-y-1.5">
             <div
               title={
-                stats.limit > 0
-                  ? `最近一次请求的提示词 ${stats.contextUsed.toLocaleString()} tokens，模型窗口 ${stats.limit.toLocaleString()}`
-                  : "最近一次请求的提示词用量"
+                stats.context.limit > 0
+                  ? `当前上下文 ${stats.context.used.toLocaleString()} tokens（最近一次请求），模型窗口 ${stats.context.limit.toLocaleString()}；本会话累计提示词 ${promptTotal.toLocaleString()}`
+                  : `当前上下文 ${stats.context.used.toLocaleString()} tokens（最近一次请求）`
               }
             >
               <div className="flex items-baseline justify-between gap-2">
@@ -299,9 +284,14 @@ export function TasksPanel() {
                     contextTone === "danger" && "text-destructive",
                   )}
                 >
-                  {stats.hasUsage ? fmtTokens(stats.contextUsed) : "—"}
+                  {stats.hasUsage ? formatTokens(stats.context.used) : "—"}
                   <span className="text-muted-2"> / </span>
-                  {stats.limit > 0 ? fmtTokens(stats.limit) : "—"}
+                  {stats.context.limit > 0 ? formatTokens(stats.context.limit) : "—"}
+                  {ratio == null ? null : (
+                    <span className="ml-1 text-muted-2">
+                      {Math.round(ratio * 100)}%
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-border/70">
@@ -324,7 +314,10 @@ export function TasksPanel() {
                 <HardDrive className="size-3 shrink-0 opacity-70" />
                 缓存命中
               </span>
-              <span className="shrink-0 font-mono text-caption tabular-nums">
+              <span
+                title={`本会话累计：缓存读 ${stats.totals.cacheRead.toLocaleString()} / 提示词 ${promptTotal.toLocaleString()}`}
+                className="shrink-0 font-mono text-caption tabular-nums"
+              >
                 {stats.cacheHit == null ? "—" : `${Math.round(stats.cacheHit * 100)}%`}
               </span>
             </div>
@@ -335,10 +328,10 @@ export function TasksPanel() {
                 输出速度
               </span>
               <span
-                title={stats.streaming ? "本轮生成中" : "最近一轮的平均输出速度"}
+                title={`本会话累计：输出 ${formatTokens(stats.totals.output)} tokens / 耗时 ${formatDuration(stats.elapsedMs)}${stats.live ? "（生成中，含实时估算）" : ""}`}
                 className="shrink-0 font-mono text-caption tabular-nums"
               >
-                {stats.speed == null ? "—" : `${stats.speed.toFixed(0)} tok/s`}
+                {stats.speed == null ? "—" : `${stats.live ? "≈" : ""}${stats.speed.toFixed(0)} tok/s`}
               </span>
             </div>
 
@@ -351,7 +344,7 @@ export function TasksPanel() {
                 title="本会话累计花费"
                 className="shrink-0 font-mono text-caption tabular-nums"
               >
-                ${stats.cost.toFixed(4)}
+                ${stats.totals.cost.toFixed(4)}
               </span>
             </div>
           </div>

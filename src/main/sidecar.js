@@ -7,9 +7,7 @@ const {
   SIDECAR_READY_TIMEOUT_MS,
   SIDECAR_REQUEST_TIMEOUT_MS,
   SIDECAR_RESPONSE_MAX_BYTES,
-  SIDECAR_MAX_REQUEST_ATTEMPTS,
-  SIDECAR_RETRY_BASE_MS,
-  SIDECAR_RETRY_MAX_MS,
+  SIDECAR_GET_MAX_RETRIES,
   SIDECAR_RESTART_BASE_MS,
   SIDECAR_RESTART_MAX_MS,
   SIDECAR_LIVENESS_INTERVAL_MS,
@@ -24,35 +22,8 @@ const silentLogger = { child() { return this; }, debug() {}, info() {}, warn() {
 const STDOUT_TAIL_LINES = 200;
 /** 半行累积的上限，防止引擎不换行时无限涨 */
 const STDOUT_PARTIAL_MAX_CHARS = 64 * 1024;
-
-/**
- * 引擎请求专用 undici 配置：三个超时全部 0 = 不限。
- * fetch 自带默认 300s 体静默超时，长任务被它掐断后会伪装成连接失败，必须显式关掉。
- */
-const ENGINE_DISPATCHER_OPTIONS = { headersTimeout: 0, bodyTimeout: 0, connect: { timeout: 0 } };
-/** undefined = 还没试过，null = 当前环境拿不到 undici */
-let engineDispatcher;
-
-/** 取（并缓存）不限时的 dispatcher；拿不到 undici 时返回 null，请求层退化为默认 fetch */
-function getEngineDispatcher() {
-  if (engineDispatcher !== undefined) return engineDispatcher;
-  try {
-    const undici = require("undici");
-    engineDispatcher = new undici.Agent(ENGINE_DISPATCHER_OPTIONS);
-  } catch {
-    engineDispatcher = null;
-  }
-  return engineDispatcher;
-}
-
-/**
- * 可重试的响应：429 是限流（请求没被执行），502/504 是网关层失败，与业务无关；
- * 其余 5xx 只在幂等请求上重试，避免写请求被重复执行。
- */
-function isRetriableStatus(status, idempotent) {
-  if (status === 429 || status === 502 || status === 504) return true;
-  return idempotent && status >= 500;
-}
+/** 连续多少次探活失败判定「活着但卡死」 */
+const LIVENESS_FAILURES_BEFORE_RESTART = 2;
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -145,18 +116,9 @@ class Sidecar {
     this.stdoutPartial = "";
     this.stdoutTail = [];
     this.livenessTimer = null;
-    /** 最近一次探活结果：只作被动健康信息，不驱动重启 */
-    this.liveness = { ok: null, at: 0, status: 0, reason: null, failures: 0 };
+    this.livenessFailures = 0;
     /** 仍在飞的请求所属会话，停进程时用来生成被中断的会话列表 */
     this.inflightSessions = new Map();
-    /** 引擎请求用的不限时 dispatcher（拿不到 undici 时为 null） */
-    this.dispatcher = getEngineDispatcher();
-    if (!this.dispatcher) {
-      this.logger.warn("engine undici dispatcher unavailable; fetch default timeouts apply", {
-        event: "sidecar.dispatcher_unavailable",
-        projectId: this.projectId,
-      });
-    }
     /** 上次触发重启的原因，重启成功后随 lifecycle 一起广播 */
     this.restartReason = null;
     this.password = crypto.randomBytes(24).toString("base64url");
@@ -180,7 +142,7 @@ class Sidecar {
     return this.stdoutTail.slice(-limit);
   }
 
-  /** 被中断的会话 id 列表：停进程那一刻还在飞的请求所属会话 */
+  /** 被中断的会话 id：停进程那一刻还在飞的请求所属会话 */
   interruptedSessions() {
     return [...this.inflightSessions.keys()];
   }
@@ -193,7 +155,6 @@ class Sidecar {
       restartAttempt: this.restartAttempt,
       healthy: this.healthy,
       port: this.port,
-      liveness: { ...this.liveness },
     };
   }
 
@@ -374,15 +335,12 @@ class Sidecar {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(2000, this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS));
     try {
-      /** @type {RequestInit & { dispatcher?: unknown }} */
-      const init = {
+      const response = await this.fetchImpl(`${this.baseUrl}/provider`, {
         method: "GET",
         headers: { ...this.authHeaders, Accept: "application/json" },
         signal: controller.signal,
         redirect: "error",
-      };
-      if (this.dispatcher) init.dispatcher = this.dispatcher;
-      const response = await this.fetchImpl(`${this.baseUrl}/provider`, init);
+      });
       await response.body?.cancel?.();
       return generation === this.generation && response.ok;
     } finally {
@@ -437,13 +395,12 @@ class Sidecar {
   }
 
   #stopLiveness() {
+    if (this.livenessTimer) clearTimeout(this.livenessTimer);
     this.livenessTimer = null;
+    this.livenessFailures = 0;
   }
 
-  /**
-   * 定时探活：结果只写进 this.liveness 供诊断查询。
-   * 绝不 kill、绝不累加重启计数——判死只看进程真实退出（见 #processGone）。
-   */
+  /** 定时探活：只在 child 存在且未退出时探测，退出中/重启中自动暂停 */
   async #livenessTick() {
     this.livenessTimer = null;
     const child = this.child;
@@ -453,16 +410,27 @@ class Sidecar {
     }
     const generation = this.generation;
     const alive = await this.#checkLiveness(generation);
-    if (this.stopping || this.closed || generation !== this.generation) return;
-    this.liveness = {
-      ok: alive,
-      at: Date.now(),
-      status: alive ? 200 : this.liveness.status,
-      reason: alive ? null : this.liveness.reason,
-      failures: alive ? 0 : this.liveness.failures + 1,
-    };
-    this.#updateHealth();
-    if (this.state === "running" && !this.restartTimer) this.#startLiveness();
+    if (this.stopping || this.closed || this.state !== "running" || this.restartTimer || generation !== this.generation) return;
+    if (alive) {
+      this.livenessFailures = 0;
+      this.#startLiveness();
+      return;
+    }
+    this.livenessFailures += 1;
+    if (this.livenessFailures < LIVENESS_FAILURES_BEFORE_RESTART) {
+      this.#startLiveness();
+      return;
+    }
+    this.logger.error("sidecar unresponsive; restarting", {
+      event: "sidecar.unresponsive",
+      projectId: this.projectId,
+      generation,
+      status: 0,
+      reason: "unresponsive",
+      failures: this.livenessFailures,
+    });
+    this.#stopLiveness();
+    this.#handleUnresponsive(generation);
   }
 
   /** @param {number} generation */
@@ -471,19 +439,14 @@ class Sidecar {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      /** @type {RequestInit & { dispatcher?: unknown }} */
-      const init = {
+      const response = await this.fetchImpl(`${this.baseUrl}/provider`, {
         method: "GET",
         headers: { ...this.authHeaders, Accept: "application/json" },
         signal: controller.signal,
         redirect: "error",
-      };
-      if (this.dispatcher) init.dispatcher = this.dispatcher;
-      const response = await this.fetchImpl(`${this.baseUrl}/provider`, init);
+      });
       await response.body?.cancel?.();
       if (!response.ok) {
-        this.liveness.status = response.status;
-        this.liveness.reason = `HTTP ${response.status}`;
         this.logger.warn("sidecar liveness probe unhealthy", {
           event: "sidecar.liveness_failed",
           projectId: this.projectId,
@@ -493,15 +456,12 @@ class Sidecar {
       }
       return response.ok && generation === this.generation;
     } catch (err) {
-      const reason = String(err?.message ?? err);
-      this.liveness.status = 0;
-      this.liveness.reason = reason;
       this.logger.warn("sidecar liveness probe failed", {
         event: "sidecar.liveness_failed",
         projectId: this.projectId,
         generation,
         status: 0,
-        reason,
+        reason: String(err?.message ?? err),
       });
       return false;
     } finally {
@@ -509,12 +469,14 @@ class Sidecar {
     }
   }
 
-  /** 判死的唯一依据：子进程真的退出了，或根本没有子进程。网络类错误不构成判死。 */
-  #processGone(generation) {
-    if (generation !== this.generation) return true;
-    const child = this.child;
-    if (!child) return true;
-    return child.exitCode !== null || child.signalCode != null;
+  /** 活着但卡死：走与连接失败相同的重启路径，只是原因记为 unresponsive */
+  #handleUnresponsive(generation) {
+    if (this.stopping || generation !== this.generation || this.state !== "running") return;
+    this.state = "failed";
+    this.exitReason = { type: "unresponsive", generation, failures: LIVENESS_FAILURES_BEFORE_RESTART };
+    this.#killCurrentChild();
+    this.#updateHealth();
+    this.#scheduleRestart(this.exitReason);
   }
 
   #handleConnectionFailure(err, generation) {
@@ -691,6 +653,7 @@ class Sidecar {
 
   /**
    * 记录仍在飞的请求属于哪个会话，停进程时用它生成 engine.interrupted 的会话列表。
+   * 只做簿记，不参与超时/重试判断。
    * @param {string | null | undefined} sessionId
    * @returns {(() => void) | null}
    */
@@ -705,18 +668,12 @@ class Sidecar {
     };
   }
 
-  /**
-   * 发一条引擎请求。
-   * 失败分两类：可重试失败（限流/502/网络）重发同一条请求，最多 SIDECAR_MAX_REQUEST_ATTEMPTS 次，
-   * 每次重试都通过 onRetry 回调与 sidecar.retry 日志上报 attempt/total；第 30 次仍失败抛
-   * ENGINE_RETRY_EXHAUSTED 终止本轮。进程侧只在子进程真的退出时才重启（见 #processGone）。
-   * @param {Record<string, *>} [options]
-   */
+  /** @param {Record<string, *>} [options] */
   async request(method = "GET", path, body, options = {}) {
     const startedAt = Date.now();
     const normalizedMethod = String(method).toUpperCase();
     const requestId = options.requestId ?? crypto.randomUUID();
-    const idempotent = normalizedMethod === "GET" || normalizedMethod === "HEAD";
+    const untrackSession = this.#trackSession(options.sessionId);
     const log = this.logger.child({
       requestId,
       traceId: options.traceId,
@@ -724,7 +681,6 @@ class Sidecar {
       sessionId: options.sessionId,
       windowId: options.windowId,
     });
-    const leaveSession = this.#trackSession(options.sessionId);
     log.debug("sidecar request", { event: "sidecar.request", method: normalizedMethod, path });
     try {
       if (options.signal?.aborted) return failureResult(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }), requestId);
@@ -732,16 +688,15 @@ class Sidecar {
       if (serializedBody !== undefined && Buffer.byteLength(serializedBody, "utf8") > (options.maxBodyBytes ?? IPC_MAX_BODY_BYTES)) {
         throw new AppError("BODY_TOO_LARGE", "sidecar 请求体超过大小上限", { status: 413 });
       }
-      const totalAttempts = SIDECAR_MAX_REQUEST_ATTEMPTS;
+      const maxRetries = normalizedMethod === "GET" ? (this.config.getMaxRetries ?? SIDECAR_GET_MAX_RETRIES) : 0;
       const timeoutMs = options.timeoutMs ?? this.config.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
       // timeoutMs <= 0：不限时。长任务要等模型自己跑完，任何超时截断都会让界面状态错乱
       const unlimited = !(timeoutMs > 0);
       const deadline = unlimited ? Number.POSITIVE_INFINITY : startedAt + timeoutMs;
       await this.#ensureWithinDeadline(deadline, timeoutMs, options.signal);
-      /** @type {{ status: number, message: string } | null} */
-      let lastFailure = null;
-      for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
-        if (deadline - Date.now() <= 0) {
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) {
           return failureResult(new AppError("REQUEST_TIMEOUT", `sidecar 请求超时（${Math.round(timeoutMs / 1000)} 秒未响应）`, {
             status: 408,
             details: { timeoutMs },
@@ -749,6 +704,7 @@ class Sidecar {
         }
         await this.#ensureWithinDeadline(deadline, timeoutMs, options.signal);
         const generation = this.generation;
+        let responseStatus = 0;
         const controller = new AbortController();
         let timedOut = false;
         const timer = unlimited ? null : setTimeout(() => {
@@ -758,30 +714,28 @@ class Sidecar {
         const onExternalAbort = () => controller.abort();
         if (options.signal?.aborted) controller.abort();
         else options.signal?.addEventListener("abort", onExternalAbort, { once: true });
-        /** @type {RequestInit & { dispatcher?: unknown }} */
-        const init = {
-          method: normalizedMethod,
-          headers: {
-            ...(options.headers ?? {}),
-            ...this.authHeaders,
-            Accept: "application/json",
-            ...(serializedBody === undefined ? {} : { "Content-Type": "application/json" }),
-          },
-          body: serializedBody,
-          signal: controller.signal,
-          redirect: "error",
-        };
-        // 自带 dispatcher 把 headers/body/connect 超时全部关掉，避免 fetch 默认 300s 掐断长任务
-        if (this.dispatcher) init.dispatcher = this.dispatcher;
         try {
-          const response = await this.fetchImpl(`${this.baseUrl}${path}`, init);
+          const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+            method: normalizedMethod,
+            headers: {
+              ...(options.headers ?? {}),
+              ...this.authHeaders,
+              Accept: "application/json",
+              ...(serializedBody === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+            body: serializedBody,
+            signal: controller.signal,
+            redirect: "error",
+          });
+          responseStatus = response.status;
           const maxBytes = options.responseMaxBytes ?? this.config.responseMaxBytes ?? SIDECAR_RESPONSE_MAX_BYTES;
           const text = await this.#readResponse(response, maxBytes);
           let data = text;
           try {
             data = JSON.parse(text);
           } catch {}
-          if (response.ok || !isRetriableStatus(response.status, idempotent)) {
+          const retryable = normalizedMethod === "GET" && attempt < maxRetries && (response.status === 429 || response.status >= 500);
+          if (!retryable) {
             log.info("sidecar response", {
               event: "sidecar.response",
               durationMs: Date.now() - startedAt,
@@ -789,9 +743,8 @@ class Sidecar {
               generation,
               retries: attempt,
             });
-            return { ok: response.ok, status: response.status, data, requestId, generation, retries: attempt, attempts: attempt + 1 };
+            return { ok: response.ok, status: response.status, data, requestId, generation, retries: attempt };
           }
-          lastFailure = { status: response.status, message: `HTTP ${response.status}` };
         } catch (err) {
           if (options.signal?.aborted) {
             return failureResult(new AppError("REQUEST_ABORTED", "请求已取消", { status: 499 }), requestId);
@@ -803,56 +756,36 @@ class Sidecar {
             }), requestId);
           }
           if (err instanceof AppError && err.status === 413) throw err;
-          // TypeError/ECONNRESET/502 这类网络失败只算本次请求失败；只有进程真的没了才升级为重启
-          if (this.#processGone(generation)) {
-            this.#handleConnectionFailure(err, generation);
-            throw err;
+          const connectionFailed = generation !== this.generation || !this.healthy || err?.name === "TypeError";
+          if (attempt < maxRetries) {
+            this.metrics?.incrementRetry({ requestId, projectId: this.projectId, method: normalizedMethod });
+            log.warn("sidecar GET retry", {
+              event: "sidecar.retry",
+              method: normalizedMethod,
+              status: 0,
+              attempt: attempt + 1,
+              error: err.message,
+            });
+            await this.sleepImpl(Math.max(0, Math.min(100 * 2 ** attempt, 2000, deadline - Date.now())));
+            continue;
           }
-          if (err instanceof AppError) throw err;
-          lastFailure = { status: 0, message: String(err?.message ?? err) };
+          if (connectionFailed) this.#handleConnectionFailure(err, generation);
+          throw err;
         } finally {
           clearTimeout(timer);
           options.signal?.removeEventListener("abort", onExternalAbort);
         }
 
-        const attempts = attempt + 1;
-        if (attempts >= totalAttempts) {
-          throw new AppError(
-            "ENGINE_RETRY_EXHAUSTED",
-            `引擎请求连续 ${attempts} 次失败（已重试 ${attempts - 1} 次），本轮终止：${lastFailure?.message ?? "未知原因"}`,
-            {
-              status: lastFailure?.status || 502,
-              details: { attempts, method: normalizedMethod, path, lastStatus: lastFailure?.status ?? 0 },
-            },
-          );
-        }
         this.metrics?.incrementRetry({ requestId, projectId: this.projectId, method: normalizedMethod });
-        log.warn("sidecar request retry", {
+        log.warn("sidecar GET retry", {
           event: "sidecar.retry",
           method: normalizedMethod,
-          path,
-          status: lastFailure?.status ?? 0,
-          attempt: attempts,
-          total: totalAttempts,
-          error: lastFailure?.message,
+          status: responseStatus,
+          attempt: attempt + 1,
         });
-        try {
-          options.onRetry?.({
-            attempt: attempts,
-            total: totalAttempts,
-            status: lastFailure?.status ?? 0,
-            error: lastFailure?.message ?? null,
-            method: normalizedMethod,
-            path,
-          });
-        } catch {}
-        const backoff = Math.min(SIDECAR_RETRY_BASE_MS * 2 ** attempt, SIDECAR_RETRY_MAX_MS);
-        await this.sleepImpl(Math.max(0, Math.min(backoff, deadline - Date.now())));
+        await this.sleepImpl(Math.max(0, Math.min(100 * 2 ** attempt, 2000, deadline - Date.now())));
       }
-      throw new AppError("ENGINE_RETRY_EXHAUSTED", `引擎请求连续 ${totalAttempts} 次失败，本轮终止`, {
-        status: 502,
-        details: { attempts: totalAttempts, method: normalizedMethod, path },
-      });
+      throw new AppError("SIDECAR_REQUEST_FAILED", "sidecar 请求失败", { status: 502 });
     } catch (err) {
       const result = failureResult(err, requestId, 502);
       log.error("sidecar request failed", {
@@ -863,9 +796,9 @@ class Sidecar {
       });
       return result;
     } finally {
-      leaveSession?.();
+      untrackSession?.();
     }
   }
 }
 
-module.exports = { Sidecar, findFreePort, getEngineDispatcher, ENGINE_DISPATCHER_OPTIONS };
+module.exports = { Sidecar, findFreePort };

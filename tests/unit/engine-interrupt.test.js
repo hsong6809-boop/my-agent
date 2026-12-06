@@ -68,6 +68,14 @@ describe("引擎中断广播", () => {
     expect(events[0]).toEqual({ projectId: "prj_missing", reason: "restart", sessionIds: ["ses_task"] });
   });
 
+  it("payload 恒定带齐 projectId / reason / sessionIds 三个字段", async () => {
+    const events = [];
+    const pool = new SidecarPool({ max: 1, sidecarFactory: () => fakeSidecar() });
+    pool.on("interrupted", (info) => events.push(info));
+    await pool.stop("prj_default");
+    expect(events).toEqual([{ projectId: "prj_default", reason: "stop", sessionIds: [] }]);
+  });
+
   it("停掉真实 sidecar 时，正在跑的会话会进 sessionIds，请求随进程一起结束", async () => {
     const children = [];
     let markStarted;

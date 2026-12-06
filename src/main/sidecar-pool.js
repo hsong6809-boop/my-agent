@@ -148,7 +148,7 @@ class SidecarPool extends EventEmitter {
 
   /**
    * 停掉某个项目的 sidecar。
-   * 停的那一刻无条件广播 interrupted（不等进程退出、不看 generation），
+   * 停的那一刻无条件广播 interrupted（不等进程退出、不看 generation、不等新进程就绪），
    * 上层据此收敛「运行中」状态；sessionIds 由调用方补（如任务持有的会话）与在飞请求合并。
    * @param {string} projectId
    * @param {{ reason?: string, sessionIds?: string[] }} [options]
