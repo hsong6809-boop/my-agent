@@ -16,6 +16,7 @@ const {
 const { AppError, normalizeError } = require("./lib/errors");
 const files = require("./files");
 const { PREVIEW_BASE } = require("./app-protocol");
+const { LIAN_AGENT_NAME } = require("./prompts/registry");
 
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
 
@@ -118,13 +119,15 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
   secureHandle(IPC.REQUEST, async (_event, payload, { requestId, win }) => {
     const request = validateEngineRequest(payload, limits);
     let body = request.body;
-    // 发消息前自动补画像 + 相关长期记忆；失败时退回原始消息，不阻断发送。
+    // 统一身份：所有 UI 消息默认落到 lian agent，避免自由会话/未选 agent 时退回引擎默认人格。
+    if (request.route.name === "message-create" && !body?.agent) {
+      body = { ...body, agent: LIAN_AGENT_NAME };
+    }
+    // 发消息前自动补画像 + 相关长期记忆；失败时保留已注入的 agent，不阻断发送。
     if (request.route.name === "message-create" && services?.enrichMessage) {
       try {
         body = await services.enrichMessage(body, { projectId: manager.activeProject?.id });
-      } catch {
-        body = request.body;
-      }
+      } catch {}
     }
     return manager.request(request.method, request.path, body, {
       requestId,

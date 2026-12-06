@@ -121,6 +121,13 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** 输入框按内容增高，上限跟着视口走：写长文时框要能长起来，固定 240px 会把整段话压成一条缝 */
+function resizeTextarea(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  const cap = Math.max(240, Math.round(window.innerHeight * 0.45));
+  el.style.height = `${Math.min(el.scrollHeight, cap)}px`;
+}
+
 export function Composer() {
   const sending = useApp((s) => s.sending);
   // 引擎还在跑（busy）就必须能终止：sending 只代表那一次 POST 还没返回，
@@ -197,10 +204,7 @@ export function Composer() {
     setTimeout(() => setHint(""), 5000);
   };
 
-  const resize = (el: HTMLTextAreaElement) => {
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  };
+  const resize = resizeTextarea;
 
   useEffect(() => {
     ref.current?.focus();
@@ -212,8 +216,18 @@ export function Composer() {
   // 切会话后按新草稿的行数重算高度，别沿用上一个会话的框高
   useEffect(() => {
     const el = ref.current;
-    if (el) resize(el);
+    if (el) resizeTextarea(el);
   }, [draftKey]);
+
+  // 高度上限跟视口挂钩，窗口变矮时得重新收一次，否则框会顶出可视区
+  useEffect(() => {
+    const onResize = () => {
+      const el = ref.current;
+      if (el) resizeTextarea(el);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // 切会话时保留提示：上一个会话还有没发出去的内容，明确告诉用户它没丢
   // drafts 走 ref 读，免得每敲一个字就把上一条提示的定时器清掉
@@ -573,7 +587,7 @@ export function Composer() {
               }
             }}
             onBlur={() => setTimeout(() => setMenu(null), 120)}
-            className="max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-title leading-[1.7] outline-none placeholder:text-muted-foreground"
+            className="w-full resize-none whitespace-pre-wrap break-words bg-transparent px-4 pt-3.5 pb-1.5 text-title leading-[1.7] outline-none placeholder:text-muted-foreground [tab-size:2]"
           />
 
           {hint && (

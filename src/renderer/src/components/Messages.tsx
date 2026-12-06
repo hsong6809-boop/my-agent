@@ -1,6 +1,7 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Streamdown } from "streamdown";
+import { MARKDOWN_COMPONENTS, MARKDOWN_CONTROLS } from "@/components/CodeBlock";
 import {
   AlertCircle,
   ArrowDown,
@@ -85,7 +86,9 @@ function TextPartView({ part, streaming }: { part: Part & { text?: string }; str
   }
   return (
     <div className="md-body">
-      <Streamdown>{text}</Streamdown>
+      <Streamdown components={MARKDOWN_COMPONENTS} controls={MARKDOWN_CONTROLS}>
+        {text}
+      </Streamdown>
     </div>
   );
 }

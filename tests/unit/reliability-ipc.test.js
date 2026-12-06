@@ -30,7 +30,7 @@ const { IPC } = require("../../src/shared/constants");
 
 const projectId = "prj_0123456789ab";
 
-function setup(services = {}) {
+function setup(services = {}, config = null) {
   electronMock.handlers.clear();
   electronMock.dialog.showOpenDialog.mockReset();
   electronMock.dialog.showSaveDialog.mockReset();
@@ -62,7 +62,7 @@ function setup(services = {}) {
     remove: vi.fn(async () => ({ ok: true })),
     markSession: vi.fn(),
   };
-  registerIpc({ manager, services, getWindow: () => win, logger, metrics: manager.metrics });
+  registerIpc({ manager, services, getWindow: () => win, logger, metrics: manager.metrics, config });
   return {
     manager,
     win,
@@ -129,6 +129,37 @@ describe("reliability IPC boundary", () => {
       sessionId: "ses_123",
     }));
     expect(manager.metrics.recordRequest).toHaveBeenCalledWith(expect.objectContaining({ status: 200, ok: true }));
+  });
+
+  it("defaults UI message requests to the lian agent", async () => {
+    const { manager, invoke } = setup({}, { ipc: { maxBodyBytes: 100_000, maxAttachmentBytes: 1024 } });
+    const result = await invoke(IPC.REQUEST, {
+      method: "POST",
+      path: "/session/ses_123/message",
+      body: { model: { providerID: "p", modelID: "m" }, parts: [{ type: "text", text: "hi" }] },
+    });
+    expect(result.ok).toBe(true);
+    expect(manager.request).toHaveBeenCalledWith(
+      "POST",
+      "/session/ses_123/message",
+      expect.objectContaining({ agent: "lian" }),
+      expect.objectContaining({ sessionId: "ses_123" }),
+    );
+  });
+
+  it("preserves an explicitly selected agent", async () => {
+    const { manager, invoke } = setup({}, { ipc: { maxBodyBytes: 100_000, maxAttachmentBytes: 1024 } });
+    await invoke(IPC.REQUEST, {
+      method: "POST",
+      path: "/session/ses_123/message",
+      body: { model: { providerID: "p", modelID: "m" }, agent: "build", parts: [{ type: "text", text: "hi" }] },
+    });
+    expect(manager.request).toHaveBeenCalledWith(
+      "POST",
+      "/session/ses_123/message",
+      expect.objectContaining({ agent: "build" }),
+      expect.any(Object),
+    );
   });
 
   it("validates project mutations and refuses marking a non-active project", async () => {

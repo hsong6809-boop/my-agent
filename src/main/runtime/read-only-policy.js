@@ -1,9 +1,11 @@
+const { SUBAGENT_BEHAVIOR_CORE } = require("../prompts/subagent-core");
+
 const READ_ONLY_AGENT_NAME = "lian-readonly";
 
 const READ_ONLY_AGENT_CONFIG = Object.freeze({
-  description: "Read-only agent for planning, verification, and safe inspection.",
+  description: "只读 agent：用于规划、核查与安全侦察。",
   mode: "primary",
-  prompt: "You are a read-only agent. Inspect files and evidence, but never modify files, run shell commands, access the network, or perform external side effects.",
+  prompt: `${SUBAGENT_BEHAVIOR_CORE}\n\n# 只读边界\n你是只读 agent：可以检查文件与证据，但绝不修改文件、不执行 shell、不访问网络、不产生任何外部副作用。`,
   permission: {
     "*": "deny",
     read: "allow",

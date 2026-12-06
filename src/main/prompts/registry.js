@@ -78,14 +78,20 @@ function writeManifest(dir, manifest) {
  * 按内容哈希把随包提示词播种到 dir：
  * - 目标文件不存在 → 写入内置版，`seededFrom: "builtin"`。
  * - 存在且 sha256 与内置一致 → 不动作。
- * - 存在但哈希不同 → 视为用户编辑：不覆盖，内置版写到 `<name>.upstream-<version>`，manifest 记 `conflict: true`。
+ * - 存在、哈希不同，但内容仍等于「上次播种的内置版」（用户没动过）→ 滚动更新到新内置版。
+ * - 存在、哈希不同，且确实是用户编辑 → 不覆盖，内置版写到 `<name>.upstream-<version>`，manifest 记 `conflict: true`。
+ *
+ * 每个条目记录两个哈希：
+ * - `sha256`：磁盘当前内容的哈希；
+ * - `builtinSha256`：上次播种时内置版的哈希。
+ * 后者用于区分「旧的未改动内置版」和「用户真编辑」，否则发版后提示词更新送不到已有用户。
  * @param {string} dir
  * @param {{ shippedDir?: string }} [options]
  */
 function seedPrompts(dir, { shippedDir = SHIPPED_DIR } = {}) {
   const shipped = readShippedManifest(shippedDir);
   const previousFiles = readManifestFiles(dir);
-  /** @type {Record<string, { sha256: string, source: "builtin" | "user", seededFrom?: "builtin" }>} */
+  /** @type {Record<string, { sha256: string, builtinSha256?: string, source: "builtin" | "user", seededFrom?: "builtin" }>} */
   const files = {};
   let conflict = false;
   for (const name of PROMPT_FILES) {
@@ -99,20 +105,30 @@ function seedPrompts(dir, { shippedDir = SHIPPED_DIR } = {}) {
     const current = readFileOrNull(dest);
     if (current === null) {
       fs.writeFileSync(dest, builtin.text, "utf8");
-      files[name] = { sha256: builtin.sha256, source: "builtin", seededFrom: "builtin" };
+      files[name] = { sha256: builtin.sha256, builtinSha256: builtin.sha256, source: "builtin", seededFrom: "builtin" };
       continue;
     }
     const currentSha = sha256(current);
     if (currentSha === builtin.sha256) {
-      /** @type {{ sha256: string, source: "builtin" | "user", seededFrom?: "builtin" }} */
-      const entry = { sha256: currentSha, source: "builtin" };
+      /** @type {{ sha256: string, builtinSha256: string, source: "builtin" | "user", seededFrom?: "builtin" }} */
+      const entry = { sha256: currentSha, builtinSha256: builtin.sha256, source: "builtin" };
       // 播种标记沿用上一次的结果，避免每次读取都改写 manifest
       if (previousFiles[name]?.seededFrom === "builtin") entry.seededFrom = "builtin";
       files[name] = entry;
       continue;
     }
-    // 用户编辑优先：原文件保持不动，内置新版另存副本供对照
-    files[name] = { sha256: currentSha, source: "user" };
+    const previous = previousFiles[name];
+    // 磁盘内容仍等于上次播种的内置版 → 用户没动过，可以安全滚动更新。
+    // 兼容没有 builtinSha256 字段的旧 manifest：上次已记为 builtin 且内容未变。
+    const untouchedBuiltin = Boolean(previous)
+      && (previous.builtinSha256 === currentSha || (previous.source === "builtin" && previous.sha256 === currentSha));
+    if (untouchedBuiltin) {
+      fs.writeFileSync(dest, builtin.text, "utf8");
+      files[name] = { sha256: builtin.sha256, builtinSha256: builtin.sha256, source: "builtin", seededFrom: "builtin" };
+      continue;
+    }
+    // 真实用户编辑优先：原文件保持不动，内置新版另存副本供对照
+    files[name] = { sha256: currentSha, builtinSha256: builtin.sha256, source: "user" };
     conflict = true;
     const upstreamPath = path.join(dir, upstreamFileName(name, shipped.version));
     if (readFileOrNull(upstreamPath) !== builtin.text) fs.writeFileSync(upstreamPath, builtin.text, "utf8");
@@ -148,19 +164,18 @@ function readWithFallback(dir, name, shippedDir) {
 }
 
 /**
- * @param {{ persona: string, behavior: string, projectRules: string }} parts
+ * 主 Agent 的 system prompt 只拼人格与工作方式。
+ * 项目规则不在这里：它通过 opencode 的 `instructions`（projectRulesPath）注入，
+ * 避免同一份 project-rules.md 既进 system 又进 instructions 的重复注入。
+ * @param {{ persona: string, behavior: string }} parts
  */
-function composeSystemPrompt({ persona, behavior, projectRules }) {
+function composeSystemPrompt({ persona, behavior }) {
   return [
     String(persona ?? "").trim(),
     "",
     "---",
     "",
     String(behavior ?? "").trim(),
-    "",
-    "---",
-    "",
-    String(projectRules ?? "").trim(),
   ].join("\n").trim();
 }
 
@@ -174,7 +189,7 @@ function loadPrompts({ userDataDir, shippedDir = SHIPPED_DIR }) {
   const persona = readWithFallback(dir, "persona.md", shippedDir);
   const behavior = readWithFallback(dir, "behavior.md", shippedDir);
   const projectRules = readWithFallback(dir, "project-rules.md", shippedDir);
-  const system = composeSystemPrompt({ persona, behavior, projectRules });
+  const system = composeSystemPrompt({ persona, behavior });
   return {
     name: manifest.name,
     version: manifest.effectiveVersion,

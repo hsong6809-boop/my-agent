@@ -3,6 +3,7 @@ const { Logger } = require("../lib/logger");
 const { EngineError, RuntimeError, errorRecord } = require("../runtime/errors");
 const { clone, iso, transitionStep, transitionTask } = require("../runtime/models");
 const { emptyUsage, normalizeUsage } = require("./subagent-store");
+const { SUBAGENT_BEHAVIOR_CORE } = require("../prompts/subagent-core");
 
 const CONTEXT_SCOPES = new Set(["task", "project", "agent"]);
 const ACTIVE_STATUSES = new Set(["queued", "creating", "running", "waiting_permission"]);
@@ -257,6 +258,7 @@ class Orchestrator extends EventEmitter {
 
   _prompt(prompt, context) {
     return [
+      SUBAGENT_BEHAVIOR_CORE,
       `# Delegated task\n${prompt}`,
       `# Context scope\n${context.scope}; parent session history is not included.`,
       context.checkpoint ? `# Relevant checkpoint\n${JSON.stringify(context.checkpoint)}` : "",

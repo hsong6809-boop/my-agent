@@ -1,6 +1,7 @@
 const { canonicalPath } = require("../projects");
 const { findSessionInIndex } = require("../session-index");
 const { AppError } = require("../lib/errors");
+const { LIAN_AGENT_NAME } = require("../prompts/registry");
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const SEND_MESSAGE_ACK_WAIT_MS = 10_000;
@@ -399,7 +400,8 @@ function createMobileExtension({ gateway, hub, services, logger = silentLogger }
           model: { providerID: model.providerID, modelID: model.modelID },
           parts: [{ type: "text", text }],
         };
-        if (typeof body.agent === "string" && body.agent) payload.agent = body.agent;
+        // 与桌面端一致：未指定 agent 时统一落到 lian，避免手机端丢失注入的人格。
+        payload.agent = typeof body.agent === "string" && body.agent ? body.agent : LIAN_AGENT_NAME;
         let enriched = payload;
         if (typeof services.enrichMessage === "function") {
           try {

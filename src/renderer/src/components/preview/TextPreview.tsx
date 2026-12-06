@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Streamdown } from "streamdown";
+import { MARKDOWN_COMPONENTS, MARKDOWN_CONTROLS } from "@/components/CodeBlock";
 
 const MAX_RENDERED_LINES = 2000;
 
@@ -7,7 +8,9 @@ const MAX_RENDERED_LINES = 2000;
 export function MarkdownPreview({ text }: { text: string }) {
   return (
     <div className="md-body min-h-0 flex-1 overflow-y-auto px-4 py-3">
-      <Streamdown>{text}</Streamdown>
+      <Streamdown components={MARKDOWN_COMPONENTS} controls={MARKDOWN_CONTROLS}>
+        {text}
+      </Streamdown>
     </div>
   );
 }

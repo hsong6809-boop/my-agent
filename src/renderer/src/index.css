@@ -367,8 +367,10 @@
   white-space: break-spaces;
 }
 
-/* 代码块：统一底色 + 横向滚动，别让长行把布局撑破 */
-.md-body pre {
+/* 代码块：统一底色 + 横向滚动，别让长行把布局撑破。
+   :not(.code-block-pre) 是给 CodeBlock 组件让路——那套外壳自己带底色和圆角，
+   被这里再刷一遍就成了框中框。 */
+.md-body pre:not(.code-block-pre) {
   background: color-mix(in oklch, var(--foreground) 4.5%, transparent);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -378,11 +380,30 @@
   line-height: 1.62;
 }
 
-.md-body pre code {
+.md-body pre:not(.code-block-pre) code {
   background: none;
   border: 0;
   padding: 0;
   font-size: inherit;
+}
+
+/* 自定义代码块：shiki 同时给出亮/暗两套 token 色，
+   亮色走内联 color，暗色用 --shiki-dark 覆盖它 */
+.code-block-pre {
+  margin: 0;
+  padding: 0.6rem 0;
+  background: transparent;
+  border: 0;
+  tab-size: 2;
+}
+
+.dark .code-block .shiki-tok {
+  color: var(--shiki-dark, inherit) !important;
+}
+
+.code-block-body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
 /* 浮层层级表：数字越大越靠上，组件里不再写裸 z-50。
