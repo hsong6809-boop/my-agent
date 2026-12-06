@@ -132,6 +132,8 @@ describe("TaskStore", () => {
     expect(store.get("task-1").title).toBe("Runtime task");
     const updated = store.update("task-1", (current) => ({ ...current, title: "Updated" }));
     expect(updated.title).toBe("Updated");
+    // 中间态走 200 ms 防抖，跨实例读盘前要先落盘（终态/暂停/退出会自动落盘）
+    store.flushNow();
     expect(new TaskStore({ filePath, logger: silentLogger }).get("task-1").title).toBe("Updated");
     expect(fs.readdirSync(path.dirname(filePath)).some((name) => name.endsWith(".tmp"))).toBe(false);
   });

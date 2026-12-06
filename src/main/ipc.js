@@ -325,8 +325,12 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     const value = requireObject(payload);
     requireString(value.content, "content");
     if (value.projectId !== undefined) requireString(value.projectId, "projectId");
-    return services.saveProjectAgents(value.projectId, value.content);
+    return services.saveProjectAgents(value.projectId, value.content, value.mode);
   });
+  // 提示词热更新：读取当前版本与冲突状态 / 重新加载并重启活动 sidecar
+  // TODO(1.3.1): 命令面板的「重新加载提示词」菜单项由后续改动补上（本轮不动 CommandPalette.tsx）
+  serviceHandle(IPC.PROMPTS_INFO, () => services.promptInfo());
+  serviceHandle(IPC.PROMPTS_RELOAD, () => services.reloadPrompts());
 
   serviceHandle(IPC.MCP_LIST, () => services.listMcpServers());
   serviceHandle(IPC.MCP_SAVE, (_event, input) => services.saveMcpServer(requireObject(input)));

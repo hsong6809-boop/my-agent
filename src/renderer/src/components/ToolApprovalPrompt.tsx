@@ -1,13 +1,284 @@
+import { useMemo, useState } from "react";
 import { ShieldAlert } from "lucide-react";
-import { canRememberApproval, useApproval } from "@/store/approval";
+import { cn } from "@/lib/utils";
+import {
+  approvalScopeKey,
+  canRememberApproval,
+  useApproval,
+  type ApprovalRequest,
+} from "@/store/approval";
 
-function summarizeArgs(args: Record<string, unknown>): string {
-  const entries = Object.entries(args ?? {});
-  if (!entries.length) return "";
-  const text = entries
-    .map(([key, value]) => `${key}=${/(?:password|passwd|token|secret|credential)/i.test(key) ? "[已脱敏]" : typeof value === "string" ? value : JSON.stringify(value)}`)
-    .join("  ");
-  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+const FIELD_FOLD_CHARS = 2000;
+const MAX_DISPLAY_BYTES = 128 * 1024;
+// LCS 表格的单元上限：超过就退化成整段删除+整段新增，避免大文件把渲染线程拖死。
+const MAX_LCS_CELLS = 250_000;
+const SENSITIVE_KEY = /(?:password|passwd|token|secret|credential)/i;
+const WRITE_TOOLS = new Set(["project_agents_write", "profile_update"]);
+const CONTENT_FIELDS = ["content", "text", "body"];
+const OLD_CONTENT_FIELDS = ["oldContent", "previousContent", "oldText", "originalContent", "before"];
+const MASK = "[已脱敏]";
+
+type DiffOp = { kind: "hunk" | "ctx" | "add" | "del"; text: string };
+
+function textOf(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function formatValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function maskedArgs(args: Record<string, unknown> | undefined): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(args ?? {}).map(([key, value]) => [key, SENSITIVE_KEY.test(key) ? MASK : value]),
+  );
+}
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function formatBytes(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
+}
+
+/** 写文件类工具：project_agents_write、profile_update，或任何带 content/text/body 的 high 风险工具。 */
+function writePayload(request: ApprovalRequest): { key: string; text: string } | null {
+  const writeTool = WRITE_TOOLS.has(request.tool)
+    || (request.risk === "high" && CONTENT_FIELDS.some((field) => textOf(request.args?.[field]) != null));
+  if (!writeTool) return null;
+  for (const field of CONTENT_FIELDS) {
+    const value = textOf(request.args?.[field]);
+    if (value != null) return { key: field, text: SENSITIVE_KEY.test(field) ? MASK : value };
+  }
+  // profile_update 这类没有整块正文的写工具，把脱敏后的参数当作全文展示。
+  return { key: "参数全文", text: JSON.stringify(maskedArgs(request.args), null, 2) };
+}
+
+function previousValue(args: Record<string, unknown> | undefined): string | null {
+  for (const field of OLD_CONTENT_FIELDS) {
+    const value = textOf(args?.[field]);
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function diffMiddle(before: string[], after: string[], ops: DiffOp[]): void {
+  if (!before.length || !after.length || before.length * after.length > MAX_LCS_CELLS) {
+    for (const line of before) ops.push({ kind: "del", text: line });
+    for (const line of after) ops.push({ kind: "add", text: line });
+    return;
+  }
+  const cols = after.length + 1;
+  const lcs = new Uint32Array((before.length + 1) * cols);
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) {
+      lcs[i * cols + j] = before[i] === after[j]
+        ? lcs[(i + 1) * cols + j + 1] + 1
+        : Math.max(lcs[(i + 1) * cols + j], lcs[i * cols + j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < before.length && j < after.length) {
+    if (before[i] === after[j]) {
+      ops.push({ kind: "ctx", text: before[i] });
+      i += 1;
+      j += 1;
+    } else if (lcs[(i + 1) * cols + j] >= lcs[i * cols + j + 1]) {
+      ops.push({ kind: "del", text: before[i] });
+      i += 1;
+    } else {
+      ops.push({ kind: "add", text: after[j] });
+      j += 1;
+    }
+  }
+  while (i < before.length) {
+    ops.push({ kind: "del", text: before[i] });
+    i += 1;
+  }
+  while (j < after.length) {
+    ops.push({ kind: "add", text: after[j] });
+    j += 1;
+  }
+}
+
+/** 只需展示改动：去掉公共前后缀，带一行上下文和 @@ 头。 */
+function buildUnifiedDiff(oldText: string, newText: string): DiffOp[] {
+  const before = oldText.split("\n");
+  const after = newText.split("\n");
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head += 1;
+  let beforeEnd = before.length;
+  let afterEnd = after.length;
+  while (beforeEnd > head && afterEnd > head && before[beforeEnd - 1] === after[afterEnd - 1]) {
+    beforeEnd -= 1;
+    afterEnd -= 1;
+  }
+  const start = head > 0 ? head - 1 : 0;
+  const oldSpan = Math.max(0, (beforeEnd < before.length ? beforeEnd + 1 : beforeEnd) - start);
+  const newSpan = Math.max(0, (afterEnd < after.length ? afterEnd + 1 : afterEnd) - start);
+  const ops: DiffOp[] = [{ kind: "hunk", text: `@@ -${start + 1},${oldSpan} +${start + 1},${newSpan} @@` }];
+  if (head > start) ops.push({ kind: "ctx", text: before[head - 1] });
+  diffMiddle(before.slice(head, beforeEnd), after.slice(head, afterEnd), ops);
+  if (beforeEnd < before.length) ops.push({ kind: "ctx", text: before[beforeEnd] });
+  return ops;
+}
+
+function FieldValue({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  if (text.length <= FIELD_FOLD_CHARS) return <span className="whitespace-pre-wrap break-all">{text}</span>;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="whitespace-pre-wrap break-all">
+        {expanded ? text : `${text.slice(0, FIELD_FOLD_CHARS)}…`}
+      </span>
+      <button
+        onClick={() => setExpanded((value) => !value)}
+        className="self-start rounded border border-amber-400/70 px-1.5 py-0.5 text-[11px] text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:text-amber-200 dark:hover:bg-amber-500/20"
+      >
+        {expanded ? "收起" : `展开全部（共 ${text.length} 字符）`}
+      </button>
+    </div>
+  );
+}
+
+function DiffBlock({ ops }: { ops: DiffOp[] }) {
+  return (
+    <div className="max-h-[320px] overflow-auto rounded-md border border-amber-300/60 bg-background font-mono text-[11.5px] leading-[1.55] dark:border-amber-500/30">
+      {ops.map((op, index) => (
+        <div
+          key={index}
+          className={cn(
+            "flex gap-1 px-2",
+            op.kind === "hunk" && "select-none bg-muted/60 text-[10.5px] text-muted-foreground",
+            op.kind === "add" && "bg-emerald-500/10 dark:bg-emerald-500/20",
+            op.kind === "del" && "bg-rose-500/10 dark:bg-rose-500/20",
+          )}
+        >
+          <span
+            className={cn(
+              "w-2.5 shrink-0 select-none",
+              op.kind === "add" && "text-emerald-700 dark:text-emerald-400",
+              op.kind === "del" && "text-rose-700 dark:text-rose-400",
+            )}
+          >
+            {op.kind === "add" ? "+" : op.kind === "del" ? "-" : " "}
+          </span>
+          <span className="whitespace-pre-wrap break-all">{op.text || " "}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ApprovalCard({ request }: { request: ApprovalRequest }) {
+  const approve = useApproval((s) => s.approve);
+  const reject = useApproval((s) => s.reject);
+  const [remember, setRemember] = useState(false);
+
+  const rememberEnabled = canRememberApproval(request);
+  const sessionScope = approvalScopeKey(request);
+  const args = useMemo(() => maskedArgs(request.args), [request.args]);
+  const entries = Object.entries(args);
+  const payload = writePayload(request);
+  const previous = previousValue(request.args);
+  const diff = useMemo(
+    () => (payload && previous != null && previous !== payload.text ? buildUnifiedDiff(previous, payload.text) : null),
+    [payload, previous],
+  );
+  const bytes = useMemo(() => utf8Bytes(JSON.stringify(args)), [args]);
+  const oversized = bytes > MAX_DISPLAY_BYTES;
+  const contentKey = payload && payload.key !== "参数全文" ? payload.key : null;
+
+  return (
+    <div
+      role="alertdialog"
+      aria-label="高风险操作确认"
+      className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/10"
+    >
+      <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-900 dark:text-amber-200">
+        <ShieldAlert className="size-3.5 shrink-0" />
+        需要你确认：<span className="font-mono">{request.tool}</span>
+        {request.origin && <span className="truncate font-normal opacity-70">· {request.origin}</span>}
+      </div>
+      {oversized ? (
+        <div className="mb-2 rounded-md border border-amber-400/70 px-2 py-1 text-[11.5px] text-amber-900 dark:border-amber-500/40 dark:text-amber-200">
+          内容过大，请在文件系统核对（{formatBytes(bytes)}，展示上限 {formatBytes(MAX_DISPLAY_BYTES)}）
+        </div>
+      ) : (
+        <>
+          {entries.filter(([key]) => key !== contentKey).map(([key, value]) => (
+            <div
+              key={key}
+              className="mb-1 break-words font-mono text-[12px] text-amber-800/80 dark:text-amber-200/70"
+            >
+              <span className="opacity-70">{key}: </span>
+              <FieldValue text={formatValue(value)} />
+            </div>
+          ))}
+          {payload && (
+            <div className="mb-2">
+              <div className="mb-1 text-[11px] text-amber-800/80 dark:text-amber-200/70">
+                {diff ? `写入内容差异（${payload.key}）` : `写入内容全文（${payload.key}）`}
+              </div>
+              {diff ? <DiffBlock ops={diff} /> : <FieldValue text={payload.text} />}
+            </div>
+          )}
+        </>
+      )}
+      {request.callId && (
+        <div className="mb-1 break-all font-mono text-[11px] text-amber-800/70 dark:text-amber-200/60">
+          调用 ID：{request.callId}
+        </div>
+      )}
+      <div className="mb-2 text-[11px] text-amber-800/70 dark:text-amber-200/60">
+        {rememberEnabled
+          ? `授权范围：${request.tool} @ ${request.origin}，参数完全匹配；本次仅限调用 ${request.callId}`
+          : "授权范围：仅本次调用，不记住站点"}
+      </div>
+      <label className="mb-2 flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+        <input
+          type="checkbox"
+          checked={remember}
+          disabled={!sessionScope}
+          onChange={(event) => setRemember(event.target.checked)}
+          className="size-3 accent-amber-600"
+        />
+        本次会话允许该工具（参数完全一致时不再询问）
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => void approve(request.id, remember)}
+          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[12.5px] text-white transition-opacity hover:opacity-90 dark:bg-amber-500"
+        >
+          {remember ? "允许（连同会话范围）" : "允许这一次"}
+        </button>
+        <button
+          onClick={() => void approve(request.id, true)}
+          disabled={!rememberEnabled}
+          title={rememberEnabled ? "仅本会话内对相同站点、相同浏览器工具和完全相同参数生效" : "只有带完整调用身份的浏览器写工具才能记住授权范围"}
+          className="rounded-lg border border-amber-400 px-2.5 py-1 text-[12.5px] text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/50 dark:text-amber-200 dark:hover:bg-amber-500/20"
+        >
+          记住此工具与参数范围
+        </button>
+        <button
+          onClick={() => void reject(request.id)}
+          className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent"
+        >
+          拒绝
+        </button>
+        <span className="ml-auto text-[11px] text-amber-800/70 dark:text-amber-200/60">
+          25 秒内未确认将自动拒绝
+        </span>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -16,74 +287,13 @@ function summarizeArgs(args: Record<string, unknown>): string {
  */
 export function ToolApprovalPrompt() {
   const queue = useApproval((s) => s.queue);
-  const approve = useApproval((s) => s.approve);
-  const reject = useApproval((s) => s.reject);
 
   if (!queue.length) return null;
 
   return (
     <div className="shrink-0 px-6">
       <div className="mx-auto flex max-w-[920px] flex-col gap-2 pb-2">
-        {queue.map((request) => {
-          const summary = summarizeArgs(request.args);
-          const rememberEnabled = canRememberApproval(request);
-          return (
-            <div
-              key={request.id}
-              role="alertdialog"
-              aria-label="高风险操作确认"
-              className="rounded-xl border border-amber-300/70 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/10"
-            >
-              <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-medium text-amber-900 dark:text-amber-200">
-                <ShieldAlert className="size-3.5 shrink-0" />
-                需要你确认：<span className="font-mono">{request.tool}</span>
-                {request.origin && (
-                  <span className="truncate font-normal opacity-70">· {request.origin}</span>
-                )}
-              </div>
-              {summary && (
-                <div className="mb-2 break-words font-mono text-[12px] text-amber-800/80 dark:text-amber-200/70">
-                  {summary}
-                </div>
-              )}
-              {request.callId && (
-                <div className="mb-1 break-all font-mono text-[11px] text-amber-800/70 dark:text-amber-200/60">
-                  调用 ID：{request.callId}
-                </div>
-              )}
-              <div className="mb-2 text-[11px] text-amber-800/70 dark:text-amber-200/60">
-                {rememberEnabled
-                  ? `授权范围：${request.tool} @ ${request.origin}，参数完全匹配；本次仅限调用 ${request.callId}`
-                  : "授权范围：仅本次调用，不记住站点"}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => void approve(request.id, false)}
-                  className="rounded-lg bg-amber-600 px-2.5 py-1 text-[12.5px] text-white transition-opacity hover:opacity-90 dark:bg-amber-500"
-                >
-                  允许这一次
-                </button>
-                <button
-                  onClick={() => void approve(request.id, true)}
-                  disabled={!rememberEnabled}
-                  title={rememberEnabled ? "仅本会话内对相同站点、相同浏览器工具和完全相同参数生效" : "只有带完整调用身份的浏览器写工具才能记住授权范围"}
-                  className="rounded-lg border border-amber-400 px-2.5 py-1 text-[12.5px] text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/50 dark:text-amber-200 dark:hover:bg-amber-500/20"
-                >
-                  记住此工具与参数范围
-                </button>
-                <button
-                  onClick={() => void reject(request.id)}
-                  className="rounded-lg border border-border px-2.5 py-1 text-[12.5px] transition-colors hover:bg-accent"
-                >
-                  拒绝
-                </button>
-                <span className="ml-auto text-[11px] text-amber-800/70 dark:text-amber-200/60">
-                  25 秒内未确认将自动拒绝
-                </span>
-              </div>
-            </div>
-          );
-        })}
+        {queue.map((request) => <ApprovalCard key={request.id} request={request} />)}
       </div>
     </div>
   );

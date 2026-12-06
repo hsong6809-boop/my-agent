@@ -1,4 +1,5 @@
 const { AppError } = require("../lib/errors");
+const { desktopToolDefinitions } = require("../desktop/tools");
 
 const objectSchema = (properties, required = []) => ({
   type: "object",
@@ -26,8 +27,9 @@ function call(service, name, args, context) {
  * @param {*} [services.projectAgents]
  * @param {*} [services.http]
  * @param {*} [services.diagnostics]
+ * @param {*} [services.desktop]
  */
-function registerNativeTools(registry, { task, memory, profile, projectAgents, http, diagnostics } = {}) {
+function registerNativeTools(registry, { task, memory, profile, projectAgents, http, diagnostics, desktop } = {}) {
   const definitions = [];
   if (task) {
     serviceMethod(task, "list", "task.list");
@@ -216,6 +218,9 @@ function registerNativeTools(registry, { task, memory, profile, projectAgents, h
       maxOutputBytes: 64 * 1024,
       handler: (_args, context) => get.call(diagnostics, { signal: context.signal, traceId: context.traceId }),
     });
+  }
+  if (desktop) {
+    definitions.push(...desktopToolDefinitions(desktop));
   }
   registry.registerMany(definitions);
   return definitions.map(({ name }) => name);

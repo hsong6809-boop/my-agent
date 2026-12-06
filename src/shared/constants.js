@@ -40,6 +40,8 @@ const IPC = {
   PROFILE_SAVE: "profile:save",
   PROJECT_AGENTS_PREVIEW: "projects:agents-preview",
   PROJECT_AGENTS_SAVE: "projects:agents-save",
+  PROMPTS_INFO: "prompts:info",
+  PROMPTS_RELOAD: "prompts:reload",
   MCP_LIST: "tools:mcp-list",
   MCP_SAVE: "tools:mcp-save",
   MCP_DELETE: "tools:mcp-delete",
@@ -123,6 +125,9 @@ module.exports = {
   SIDECAR_GET_MAX_RETRIES: 2,
   SIDECAR_RESTART_BASE_MS: 1000,
   SIDECAR_RESTART_MAX_MS: 30000,
+  /** 就绪后每 30 s 打一次 /provider：连续两次失败说明进程活着但卡死 */
+  SIDECAR_LIVENESS_INTERVAL_MS: 30000,
+  SIDECAR_LIVENESS_TIMEOUT_MS: 5000,
   EVENT_RECONNECT_DELAY_MS: 1000,
   EVENT_HEARTBEAT_TIMEOUT_MS: 45000,
   /** 0 = 事件流不限寿命；周期性强制断流会丢掉 session.idle，把界面永久卡在「思考中」 */
@@ -130,6 +135,8 @@ module.exports = {
   EVENT_BUFFER_SIZE: 1000,
   /** 单条 SSE 事件上限：apply_patch 会带文件全文，1 MiB 太容易撞上 */
   EVENT_MAX_BYTES: 8 * 1024 * 1024,
+  /** 事件缓冲的字节预算：条数之外再压一道，主进程内存不随会话长度只涨不落 */
+  EVENT_MAX_BUFFER_BYTES: 16 * 1024 * 1024,
   IPC_MAX_BODY_BYTES: 16 * 1024 * 1024,
   IPC_MAX_ATTACHMENT_BYTES: 10 * 1024 * 1024,
   IPC_MAX_EXPORT_BYTES: 5 * 1024 * 1024,

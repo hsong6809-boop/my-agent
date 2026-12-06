@@ -10,12 +10,20 @@ const {
   SIDECAR_GET_MAX_RETRIES,
   SIDECAR_RESTART_BASE_MS,
   SIDECAR_RESTART_MAX_MS,
+  SIDECAR_LIVENESS_INTERVAL_MS,
+  SIDECAR_LIVENESS_TIMEOUT_MS,
   IPC_MAX_BODY_BYTES,
 } = require("../shared/constants");
 const { AppError, normalizeError } = require("./lib/errors");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const silentLogger = { child() { return this; }, debug() {}, info() {}, warn() {}, error() {} };
+/** 诊断用的 stdout 尾巴：只留最近几行，不把引擎日志灌进主日志 */
+const STDOUT_TAIL_LINES = 200;
+/** 半行累积的上限，防止引擎不换行时无限涨 */
+const STDOUT_PARTIAL_MAX_CHARS = 64 * 1024;
+/** 连续多少次探活失败判定「活着但卡死」 */
+const LIVENESS_FAILURES_BEFORE_RESTART = 2;
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -60,7 +68,7 @@ class Sidecar {
    * @param {typeof fetch} [options.fetchImpl]
    * @param {(ms: number) => Promise<void>} [options.sleepImpl]
    * @param {((child: import("child_process").ChildProcess) => void) | null} [options.killImpl]
-   * @param {((info: { type: string, generation: number }) => void) | null} [options.onLifecycle]
+   * @param {((info: { type: string, generation: number, reason?: string | null }) => void) | null} [options.onLifecycle]
    */
   constructor({
     exe = DEFAULT_OPENCODE_CLI,
@@ -104,6 +112,13 @@ class Sidecar {
     this.rejectRestart = null;
     this.stopping = false;
     this.closed = false;
+    /** stdout 半行累积 + 最近 200 行环形缓冲（诊断/错误信息用） */
+    this.stdoutPartial = "";
+    this.stdoutTail = [];
+    this.livenessTimer = null;
+    this.livenessFailures = 0;
+    /** 上次触发重启的原因，重启成功后随 lifecycle 一起广播 */
+    this.restartReason = null;
     this.password = crypto.randomBytes(24).toString("base64url");
   }
 
@@ -118,6 +133,11 @@ class Sidecar {
   get authHeaders() {
     const credentials = Buffer.from(`opencode:${this.password}`, "utf8").toString("base64");
     return { Authorization: `Basic ${credentials}` };
+  }
+
+  /** 最近 N 行 stdout，供诊断与错误信息使用 */
+  recentStdout(limit = STDOUT_TAIL_LINES) {
+    return this.stdoutTail.slice(-limit);
   }
 
   snapshot() {
@@ -167,6 +187,7 @@ class Sidecar {
     const generation = ++this.generation;
     this.state = "starting";
     this.exitReason = null;
+    this.#stopLiveness();
     this.port = await findFreePort();
     if (this.stopping || generation !== this.generation) {
       throw new AppError("SIDECAR_STOPPING", "sidecar 启动已取消", { status: 503 });
@@ -218,9 +239,12 @@ class Sidecar {
         detail: text.slice(0, 2000),
       });
     });
+    // stdout 必须消费：写满管道缓冲后引擎会永久阻塞，表现为随机卡死且无日志
+    child.stdout?.on("data", (chunk) => this.#consumeStdout(chunk, generation));
     child.on("exit", (code, signal) => {
       if (this.child !== child) return;
       this.child = null;
+      this.#stopLiveness();
       const wasRunning = this.state === "running";
       const reason = { type: "exit", code, signal, generation };
       this.exitReason = reason;
@@ -280,7 +304,13 @@ class Sidecar {
           this.#updateHealth();
           // generation > 1 = 这是一次重启：上一轮在跑的任务已经不存在了，
           // 上层必须据此清掉「运行中」状态，否则界面永远停在思考中
-          this.onLifecycle?.({ type: generation > 1 ? "restarted" : "started", generation });
+          this.onLifecycle?.({
+            type: generation > 1 ? "restarted" : "started",
+            generation,
+            reason: generation > 1 ? this.restartReason : null,
+          });
+          this.restartReason = null;
+          this.#startLiveness();
           return this.port;
         }
       } catch {}
@@ -323,10 +353,130 @@ class Sidecar {
     } catch {}
   }
 
+  /** @param {Buffer | string} chunk */
+  #consumeStdout(chunk, generation) {
+    const text = this.stdoutPartial + String(chunk);
+    const lines = text.split(/\r?\n/);
+    this.stdoutPartial = lines.pop() ?? "";
+    if (this.stdoutPartial.length > STDOUT_PARTIAL_MAX_CHARS) {
+      this.stdoutPartial = this.stdoutPartial.slice(-STDOUT_PARTIAL_MAX_CHARS);
+    }
+    for (const line of lines) {
+      const trimmed = line.trimEnd();
+      if (!trimmed) continue;
+      this.stdoutTail.push(trimmed);
+      if (this.stdoutTail.length > STDOUT_TAIL_LINES) {
+        this.stdoutTail.splice(0, this.stdoutTail.length - STDOUT_TAIL_LINES);
+      }
+      if (this.logger.debug) {
+        this.logger.debug("sidecar stdout", {
+          event: "sidecar.stdout",
+          projectId: this.projectId,
+          generation,
+          detail: trimmed.slice(0, 2000),
+        });
+      }
+    }
+  }
+
+  #startLiveness() {
+    if (this.livenessTimer) return;
+    const intervalMs = this.config.livenessIntervalMs ?? SIDECAR_LIVENESS_INTERVAL_MS;
+    if (!(intervalMs > 0)) return;
+    this.livenessTimer = setTimeout(() => void this.#livenessTick(), intervalMs);
+    this.livenessTimer.unref?.();
+  }
+
+  #stopLiveness() {
+    if (this.livenessTimer) clearTimeout(this.livenessTimer);
+    this.livenessTimer = null;
+    this.livenessFailures = 0;
+  }
+
+  /** 定时探活：只在 child 存在且未退出时探测，退出中/重启中自动暂停 */
+  async #livenessTick() {
+    this.livenessTimer = null;
+    const child = this.child;
+    if (this.stopping || this.closed || this.state !== "running" || this.restartTimer || !child || child.killed || child.exitCode !== null) {
+      if (this.state === "running" && !this.stopping && !this.closed) this.#startLiveness();
+      return;
+    }
+    const generation = this.generation;
+    const alive = await this.#checkLiveness(generation);
+    if (this.stopping || this.closed || this.state !== "running" || this.restartTimer || generation !== this.generation) return;
+    if (alive) {
+      this.livenessFailures = 0;
+      this.#startLiveness();
+      return;
+    }
+    this.livenessFailures += 1;
+    if (this.livenessFailures < LIVENESS_FAILURES_BEFORE_RESTART) {
+      this.#startLiveness();
+      return;
+    }
+    this.logger.error("sidecar unresponsive; restarting", {
+      event: "sidecar.unresponsive",
+      projectId: this.projectId,
+      generation,
+      status: 0,
+      reason: "unresponsive",
+      failures: this.livenessFailures,
+    });
+    this.#stopLiveness();
+    this.#handleUnresponsive(generation);
+  }
+
+  /** @param {number} generation */
+  async #checkLiveness(generation) {
+    const timeoutMs = this.config.livenessTimeoutMs ?? SIDECAR_LIVENESS_TIMEOUT_MS;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}/provider`, {
+        method: "GET",
+        headers: { ...this.authHeaders, Accept: "application/json" },
+        signal: controller.signal,
+        redirect: "error",
+      });
+      await response.body?.cancel?.();
+      if (!response.ok) {
+        this.logger.warn("sidecar liveness probe unhealthy", {
+          event: "sidecar.liveness_failed",
+          projectId: this.projectId,
+          generation,
+          status: response.status,
+        });
+      }
+      return response.ok && generation === this.generation;
+    } catch (err) {
+      this.logger.warn("sidecar liveness probe failed", {
+        event: "sidecar.liveness_failed",
+        projectId: this.projectId,
+        generation,
+        status: 0,
+        reason: String(err?.message ?? err),
+      });
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 活着但卡死：走与连接失败相同的重启路径，只是原因记为 unresponsive */
+  #handleUnresponsive(generation) {
+    if (this.stopping || generation !== this.generation || this.state !== "running") return;
+    this.state = "failed";
+    this.exitReason = { type: "unresponsive", generation, failures: LIVENESS_FAILURES_BEFORE_RESTART };
+    this.#killCurrentChild();
+    this.#updateHealth();
+    this.#scheduleRestart(this.exitReason);
+  }
+
   #handleConnectionFailure(err, generation) {
     if (this.stopping || generation !== this.generation || this.state !== "running") return;
     this.state = "failed";
     this.exitReason = { type: "connection", message: String(err?.message ?? err), generation };
+    this.#stopLiveness();
     this.#killCurrentChild();
     this.#updateHealth();
     this.#scheduleRestart(this.exitReason);
@@ -334,6 +484,8 @@ class Sidecar {
 
   #scheduleRestart(reason) {
     if (this.stopping || this.closed || this.restartTimer) return;
+    this.#stopLiveness();
+    this.restartReason = reason?.type ?? null;
     const maxAttempts = this.config.maxRestartAttempts ?? 5;
     if (this.restartAttempt >= maxAttempts) {
       const error = new AppError("SIDECAR_RESTART_EXHAUSTED", "sidecar 重启次数已达上限", {
@@ -398,6 +550,7 @@ class Sidecar {
     this.closed = true;
     this.state = "stopping";
     this.generation += 1;
+    this.#stopLiveness();
     if (this.restartTimer) clearTimeout(this.restartTimer);
     this.restartTimer = null;
     this.rejectRestart?.(new AppError("SIDECAR_STOPPED", "sidecar 已停止", { status: 503 }));

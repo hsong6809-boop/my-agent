@@ -968,6 +968,7 @@ class MemoryStore {
       memories,
       sources,
       lexicalCjk: true,
+      scoring: "absolute",
       error: this.vector.error ?? this.embeddingError,
     };
   }

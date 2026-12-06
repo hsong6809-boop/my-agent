@@ -89,7 +89,7 @@
     ],
     "npmRebuild": true,
     "directories": {
-      "output": "release",
+      "output": "release/${version}",
       "buildResources": "build"
     },
     "files": [

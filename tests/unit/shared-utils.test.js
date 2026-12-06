@@ -55,6 +55,7 @@ describe("Logger", () => {
     const file = tempFile();
     const logger = new Logger({ filePath: file });
     logger.child({ projectId: "p1" }).info("hello", { password: "secret" });
+    logger.flush();
     const record = JSON.parse(fs.readFileSync(file, "utf8").trim());
     expect(record.projectId).toBe("p1");
     expect(record.password).toBe("[redacted]");

@@ -25,6 +25,15 @@ const ACTIVE_STATUSES = new Set(["planning", "running", "waiting_permission"]);
 const RUNNABLE_STATUSES = new Set(["queued", "planning", "running"]);
 const READ_ONLY_PURPOSES = new Set(["planning", "verification", "replan"]);
 const VERIFICATION_READ_TOOLS = new Set(["read", "read_file", "file_read"]);
+const STEP_CONCURRENCY_DEFAULT = 3;
+const STEP_CONCURRENCY_MIN = 1;
+const STEP_CONCURRENCY_MAX = 4;
+
+function normalizeStepConcurrency(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return STEP_CONCURRENCY_DEFAULT;
+  return Math.min(STEP_CONCURRENCY_MAX, Math.max(STEP_CONCURRENCY_MIN, Math.floor(number)));
+}
 
 /** @returns {Error & { code?: string }} */
 function abortError(reason) {
@@ -201,6 +210,7 @@ class TaskRunner extends EventEmitter {
    * @param {number} [options.contextLimit]
    * @param {number} [options.summarizeThreshold]
    * @param {number} [options.compactThreshold]
+   * @param {number} [options.stepConcurrency]
    * @param {(taskId: string, options?: *) => Promise<*>} [options.schedule]
    */
   constructor({
@@ -215,6 +225,7 @@ class TaskRunner extends EventEmitter {
     contextLimit = 128_000,
     summarizeThreshold = 0.7,
     compactThreshold = 0.9,
+    stepConcurrency = STEP_CONCURRENCY_DEFAULT,
     schedule,
     ...runtimeOptions
   } = {}) {
@@ -235,6 +246,8 @@ class TaskRunner extends EventEmitter {
     this.contextLimit = contextLimit;
     this.summarizeThreshold = summarizeThreshold;
     this.compactThreshold = compactThreshold;
+    this.stepConcurrency = normalizeStepConcurrency(stepConcurrency);
+    this.writeQueues = new Map();
     const compensationExecutors = Reflect.get(runtimeOptions, "compensationExecutors") ?? new Map();
     this.compensationExecutors = compensationExecutors instanceof Map
       ? compensationExecutors
@@ -261,6 +274,21 @@ class TaskRunner extends EventEmitter {
     }, { at: this.now(), ...options });
     this._emit(eventType, task, fields);
     return task;
+  }
+
+  /**
+   * 并行批次里的步骤可能同时要写 plan / checkpoint / budget，
+   * 统一挂到同一条 promise 链上，写入顺序即入队顺序，不会交错。
+   */
+  _enqueue(taskId, work) {
+    const previous = this.writeQueues.get(taskId) ?? Promise.resolve();
+    const queued = previous.then(work, work);
+    this.writeQueues.set(taskId, queued.then(() => undefined, () => undefined));
+    return queued;
+  }
+
+  _mutateQueued(taskId, mutator, eventType = "task.updated", options = {}, fields = {}) {
+    return this._enqueue(taskId, () => this._mutate(taskId, mutator, eventType, options, fields));
   }
 
   _context(taskId) {
@@ -617,12 +645,18 @@ class TaskRunner extends EventEmitter {
     return task.plan.steps.find((step) => step.status === "running" || step.status === "waiting_permission");
   }
 
+  _interruptedSteps(task) {
+    return task.plan.steps.filter((step) => step.status === "running" || step.status === "waiting_permission");
+  }
+
   _prepareRecovery(task, confirmRecovery) {
-    const step = this._interruptedStep(task);
-    if (!step) return task;
-    if (!canRepeatSideEffects(step) && !confirmRecovery) {
+    const steps = this._interruptedSteps(task);
+    if (!steps.length) return task;
+    // 并行批次被中断时可能留下多个在飞步骤；非只读的那种受调度不变式保护，至多一个，由它决定要不要人工确认
+    const blocking = steps.find((step) => !canRepeatSideEffects(step));
+    if (blocking && !confirmRecovery) {
       const confirmation = {
-        stepId: step.id,
+        stepId: blocking.id,
         reason: "non_idempotent_interrupted_step",
         requestedAt: iso(this.now()),
       };
@@ -630,27 +664,31 @@ class TaskRunner extends EventEmitter {
         const resumeStatus = current.status;
         const next = transitionTask(current, "waiting_permission", { at: this.now() });
         next.resumeStatus = resumeStatus;
-        next.checkpoint.pendingStepId = step.id;
+        next.checkpoint.pendingStepId = blocking.id;
         next.checkpoint.recoveryConfirmation = confirmation;
-        const index = next.plan.steps.findIndex((item) => item.id === step.id);
+        const index = next.plan.steps.findIndex((item) => item.id === blocking.id);
         if (next.plan.steps[index].status === "running") {
           next.plan.steps[index] = transitionStep(next.plan.steps[index], "waiting_permission");
         }
         next.checkpoint = checkpointFromTask(next, { at: this.now() });
         return next;
       }, "recovery.required");
-      throw new RecoveryConfirmationError(step.id);
+      throw new RecoveryConfirmationError(blocking.id);
     }
     return this._mutate(task.id, (current) => {
-      const index = current.plan.steps.findIndex((item) => item.id === step.id);
-      const interrupted = current.plan.steps[index];
-      current.plan.steps[index] = {
-        ...transitionStep(interrupted, "pending"),
-        attempts: canRepeatSideEffects(interrupted)
-          ? Math.max(0, interrupted.attempts - 1)
-          : interrupted.attempts,
-        error: null,
-      };
+      for (const step of steps) {
+        const index = current.plan.steps.findIndex((item) => item.id === step.id);
+        if (index < 0) continue;
+        const interrupted = current.plan.steps[index];
+        if (interrupted.status !== "running" && interrupted.status !== "waiting_permission") continue;
+        current.plan.steps[index] = {
+          ...transitionStep(interrupted, "pending"),
+          attempts: canRepeatSideEffects(interrupted)
+            ? Math.max(0, interrupted.attempts - 1)
+            : interrupted.attempts,
+          error: null,
+        };
+      }
       current.checkpoint.pendingStepId = null;
       current.checkpoint.recoveryConfirmation = null;
       current.checkpoint.pauseInterrupted = false;
@@ -755,7 +793,7 @@ class TaskRunner extends EventEmitter {
   }
 
   _startStep(taskId, stepId) {
-    return this._mutate(taskId, (current) => {
+    return this._mutateQueued(taskId, (current) => {
       const index = current.plan.steps.findIndex((item) => item.id === stepId);
       const usage = this.budgetManager.reserveStep(current, this.now());
       const started = {
@@ -796,42 +834,46 @@ class TaskRunner extends EventEmitter {
   }
 
   _failStep(taskId, stepId, error) {
-    const currentStep = this.store.get(taskId).plan.steps.find((item) => item.id === stepId);
-    const willRetry = canRepeatSideEffects(currentStep)
-      && isTransientError(error)
-      && currentStep.attempts < currentStep.retry.maxAttempts;
-    return this._mutate(taskId, (current) => {
-      const index = current.plan.steps.findIndex((item) => item.id === stepId);
-      current.plan.steps[index] = {
-        ...transitionStep(current.plan.steps[index], willRetry ? "pending" : "failed"),
-        error: errorRecord(error),
-      };
-      const effectIndex = current.checkpoint.sideEffects.map((item) => item.stepId === stepId).lastIndexOf(true);
-      if (effectIndex >= 0) {
-        current.checkpoint.sideEffects[effectIndex].status = "failed";
-        current.checkpoint.sideEffects[effectIndex].error = errorRecord(error);
-      }
-      current.checkpoint.pendingStepId = null;
-      current.checkpoint = checkpointFromTask(current, { at: this.now() });
-      return current;
-    }, willRetry ? "step.retrying" : "step.failed");
+    return this._enqueue(taskId, () => {
+      const currentStep = this.store.get(taskId).plan.steps.find((item) => item.id === stepId);
+      const willRetry = canRepeatSideEffects(currentStep)
+        && isTransientError(error)
+        && currentStep.attempts < currentStep.retry.maxAttempts;
+      return this._mutate(taskId, (current) => {
+        const index = current.plan.steps.findIndex((item) => item.id === stepId);
+        current.plan.steps[index] = {
+          ...transitionStep(current.plan.steps[index], willRetry ? "pending" : "failed"),
+          error: errorRecord(error),
+        };
+        const effectIndex = current.checkpoint.sideEffects.map((item) => item.stepId === stepId).lastIndexOf(true);
+        if (effectIndex >= 0) {
+          current.checkpoint.sideEffects[effectIndex].status = "failed";
+          current.checkpoint.sideEffects[effectIndex].error = errorRecord(error);
+        }
+        if (current.checkpoint.pendingStepId === stepId) current.checkpoint.pendingStepId = null;
+        current.checkpoint = checkpointFromTask(current, { at: this.now() });
+        return current;
+      }, willRetry ? "step.retrying" : "step.failed");
+    });
   }
 
   _failTask(taskId, error) {
-    const task = this.store.get(taskId);
-    if (!task || !ACTIVE_STATUSES.has(task.status)) return task;
-    if (this.runs.get(taskId)?.durationTimer) clearTimeout(this.runs.get(taskId).durationTimer);
-    return this._mutate(taskId, (current) => {
-      if (!ACTIVE_STATUSES.has(current.status)) return current;
-      const failed = transitionTask(current, "failed", { at: this.now() });
-      failed.error = errorRecord(error);
-      failed.budget.usage = this.budgetManager.pause(failed, this.now());
-      failed.checkpoint = checkpointFromTask(failed, { at: this.now() });
-      return failed;
-    }, "task.failed");
+    return this._enqueue(taskId, () => {
+      const task = this.store.get(taskId);
+      if (!task || !ACTIVE_STATUSES.has(task.status)) return task;
+      if (this.runs.get(taskId)?.durationTimer) clearTimeout(this.runs.get(taskId).durationTimer);
+      return this._mutate(taskId, (current) => {
+        if (!ACTIVE_STATUSES.has(current.status)) return current;
+        const failed = transitionTask(current, "failed", { at: this.now() });
+        failed.error = errorRecord(error);
+        failed.budget.usage = this.budgetManager.pause(failed, this.now());
+        failed.checkpoint = checkpointFromTask(failed, { at: this.now() });
+        return failed;
+      }, "task.failed");
+    });
   }
 
-  async _executeStep(task, step, controller) {
+  async _executeStep(task, step, controller, abortScope = null) {
     while (true) {
       const latest = this.store.get(task.id);
       if (latest.status !== "running" || controller.signal.aborted) return;
@@ -839,9 +881,10 @@ class TaskRunner extends EventEmitter {
       if (!currentStep || currentStep.status !== "pending") return;
       let started;
       try {
-        started = this._startStep(task.id, step.id);
+        started = await this._startStep(task.id, step.id);
       } catch (error) {
-        this._failTask(task.id, error);
+        await this._failTask(task.id, error);
+        abortScope?.abort(error);
         return;
       }
       const startedStep = started.plan.steps.find((item) => item.id === step.id);
@@ -849,7 +892,7 @@ class TaskRunner extends EventEmitter {
       try {
         const result = await this._send(started, startedStep, this._prompt(started, startedStep), controller);
         const text = typeof result === "string" ? result : result?.text ?? JSON.stringify(result ?? "");
-        this._mutate(task.id, (current) => {
+        await this._mutateQueued(task.id, (current) => {
           if (current.status !== "running") return current;
           const index = current.plan.steps.findIndex((item) => item.id === step.id);
           current.plan.steps[index] = {
@@ -860,7 +903,7 @@ class TaskRunner extends EventEmitter {
           const effectIndex = current.checkpoint.sideEffects.map((item) => item.stepId === step.id).lastIndexOf(true);
           if (effectIndex >= 0) current.checkpoint.sideEffects[effectIndex].status = "completed";
           if (result?.eventCursor) current.checkpoint.eventCursor = result.eventCursor;
-          current.checkpoint.pendingStepId = null;
+          if (current.checkpoint.pendingStepId === step.id) current.checkpoint.pendingStepId = null;
           current.checkpoint = checkpointFromTask(current, { at: this.now() });
           return current;
         }, "step.succeeded");
@@ -868,10 +911,11 @@ class TaskRunner extends EventEmitter {
       } catch (error) {
         const after = this.store.get(task.id);
         if (after.status !== "running" || controller.signal.aborted || error?.name === "AbortError") return;
-        const failed = this._failStep(task.id, step.id, error);
+        const failed = await this._failStep(task.id, step.id, error);
         const failedStep = failed.plan.steps.find((item) => item.id === step.id);
         if (failedStep.status === "failed") {
-          this._failTask(task.id, error);
+          await this._failTask(task.id, error);
+          abortScope?.abort(error);
           return;
         }
         const backoff = Math.min(
@@ -1118,8 +1162,51 @@ class TaskRunner extends EventEmitter {
       }
       task = await this._maybeSummarize(task, controller);
       if (task.status !== "running") return task;
-      await this._executeStep(task, ready[0], controller);
+      await this._executeBatch(task, this._selectBatch(ready, this._batchSlots()), controller);
     }
+  }
+
+  /** 每轮可用槽位数：本轮开始时上一批已全部收敛，槽位全空 */
+  _batchSlots() {
+    return normalizeStepConcurrency(this.stepConcurrency);
+  }
+
+  /**
+   * 非只读步骤独占本轮：批次里只要出现一个非只读步骤，就只调度它，
+   * 从调度层面保证「同一时刻至多一个 readOnly === false 的步骤在飞」。
+   */
+  _selectBatch(ready, slots) {
+    const batch = ready.slice(0, slots);
+    const exclusive = batch.find((step) => !canRepeatSideEffects(step));
+    return exclusive ? [exclusive] : batch;
+  }
+
+  async _executeBatch(task, steps, controller) {
+    if (!steps.length) return;
+    if (steps.length === 1) {
+      await this._executeStep(task, steps[0], controller);
+      return;
+    }
+    const branch = this._branchController(controller);
+    try {
+      // Promise.allSettled 按入参顺序返回，结果按声明顺序归位，与完成顺序无关
+      const settled = await Promise.allSettled(
+        steps.map((step) => this._executeStep(task, step, branch.controller, branch.controller)),
+      );
+      const rejected = settled.find((item) => item.status === "rejected");
+      if (rejected) throw rejected.reason;
+    } finally {
+      branch.release();
+    }
+  }
+
+  /** 批次各步骤共用一条子 signal：既能被任务级 abort 带走，也能被批次内失败单独中止 */
+  _branchController(controller) {
+    const branch = new AbortController();
+    const forward = () => branch.abort(controller.signal.reason);
+    if (controller.signal.aborted) forward();
+    else controller.signal.addEventListener("abort", forward, { once: true });
+    return { controller: branch, release: () => controller.signal.removeEventListener("abort", forward) };
   }
 
   run(taskOrId, options = {}) {
@@ -1170,6 +1257,7 @@ class TaskRunner extends EventEmitter {
       .finally(() => {
         if (run.durationTimer) clearTimeout(run.durationTimer);
         this.runs.delete(task.id);
+        this.writeQueues.delete(task.id);
         const current = this.store.get(task.id);
         for (const sessionId of [current?.sessionId, current?.checkpoint?.verificationSessionId]) {
           if (sessionId && this.taskBySession.get(sessionId) === task.id) this.taskBySession.delete(sessionId);

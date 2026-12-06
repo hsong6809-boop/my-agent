@@ -82,6 +82,8 @@ function createDefaultConfig() {
     runtime: {
       // 全功能模式：Workflow 与链路同为一等能力，默认开启
       workflows: { enabled: true },
+      /** 同一轮并行执行的只读步骤数上限（1–4，1 = 完全串行） */
+      stepConcurrency: 3,
     },
     memory: {
       // 每轮自动把画像和相关长期记忆注入 system
@@ -89,6 +91,10 @@ function createDefaultConfig() {
       autoInjectMemories: true,
       injectTopK: 5,
       injectMinScore: 0.15,
+    },
+    desktop: {
+      // 桌面自动化（截屏/点击/输入等）默认关闭，开启后高风险工具仍需逐次审批
+      enabled: false,
     },
     skills: {
       // 技能市场默认开启；官方源（URL + 公钥）仍需配置后才可用
@@ -205,6 +211,12 @@ function validateConfig(config) {
       throw new AppError("INVALID_CONFIG", "tools 配置非法");
     }
     for (const domain of config.tools.httpAllowedDomains) assertString(domain, "tools.httpAllowedDomains", { min: 1, max: 253 });
+  }
+  if (config.runtime !== undefined) {
+    if (!isPlainObject(config.runtime)) throw new AppError("INVALID_CONFIG", "runtime 配置非法");
+    if (config.runtime.stepConcurrency !== undefined) {
+      assertNumber(config.runtime.stepConcurrency, "runtime.stepConcurrency", { min: 1, max: 4, integer: true });
+    }
   }
   if (typeof config.remoteAccess.enabled !== "boolean" || !Array.isArray(config.remoteAccess.allowedOrigins)) {
     throw new AppError("INVALID_CONFIG", "remoteAccess 配置非法");

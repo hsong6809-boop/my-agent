@@ -69,12 +69,17 @@ export function canRememberApproval(request: ApprovalRequest): boolean {
 }
 
 export function approvalScopeKey(request: ApprovalRequest): string | null {
-  if (!canRememberApproval(request)) return null;
-  return JSON.stringify({
-    tool: request.tool,
-    origin: request.origin,
-    parameterScope: request.parameterScope,
-  });
+  if (request.browser === true) {
+    if (!canRememberApproval(request)) return null;
+    return JSON.stringify({
+      tool: request.tool,
+      origin: request.origin,
+      parameterScope: request.parameterScope,
+    });
+  }
+  // 非浏览器工具按「工具 + 参数签名」记住，仅参数完全一致的调用才会放行。
+  if (!request.tool) return null;
+  return JSON.stringify({ tool: request.tool, args: canonicalArgs(request.args) });
 }
 
 export const useApproval = create<ApprovalState>()((set, get) => ({

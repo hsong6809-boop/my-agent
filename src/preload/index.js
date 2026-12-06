@@ -43,6 +43,8 @@ const IPC = Object.freeze({
   PROFILE_SAVE: "profile:save",
   PROJECT_AGENTS_PREVIEW: "projects:agents-preview",
   PROJECT_AGENTS_SAVE: "projects:agents-save",
+  PROMPTS_INFO: "prompts:info",
+  PROMPTS_RELOAD: "prompts:reload",
   MCP_LIST: "tools:mcp-list",
   MCP_SAVE: "tools:mcp-save",
   MCP_DELETE: "tools:mcp-delete",
@@ -159,7 +161,10 @@ contextBridge.exposeInMainWorld("agent", Object.freeze({
   getProfile: () => ipcRenderer.invoke(IPC.PROFILE_GET),
   saveProfile: (patch) => ipcRenderer.invoke(IPC.PROFILE_SAVE, patch),
   previewProjectAgents: (projectId) => ipcRenderer.invoke(IPC.PROJECT_AGENTS_PREVIEW, { projectId }),
-  saveProjectAgents: (projectId, content) => ipcRenderer.invoke(IPC.PROJECT_AGENTS_SAVE, { projectId, content }),
+  saveProjectAgents: (projectId, content, mode) =>
+    ipcRenderer.invoke(IPC.PROJECT_AGENTS_SAVE, { projectId, content, mode }),
+  getPromptInfo: () => ipcRenderer.invoke(IPC.PROMPTS_INFO),
+  reloadPrompts: () => ipcRenderer.invoke(IPC.PROMPTS_RELOAD),
 
   listMcpServers: () => ipcRenderer.invoke(IPC.MCP_LIST),
   saveMcpServer: (config) => ipcRenderer.invoke(IPC.MCP_SAVE, config),

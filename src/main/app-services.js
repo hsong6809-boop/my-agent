@@ -42,12 +42,13 @@ const { ConfigStore } = require("./config-store");
 const { SubagentStore } = require("./agents/subagent-store");
 const { Orchestrator } = require("./agents/orchestrator");
 const { BrowserController } = require("./browser/browser-controller");
+const { DesktopController } = require("./desktop/controller");
 const { READ_ONLY_AGENT_NAME, READ_ONLY_AGENT_CONFIG } = require("./runtime/read-only-policy");
 const { LIAN_AGENT_NAME, loadPrompts } = require("./prompts/registry");
 const { registerBrowserTools } = require("./browser/browser-tools");
 const { ChainService } = require("./chains/service");
 const { ProfileStore } = require("./profile/store");
-const { extractTextParts, formatMemories, mergeSystem } = require("./runtime/context-injection");
+const { MAX_SYSTEM_CHARS, buildInjection, extractTextParts, mergeSystem } = require("./runtime/context-injection");
 const projectAgents = require("./project-agents");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
@@ -189,6 +190,47 @@ function parseWorkflowRawResult(text) {
   return { text };
 }
 
+/**
+ * 打开记忆库；坏库不阻断启动：先把 memory.db 改名留档，再用新库重建。
+ * 重建也失败就退到内存库——记忆是增强能力，宁可这一轮没有记忆也不能白屏。
+ * @param {string} filePath
+ * @param {Record<string, *>} options 传给 MemoryStore.open 的选项
+ * @param {{ open?: (name: string, options: Record<string, *>) => *, rename?: typeof fs.renameSync, now?: () => number }} [deps]
+ * @returns {{ store: *, degraded: boolean, reason?: string, quarantined?: string[] }}
+ */
+function openMemoryStoreWithFallback(filePath, options = {}, { open = MemoryStore.open, rename = fs.renameSync, now = Date.now } = {}) {
+  try {
+    return { store: open(filePath, options), degraded: false };
+  } catch (error) {
+    const reason = String(error?.message ?? error);
+    const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
+    const quarantined = [];
+    // SQLite 的 -wal/-shm 必须一起挪走，否则新库会接着读旧日志
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try {
+        rename(`${filePath}${suffix}`, `${filePath}${suffix}.corrupt-${stamp}`);
+        quarantined.push(`${filePath}${suffix}.corrupt-${stamp}`);
+      } catch {}
+    }
+    options.logger?.error?.("memory store unreadable; quarantined and rebuilding", {
+      event: "memory.degraded",
+      status: 500,
+      error: reason,
+      quarantined,
+    });
+    try {
+      return { store: open(filePath, options), degraded: true, reason, quarantined };
+    } catch (rebuildError) {
+      options.logger?.error?.("memory store rebuild failed; falling back to in-memory", {
+        event: "memory.degraded",
+        status: 500,
+        error: String(rebuildError?.message ?? rebuildError),
+      });
+      return { store: open(":memory:", options), degraded: true, reason, quarantined };
+    }
+  }
+}
+
 class AppServices {
   constructor({ manager, userData, sendToRenderer, getWindow = () => null, registerEventListener = null, compensationExecutors = undefined }) {
     this.manager = manager;
@@ -213,6 +255,10 @@ class AppServices {
     this.mobileEventUnsubscribe = null;
     /** 内置浏览器控制面，webview guest 由渲染层 attach */
     this.browser = new BrowserController({ sendToRenderer, logger: this.logger });
+    // 桌面自动化默认关闭，开启后才注册对应工具
+    this.desktop = this.config.desktop?.enabled === true
+      ? new DesktopController({ userDataDir: path.join(userData, "desktop") })
+      : null;
     /** 待用户确认的高风险工具调用：id -> { resolve, timer } */
     this.toolApprovals = new Map();
     this.taskStore = new TaskStore({ filePath: path.join(userData, "runtime", "tasks.json"), logger: this.logger });
@@ -239,6 +285,7 @@ class AppServices {
       engine: this.engine,
       logger: this.logger,
       contextLimit: this.config.runtime?.contextLimit ?? 128000,
+      stepConcurrency: this.config.runtime?.stepConcurrency ?? 3,
     });
     if (compensationExecutors !== undefined) {
       this.runner.compensationExecutors = compensationExecutors instanceof Map
@@ -279,11 +326,15 @@ class AppServices {
       logger: this.logger,
     });
     fs.mkdirSync(path.join(userData, "memory"), { recursive: true });
-    this.memoryStore = MemoryStore.open(path.join(userData, "memory", "memory.db"), {
+    // 记忆是增强能力：库坏了只降级，不能阻断启动
+    const memory = openMemoryStoreWithFallback(path.join(userData, "memory", "memory.db"), {
       actor: LOCAL_ACTOR,
       embeddingModel: this.config.memory?.modelId,
       logger: this.logger,
     });
+    this.memoryStore = memory.store;
+    this.memoryDegraded = memory.degraded;
+    this.memoryDegradedReason = memory.reason ?? null;
     this.profile = new ProfileStore(path.join(userData, "profile.json"), { logger: this.logger });
     // 自主任务的每步也自动带上画像与相关记忆
     this.runner.contextProvider = (text, options) => this.buildAutoContext(text, options);
@@ -498,6 +549,8 @@ class AppServices {
   async init() {
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = (async () => {
+      // 播种提示词：用户编辑与内置版分叉时只记 warn，不阻塞启动
+      this.primePrompts();
       // 启动走 StartupCoordinator：阶段事件真实反映引擎/MCP/工作区进度，失败可重试
       await this.startup.start();
       return { ok: true };
@@ -626,21 +679,62 @@ class AppServices {
     }
   }
 
-  /** 重新加载提示词（人格/行为/项目规则），下次 sidecar 注入时生效。 */
-  reloadPrompts() {
-    this._promptBundle = loadPrompts({ userDataDir: this.userData });
+  /** 读取提示词 bundle（首取后缓存）。loadPrompts 每次都按哈希重新播种，缓存只是省一次读盘。 */
+  loadPromptBundle() {
+    this._promptBundle ??= loadPrompts({ userDataDir: this.userData });
     return this._promptBundle;
   }
 
-  /** 当前生效的提示词版本与哈希，供 UI/评测读取。 */
+  /** 启动时播种提示词；检测到用户编辑与内置版分叉只记 warn，不阻塞启动。 */
+  primePrompts() {
+    try {
+      const bundle = this.loadPromptBundle();
+      if (bundle.conflict) {
+        this.logger.warn("prompt files diverge from builtin version", {
+          event: "prompts.conflict",
+          builtinVersion: bundle.builtinVersion,
+          effectiveVersion: bundle.effectiveVersion,
+          files: Object.entries(bundle.files ?? {})
+            .filter(([, file]) => file?.source === "user")
+            .map(([name]) => name),
+        });
+      }
+      return bundle;
+    } catch (error) {
+      this.logger.warn("prompt seeding failed", {
+        event: "prompts.seed_failed",
+        error: error?.message ?? String(error),
+      });
+      return null;
+    }
+  }
+
+  /** 重新加载提示词（人格/行为/项目规则）并重启活动 sidecar，让新 prompt 立即生效。 */
+  async reloadPrompts() {
+    this._promptBundle = loadPrompts({ userDataDir: this.userData });
+    try {
+      await this.restartActiveSidecar();
+    } catch (error) {
+      this.logger.warn("sidecar restart after prompt reload failed", {
+        event: "prompts.reload_restart_failed",
+        error: error?.message ?? String(error),
+      });
+    }
+    return this.promptInfo();
+  }
+
+  /** 当前生效的提示词版本、各文件来源与冲突标记，供 UI/评测读取。 */
   promptInfo() {
-    this._promptBundle ??= loadPrompts({ userDataDir: this.userData });
-    const bundle = this._promptBundle;
+    const bundle = this.loadPromptBundle();
     return {
       name: bundle.name,
       version: bundle.version,
       dir: bundle.dir,
       hashes: bundle.hashes,
+      builtinVersion: bundle.builtinVersion,
+      effectiveVersion: bundle.effectiveVersion,
+      files: bundle.files,
+      conflict: bundle.conflict === true,
     };
   }
 
@@ -648,8 +742,7 @@ class AppServices {
     const native = this.mcpServer?.url
       ? { url: this.mcpServer.url, headers: { Authorization: `Bearer ${this.mcpServer.token}` } }
       : null;
-    this._promptBundle ??= loadPrompts({ userDataDir: this.userData });
-    const prompts = this._promptBundle;
+    const prompts = this.loadPromptBundle();
     const inline = new OpencodeInlineConfig({
       mcpServers: this.mcpConfig.list(),
       nativeMcp: native,
@@ -667,22 +760,22 @@ class AppServices {
   }
 
   /**
-   * 组装本轮的画像 + 相关长期记忆，注入 system；失败时降级为空。
+   * 组装本轮的画像 + 相关长期记忆，按来源配额裁剪后注入 system；失败时降级为空。
    * @param {string} text
-   * @param {{ projectId?: string }} [options]
+   * @param {{ projectId?: string, maxChars?: number }} [options]
    */
-  async buildAutoContext(text, { projectId } = {}) {
+  async buildAutoContext(text, { projectId, maxChars } = {}) {
     const memoryConfig = this.config.memory ?? {};
     if (memoryConfig.autoInject === false) return "";
     const project = projectId && this.manager.store?.get
       ? this.manager.store.get(projectId)
       : this.manager.activeProject;
     if (!project) return "";
-    const parts = [];
+    let profile = "";
     try {
-      const summary = this.profile?.summary?.();
-      if (summary) parts.push(summary);
+      profile = String(this.profile?.summary?.() ?? "");
     } catch {}
+    let memories = [];
     const query = String(text ?? "").trim();
     if (query && memoryConfig.autoInjectMemories !== false && this.memoryStore) {
       const topK = Number.isInteger(memoryConfig.injectTopK)
@@ -690,12 +783,10 @@ class AppServices {
         : 5;
       const minScore = Number.isFinite(memoryConfig.injectMinScore) ? memoryConfig.injectMinScore : 0.15;
       try {
-        const results = await this.memoryStore.search(
+        memories = await this.memoryStore.search(
           { query, topK, minScore },
           { ownerId: "local", tenantId: "local", projectId: project.id },
         );
-        const memoryText = formatMemories(results, { limit: topK });
-        if (memoryText) parts.push(memoryText);
       } catch (error) {
         this.logger?.warn?.("memory auto inject failed", {
           event: "memory.auto_inject_failed",
@@ -703,7 +794,28 @@ class AppServices {
         });
       }
     }
-    return parts.filter(Boolean).join("\n\n");
+    if (!profile && !(memories?.length ?? 0)) return "";
+    let injection;
+    try {
+      injection = buildInjection({ profile, memories, maxChars });
+    } catch (error) {
+      this.logger?.warn?.("context injection build failed", {
+        event: "context.injection_failed",
+        error: String(error?.message ?? error),
+      });
+      return "";
+    }
+    if (injection.truncated.profile || injection.truncated.memories > 0) {
+      this.logger?.info?.("context injection truncated", {
+        event: "context.injection_truncated",
+        profileChars: injection.profileChars,
+        memoryChars: injection.memoryChars,
+        memoriesInjected: injection.memoryCount,
+        profileTruncated: injection.truncated.profile,
+        memoriesDropped: injection.truncated.memories,
+      });
+    }
+    return injection.text;
   }
 
   /**
@@ -715,7 +827,11 @@ class AppServices {
     if (!body || typeof body !== "object" || Array.isArray(body)) return body;
     const text = extractTextParts(body.parts);
     if (!text) return body;
-    const injection = await this.buildAutoContext(text, { projectId });
+    const base = typeof body.system === "string" ? body.system : "";
+    // 注入额度按现有 system 的剩余空间算，保证合并后仍满足引擎侧 system ≤ 10000
+    const maxChars = Math.max(0, MAX_SYSTEM_CHARS - base.length - (base ? 2 : 0));
+    if (maxChars <= 0) return body;
+    const injection = await this.buildAutoContext(text, { projectId, maxChars });
     if (!injection) return body;
     const system = mergeSystem(body.system, injection);
     return system ? { ...body, system } : body;
@@ -744,18 +860,18 @@ class AppServices {
     return projectAgents.previewProjectAgents(project.path);
   }
 
-  saveProjectAgents(projectId, content) {
+  saveProjectAgents(projectId, content, mode = "merge") {
     const project = projectId && this.manager.store?.get
       ? this.manager.store.get(projectId)
       : this.manager.activeProject;
     if (!project) throw new AppError("PROJECT_NOT_FOUND", "当前没有项目", { status: 404 });
-    return projectAgents.writeProjectAgents(project.path, content, { confirm: true });
+    return projectAgents.writeProjectAgents(project.path, content, { confirm: true, mode });
   }
 
   get projectAgentsService() {
     return {
       preview: (args = {}) => this.previewProjectAgents(args.projectId),
-      write: (args = {}) => this.saveProjectAgents(args.projectId, args.content),
+      write: (args = {}) => this.saveProjectAgents(args.projectId, args.content, args.mode),
     };
   }
 
@@ -997,6 +1113,7 @@ class AppServices {
       projectAgents: this.projectAgentsService,
       http: this.http,
       diagnostics: () => this.metricsSnapshot(),
+      desktop: this.desktop,
     });
     registerBrowserTools(registry, this.browser);
     const server = new McpHttpServer({
@@ -1574,11 +1691,21 @@ class AppServices {
       retries: snapshot.retries,
       p95LatencyMs: snapshot.p95Ms,
       activeTasks: this.runner.runs.size,
+      // B1 存储降级：主文件与备份都不可读时只能回退默认值，诊断必须暴露出来
+      storage: {
+        degraded: this.taskStore?.storage?.degraded === true,
+        recoveredFrom: this.taskStore?.storage?.recoveredFrom ?? null,
+      },
+      memory: {
+        degraded: this.memoryDegraded === true,
+        reason: this.memoryDegradedReason ?? null,
+      },
       sidecars: [...this.manager.pool.entries.entries()].map(([projectId, entry]) => ({
         projectId,
         state: entry.sidecar.state,
         port: entry.sidecar.port,
         restartCount: entry.sidecar.restartAttempt,
+        exitReason: entry.sidecar.exitReason?.type ?? null,
       })),
       budget: {
         tokensUsed: snapshot.usage.all.tokens,
@@ -1926,7 +2053,9 @@ class AppServices {
     await this.embedding.shutdown();
     this.taskStore.close();
     this.memoryStore.close();
+    // 日志批量队列里还压着最后几行，退出前必须落盘
+    this.logger.flush?.();
   }
 }
 
-module.exports = { AppServices, toUiTask, toUiMemory, toUiMcp, toUiSkill };
+module.exports = { AppServices, openMemoryStoreWithFallback, toUiTask, toUiMemory, toUiMcp, toUiSkill };

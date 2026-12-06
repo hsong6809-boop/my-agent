@@ -799,6 +799,8 @@ describe("TaskRunner", () => {
     const running = initial.runner.run("task-1");
     await waitFor(() => initial.engine.calls.length === 1, "persisted execution");
     initial.runner.close();
+    // 中间态（running + checkpoint）走防抖，落盘后才能模拟「崩溃后从磁盘恢复」
+    initial.store.flushNow();
     expect((await running).status).toBe("running");
     const store = new TaskStore({ filePath: path.join(initial.dir, "tasks.json"), logger: silentLogger });
     const engine = new FakeEngine({ sessions: ["session-1"], script: [() => ({ text: "recovered" })] });

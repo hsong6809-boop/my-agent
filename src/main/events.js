@@ -1,7 +1,9 @@
-const { EVENT_RECONNECT_DELAY_MS, EVENT_MAX_BYTES } = require("../shared/constants");
+const { EVENT_RECONNECT_DELAY_MS, EVENT_MAX_BYTES, EVENT_MAX_BUFFER_BYTES } = require("../shared/constants");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {} };
+/** 字节预算吃紧时也不能丢的事件：丢了界面永久停在「思考中」 */
+const PROTECTED_EVENT_TYPES = new Set(["session.idle"]);
 
 function parseSseChunk(chunk) {
   const dataLines = [];
@@ -54,6 +56,7 @@ class EventStream {
    * @param {number} [options.heartbeatTimeoutMs]
    * @param {number} [options.streamTimeoutMs]
    * @param {number} [options.bufferSize]
+   * @param {number} [options.maxBufferBytes]
    * @param {number} [options.maxEventBytes]
    * @param {typeof fetch} [options.fetchImpl]
    * @param {(ms: number) => Promise<void>} [options.sleepImpl]
@@ -72,6 +75,7 @@ class EventStream {
     streamTimeoutMs = 30 * 60 * 1000,
     bufferSize = 1000,
     maxEventBytes = EVENT_MAX_BYTES,
+    maxBufferBytes = EVENT_MAX_BUFFER_BYTES,
     fetchImpl = globalThis.fetch,
     sleepImpl = sleep,
   } = {}) {
@@ -89,6 +93,9 @@ class EventStream {
     this.streamTimeoutMs = streamTimeoutMs;
     this.bufferSize = bufferSize;
     this.maxEventBytes = maxEventBytes;
+    this.maxBufferBytes = maxBufferBytes;
+    /** 缓冲里所有事件占用的字节数，append 时累加、淘汰时扣减 */
+    this.bufferBytes = 0;
     this.fetchImpl = fetchImpl;
     this.sleepImpl = sleepImpl;
     this.controller = null;
@@ -272,9 +279,11 @@ class EventStream {
       event: parsed.event,
       retry: parsed.retry,
       data: payload,
+      bytes: Buffer.byteLength(parsed.data, "utf8"),
     };
     if (parsed.id !== null) this.seenIds.set(parsed.id, entry.sequence);
     this.buffer.push(entry);
+    this.bufferBytes += entry.bytes;
     this.#prune();
     if (!this.deliveryBlocked) this.#deliver(entry);
   }
@@ -317,16 +326,60 @@ class EventStream {
   }
 
   #prune() {
-    while (this.buffer.length > this.bufferSize) {
-      const removed = this.buffer.shift();
-      if (removed.sseId !== null && this.seenIds.get(removed.sseId) === removed.sequence) {
-        this.seenIds.delete(removed.sseId);
-      }
-    }
+    while (this.buffer.length > this.bufferSize) this.#evictAt(0);
+    if (this.bufferBytes > this.maxBufferBytes) this.#pruneByBytes();
     while (this.seenIds.size > this.bufferSize) {
       const oldest = this.seenIds.keys().next().value;
       this.seenIds.delete(oldest);
     }
+  }
+
+  /**
+   * 字节超预算：先淘汰已投递给全部订阅者的事件，再淘汰最旧的未投递事件。
+   * 丢未投递事件时必须广播一次 engine.degraded 让渲染层重拉快照，且绝不断流。
+   */
+  #pruneByBytes() {
+    let dropped = 0;
+    while (this.bufferBytes > this.maxBufferBytes && this.buffer.length > 1) {
+      const delivered = this.buffer.findIndex((entry) => entry.sequence <= this.cursor.seq);
+      if (delivered >= 0) {
+        this.#evictAt(delivered);
+        continue;
+      }
+      // 已投递的淘汰完了：丢最旧的未投递事件，但保留最新一条和 session.idle
+      const candidate = this.buffer.findIndex(
+        (entry, index) => index < this.buffer.length - 1 && !PROTECTED_EVENT_TYPES.has(entry.data?.type),
+      );
+      if (candidate < 0) break;
+      this.#evictAt(candidate);
+      dropped += 1;
+    }
+    if (dropped > 0) this.#broadcastBufferOverflow(dropped);
+  }
+
+  #evictAt(index) {
+    const [removed] = this.buffer.splice(index, 1);
+    if (!removed) return null;
+    this.bufferBytes = Math.max(0, this.bufferBytes - (removed.bytes ?? 0));
+    if (removed.sseId !== null && this.seenIds.get(removed.sseId) === removed.sequence) {
+      this.seenIds.delete(removed.sseId);
+    }
+    return removed;
+  }
+
+  #broadcastBufferOverflow(dropped) {
+    this.logger.warn("SSE buffer over byte budget; dropped undelivered events", {
+      event: "sse.buffer_overflow",
+      projectId: this.projectId,
+      status: 200,
+      detail: `${this.bufferBytes} > ${this.maxBufferBytes}`,
+      dropped,
+    });
+    const sequence = ++this.sequence;
+    this.onEvent?.(
+      { type: "engine.degraded", properties: { projectId: this.projectId, reason: "buffer-overflow", dropped } },
+      { sequence, id: `local:degraded:${sequence}`, sseId: null, event: "degraded", retry: null, data: null, bytes: 0 },
+    );
   }
 
   #armHeartbeat(runId) {

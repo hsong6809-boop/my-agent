@@ -13,10 +13,37 @@ function invalid(message) {
   return new AppError("MEMORY_INVALID_INPUT", message, { status: 400 });
 }
 
+/** 词条：tokenizeForFts 输出再按非词字符切开，查询与候选两侧共用同一套切法。 */
+function tokenizeTerms(text) {
+  return tokenizeForFts(text).split(/[^\p{L}\p{N}_]+/u).filter((term) => /[\p{L}\p{N}]/u.test(term));
+}
+
+/** 查询的去重词条，同时是 FTS 查询与覆盖率分母的来源。 */
+function queryTokens(query) {
+  return [...new Set(tokenizeTerms(query))].slice(0, 64);
+}
+
 /** CJK 走 tokenizeForFts 产出的 2-gram，英文仍按词切分后 OR，行为与改造前一致。 */
 function toFtsQuery(query) {
-  const terms = tokenizeForFts(query).split(/[^\p{L}\p{N}_]+/u).filter((term) => /[\p{L}\p{N}]/u.test(term));
-  return [...new Set(terms)].slice(0, 64).map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ");
+  return queryTokens(query).map((term) => `"${term.replace(/"/g, '""')}"`).join(" OR ");
+}
+
+/**
+ * 查询词覆盖率 = 候选命中的去重词条数 / 查询去重词条总数。
+ * 0–1 绝对值，与库大小、本轮其他候选无关，因此可以直接用于 minScore 阈值。
+ */
+function queryCoverage(tokens, content) {
+  if (!tokens.length) return 0;
+  const haystack = new Set(tokenizeTerms(content));
+  let matched = 0;
+  for (const token of tokens) if (haystack.has(token)) matched += 1;
+  return matched / tokens.length;
+}
+
+/** bm25 越小越强；纯向量候选没有 bm25，用 Infinity 排在后面。 */
+function compareRank(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 }
 
 function makeSnippet(content, query, limit = 280) {
@@ -39,6 +66,7 @@ function addCandidate(candidates, candidate) {
     candidates.set(candidate.memory.id, candidate);
     return;
   }
+  if (candidate.rank < current.rank) current.rank = candidate.rank;
   if (candidate.lexical > current.lexical) {
     current.lexical = candidate.lexical;
     current.snippet = candidate.snippet;
@@ -47,13 +75,6 @@ function addCandidate(candidates, candidate) {
     current.vector = candidate.vector;
     if (!current.lexical) current.snippet = candidate.snippet;
   }
-}
-
-function normalizeChannel(candidates, key) {
-  let maximum = 0;
-  for (const candidate of candidates.values()) maximum = Math.max(maximum, candidate[key]);
-  if (!maximum) return;
-  for (const candidate of candidates.values()) candidate[key] /= maximum;
 }
 
 /** @param {*} value @returns {Float32Array | null} */
@@ -76,6 +97,7 @@ class MemoryRetrieval {
     this.embedding = typeof options.embedding === "function" ? options.embedding : null;
     this.topK = options.topK ?? DEFAULT_RETRIEVAL.topK;
     this.minScore = options.minScore ?? DEFAULT_RETRIEVAL.minScore;
+    // 合并分改为 max(两通道绝对相似度) 后权重不再参与打分，只为兼容既有配置继续校验。
     this.lexicalWeight = options.lexicalWeight ?? DEFAULT_RETRIEVAL.lexicalWeight;
     this.vectorWeight = options.vectorWeight ?? DEFAULT_RETRIEVAL.vectorWeight;
     this.candidateMultiplier = options.candidateMultiplier ?? DEFAULT_RETRIEVAL.candidateMultiplier;
@@ -108,7 +130,7 @@ class MemoryRetrieval {
     return new Set(this.store.db.prepare(`SELECT m.id FROM memories m WHERE ${access.sql}`).all(...access.params).map((row) => row.id));
   }
 
-  _ftsCandidates(query, ftsQuery, access, limit) {
+  _ftsCandidates(query, queryTerms, ftsQuery, access, limit) {
     if (!ftsQuery) return new Map();
     const rows = this.store.db.prepare(`
       SELECT c.id AS chunk_id, c.memory_id, c.content AS chunk_content,
@@ -124,13 +146,14 @@ class MemoryRetrieval {
     `).all(ftsQuery, ...access.params, limit);
     const candidates = new Map();
     for (const row of rows) {
-      const rank = Number(row.fts_rank) || 0;
+      // bm25 只用于候选排序（SQL ORDER BY + 同分次序键）；分数用绝对覆盖率，避免唯一命中被归一化成 1.0。
       addCandidate(candidates, {
         memory: rowToMemory(row),
         snippet: makeSnippet(row.chunk_content, query),
         source: sourceFromJoinedRow(row),
-        lexical: Math.max(0, -rank),
+        lexical: queryCoverage(queryTerms, row.chunk_content),
         vector: 0,
+        rank: Number(row.fts_rank) || 0,
       });
     }
     return candidates;
@@ -176,7 +199,9 @@ class MemoryRetrieval {
         snippet: makeSnippet(row.chunk_content, query),
         source: sourceFromJoinedRow(row),
         lexical: 0,
-        vector: 1 / (1 + Math.max(0, 1 - similarity)),
+        // 余弦相似度本身即 0–1 绝对值；负相关按不相关处理。
+        vector: Math.max(0, similarity),
+        rank: Number.POSITIVE_INFINITY,
       });
     }
     return candidates;
@@ -200,6 +225,7 @@ class MemoryRetrieval {
     for (const [label, value] of Object.entries({ projectId, agentId })) {
       if (value !== undefined && value !== null && typeof value !== "string") throw invalid(`${label} 必须是字符串`);
     }
+    const queryTerms = queryTokens(options.query);
     const ftsQuery = toFtsQuery(options.query);
     if (!ftsQuery || !topK) return [];
 
@@ -212,30 +238,28 @@ class MemoryRetrieval {
     const allowedIds = this._allowedMemoryIds(access);
     if (!allowedIds.size) return [];
     const candidateLimit = Math.min(1000, Math.max(50, topK * this.candidateMultiplier * 10));
-    const lexical = this._ftsCandidates(options.query, ftsQuery, access, candidateLimit);
+    const lexical = this._ftsCandidates(options.query, queryTerms, ftsQuery, access, candidateLimit);
     const queryEmbedding = await this._queryEmbedding(options.query);
     const vector = await this._vectorCandidates(options.query, queryEmbedding, access, allowedIds, candidateLimit);
     for (const candidate of vector.values()) addCandidate(lexical, candidate);
 
-    normalizeChannel(lexical, "lexical");
-    normalizeChannel(lexical, "vector");
-    const useVector = Boolean(queryEmbedding && vector.size);
-    const totalWeight = this.lexicalWeight + this.vectorWeight;
-    const results = [];
+    const passed = [];
     for (const candidate of lexical.values()) {
-      const score = useVector
-        ? (this.lexicalWeight * candidate.lexical + this.vectorWeight * candidate.vector) / totalWeight
-        : candidate.lexical;
+      // 两个通道都是绝对相似度，取最大值即可；minScore 直接与合并分比较。
+      const score = Math.max(candidate.lexical, candidate.vector);
       if (score < (options.minScore ?? this.minScore)) continue;
-      results.push({
-        memory: candidate.memory,
-        snippet: candidate.snippet,
-        source: candidate.source,
-        score: Math.round(score * 1_000_000) / 1_000_000,
-      });
+      passed.push({ candidate, score });
     }
-    results.sort((left, right) => right.score - left.score || right.memory.updatedAt - left.memory.updatedAt || left.memory.id.localeCompare(right.memory.id));
-    return results.slice(0, topK);
+    passed.sort((left, right) => right.score - left.score
+      || compareRank(left.candidate.rank, right.candidate.rank)
+      || right.candidate.memory.updatedAt - left.candidate.memory.updatedAt
+      || left.candidate.memory.id.localeCompare(right.candidate.memory.id));
+    return passed.slice(0, topK).map(({ candidate, score }) => ({
+      memory: candidate.memory,
+      snippet: candidate.snippet,
+      source: candidate.source,
+      score: Math.round(score * 1_000_000) / 1_000_000,
+    }));
   }
 }
 
@@ -247,5 +271,7 @@ module.exports = {
   MemoryRetrieval,
   createRetriever,
   toFtsQuery,
+  queryTokens,
+  queryCoverage,
   makeSnippet,
 };

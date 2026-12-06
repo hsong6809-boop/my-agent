@@ -1,4 +1,4 @@
-const { app, globalShortcut } = require("electron");
+const { app, dialog, globalShortcut } = require("electron");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -10,6 +10,7 @@ const { ProjectStore, ensureWorkbench } = require("./projects");
 const { SidecarPool } = require("./sidecar-pool");
 const { ProjectManager } = require("./project-manager");
 const { AppServices } = require("./app-services");
+const { Logger } = require("./lib/logger");
 const { IPC, DEFAULT_OPENCODE_CLI } = require("../shared/constants");
 
 const APP_DIR_NAME = "lian-code";
@@ -88,6 +89,104 @@ let manager = null;
 let services = null;
 let quitting = false;
 
+// 与 ProjectManager 默认日志同址：构造期就挂掉时也能落到同一个文件
+const MAIN_LOG_PATH = path.join(app.getPath("userData"), "logs", "main.jsonl");
+/** services 还没建起来时的兜底 logger */
+let fallbackLogger = null;
+
+function fatalLogger() {
+  if (services?.logger) return services.logger;
+  if (!fallbackLogger) fallbackLogger = new Logger({ filePath: MAIN_LOG_PATH, level: "info" });
+  return fallbackLogger;
+}
+
+function logFilePath() {
+  return services?.logger?.filePath ?? MAIN_LOG_PATH;
+}
+
+function flushLogs() {
+  try {
+    services?.logger?.flush?.();
+  } catch {}
+  try {
+    fallbackLogger?.flush?.();
+  } catch {}
+}
+
+/** 启动失败状态：走与 startup coordinator 相同的事件形状，渲染层能直接显示 */
+function sendStartupFailure(message) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.webContents.send(IPC.EVENT, {
+      type: "runtime.event",
+      properties: {
+        event: {
+          id: `startup-failed-${Date.now()}`,
+          type: "app.startup",
+          projectId: null,
+          timestamp: Date.now(),
+          properties: {
+            attemptId: "startup-failed",
+            seq: 1,
+            status: "failed",
+            phase: null,
+            error: { code: "STARTUP_FAILED", message },
+            phases: [],
+          },
+        },
+      },
+    });
+  } catch {}
+}
+
+/** 启动失败兜底：写 fatal 日志 → 通知窗口 → 弹错误框（含日志路径）→ 退出 */
+function reportStartupFailure(error) {
+  const message = String(error?.message ?? error);
+  try {
+    fatalLogger().error("startup failed", {
+      event: "app.startup_failed",
+      status: 500,
+      error: message,
+      stack: error?.stack,
+    });
+    flushLogs();
+  } catch {}
+  sendStartupFailure(message);
+  try {
+    dialog.showErrorBox("Lian code 启动失败", `应用启动时出错：${message}\n\n日志：${logFilePath()}`);
+  } catch {}
+  app.exit(1);
+}
+
+process.on("unhandledRejection", (reason) => {
+  // 未处理的 Promise 拒绝通常不破坏主进程状态：记录但不退出
+  try {
+    fatalLogger().error("unhandled promise rejection", {
+      event: "process.unhandled_rejection",
+      status: 500,
+      error: String(/** @type {*} */ (reason)?.message ?? reason),
+    });
+  } catch {}
+});
+
+process.on("uncaughtException", (error) => {
+  try {
+    fatalLogger().error("uncaught exception", {
+      event: "process.uncaught_exception",
+      status: 500,
+      error: String(error?.stack ?? error?.message ?? error),
+    });
+    flushLogs();
+  } catch {}
+  try {
+    services?.taskStore?.flushNow?.();
+  } catch {}
+  try {
+    dialog.showErrorBox("Lian code 发生错误", `主进程异常退出：${String(error?.message ?? error)}\n\n日志：${logFilePath()}`);
+  } catch {}
+  app.exit(1);
+});
+
 // 主进程事件出口的旁路监听（手机端 mobile-hub 借此拿到同一份事件流）
 const eventListeners = new Set();
 
@@ -118,8 +217,8 @@ function focusWindow() {
   }, 300);
 }
 
-function startApp() {
-  app.whenReady().then(async () => {
+/** 启动骨架：构造期任何一步抛错都要变成可见的错误窗口，而不是白屏 */
+async function boot() {
     installAppProtocol();
     installPreviewProtocol(() => files);
 
@@ -195,6 +294,15 @@ function startApp() {
       console.error("[runtime] 初始化失败", err);
       if (smoke) app.exit(1);
     });
+}
+
+function startApp() {
+  app.whenReady().then(async () => {
+    try {
+      await boot();
+    } catch (error) {
+      reportStartupFailure(error);
+    }
   });
 
   app.on("second-instance", () => focusWindow());
@@ -217,6 +325,8 @@ function startApp() {
       } catch (error) {
         console.error("[shutdown] sidecar cleanup failed", error);
       }
+      // 退出前把批量队列里的日志落盘，否则最后几行会随进程消失
+      flushLogs();
       app.quit();
     })();
   });

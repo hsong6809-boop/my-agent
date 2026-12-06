@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { requestScrollToMessage } from "@/lib/message-scroll";
 import { pushEscapeHandler } from "@/lib/escape-stack";
 import type { Message } from "@/lib/types";
-import type { ProjectAgentsPreview } from "@/lib/agent";
+import type { ProjectAgentsPreview, ProjectAgentsWriteMode } from "@/lib/agent";
 
 const EMPTY_MESSAGES: Message[] = [];
 
@@ -62,12 +62,39 @@ function Key({ children }: { children: ReactNode }) {
   );
 }
 
+/** diff 是逐行 `+`/`-`/空格 前缀的 unified 文本，按前缀着色即可 */
+function DiffBody({ diff }: { diff: string }) {
+  const lines = diff.split("\n");
+  return (
+    <pre className="min-h-0 flex-1 overflow-auto px-4 py-3 text-[12px] leading-relaxed">
+      {lines.map((line, lineIndex) => {
+        const added = line.startsWith("+");
+        const removed = line.startsWith("-");
+        return (
+          <div
+            key={lineIndex}
+            className={cn(
+              "whitespace-pre-wrap break-all",
+              added && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+              removed && "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+              !added && !removed && "text-muted-foreground",
+            )}
+          >
+            {line || " "}
+          </div>
+        );
+      })}
+    </pre>
+  );
+}
+
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [agentsPreview, setAgentsPreview] = useState<ProjectAgentsPreview | null>(null);
   const [agentsBusy, setAgentsBusy] = useState(false);
+  const [agentsView, setAgentsView] = useState<"side" | "diff">("side");
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -123,6 +150,7 @@ export function CommandPalette() {
       const preview = await window.agent.previewProjectAgents(
         useApp.getState().projectId ?? undefined,
       );
+      setAgentsView(preview.exists ? "side" : "diff");
       setAgentsPreview(preview);
     } catch (error) {
       useApp.setState({
@@ -131,26 +159,32 @@ export function CommandPalette() {
     }
   }, []);
 
-  const writeAgents = useCallback(async () => {
-    if (!agentsPreview) return;
-    setAgentsBusy(true);
-    try {
-      const result = await window.agent.saveProjectAgents(
-        useApp.getState().projectId ?? undefined,
-        agentsPreview.draft,
-      );
-      useApp.setState({
-        notice: `已写入 AGENTS.md（${result.bytes} 字节${result.backup ? "，旧文件已备份" : ""}）`,
-      });
-      setAgentsPreview(null);
-    } catch (error) {
-      useApp.setState({
-        notice: `写入 AGENTS.md 失败：${error instanceof Error ? error.message : String(error)}`,
-      });
-    } finally {
-      setAgentsBusy(false);
-    }
-  }, [agentsPreview]);
+  const writeAgents = useCallback(
+    async (mode: ProjectAgentsWriteMode) => {
+      if (!agentsPreview) return;
+      setAgentsBusy(true);
+      try {
+        const result = await window.agent.saveProjectAgents(
+          useApp.getState().projectId ?? undefined,
+          agentsPreview.draft,
+          mode,
+        );
+        useApp.setState({
+          notice: `已${result.mode === "replace" ? "覆盖" : "合并"}写入 AGENTS.md（${result.bytes} 字节${
+            result.backup ? `，旧文件备份为 ${result.backup.split(/[\\/]/).pop()}` : ""
+          }）`,
+        });
+        setAgentsPreview(null);
+      } catch (error) {
+        useApp.setState({
+          notice: `写入 AGENTS.md 失败：${error instanceof Error ? error.message : String(error)}`,
+        });
+      } finally {
+        setAgentsBusy(false);
+      }
+    },
+    [agentsPreview],
+  );
 
   const entries = useMemo<Entry[]>(() => {
     const list: Entry[] = [];
@@ -170,6 +204,16 @@ export function CommandPalette() {
       hint: "先预览，确认后写入项目根目录",
       run: () => {
         void openAgentsPreview();
+      },
+    });
+
+    list.push({
+      id: "prompts-reload",
+      group: "操作",
+      label: "重新加载提示词",
+      hint: "重读 userData 里的提示词并重启引擎，无需重启应用",
+      run: () => {
+        void window.agent.reloadPrompts?.().catch(() => {});
       },
     });
 
@@ -408,7 +452,7 @@ export function CommandPalette() {
           <div
             role="dialog"
             aria-label="AGENTS.md 预览"
-            className="flex max-h-[80vh] w-[760px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
+            className="flex max-h-[80vh] w-[960px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl"
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
@@ -428,12 +472,68 @@ export function CommandPalette() {
                 <X className="size-4" />
               </button>
             </div>
-            <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 text-[12.5px] leading-relaxed">
-              {agentsPreview.draft}
-            </pre>
+            {agentsPreview.exists && (
+              <div className="flex items-center gap-1 border-b border-border px-4 py-1.5">
+                <button
+                  onClick={() => setAgentsView("side")}
+                  aria-pressed={agentsView === "side"}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-[11.5px] transition-colors",
+                    agentsView === "side"
+                      ? "bg-brand-soft text-foreground dark:bg-muted"
+                      : "text-muted-foreground hover:bg-accent/60",
+                  )}
+                >
+                  并排对比
+                </button>
+                <button
+                  onClick={() => setAgentsView("diff")}
+                  aria-pressed={agentsView === "diff"}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-[11.5px] transition-colors",
+                    agentsView === "diff"
+                      ? "bg-brand-soft text-foreground dark:bg-muted"
+                      : "text-muted-foreground hover:bg-accent/60",
+                  )}
+                >
+                  差异
+                </button>
+                <span className="ml-auto text-[11px] text-muted-foreground">
+                  {agentsView === "diff" ? "当前文件 → 合并后内容" : "左侧为当前文件，右侧为草稿"}
+                </span>
+              </div>
+            )}
+            {agentsPreview.exists && agentsView === "diff" ? (
+              <DiffBody diff={agentsPreview.diff} />
+            ) : agentsPreview.exists ? (
+              <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border overflow-hidden">
+                <section className="flex min-h-0 flex-col">
+                  <div className="border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+                    当前文件
+                  </div>
+                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-[12px] leading-relaxed">
+                    {agentsPreview.current ?? "（当前文件无法读取，只能覆盖写入或手动处理）"}
+                  </pre>
+                </section>
+                <section className="flex min-h-0 flex-col">
+                  <div className="border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+                    草稿
+                  </div>
+                  <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-3 py-2 text-[12px] leading-relaxed">
+                    {agentsPreview.draft}
+                  </pre>
+                </section>
+              </div>
+            ) : (
+              <pre className="flex-1 overflow-auto whitespace-pre-wrap px-4 py-3 text-[12.5px] leading-relaxed">
+                {agentsPreview.draft}
+              </pre>
+            )}
             <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
-              <span className="text-[11.5px] text-muted-foreground">
-                {agentsPreview.exists ? "已存在，写入前会备份为 AGENTS.md.bak" : "将写入项目根目录"}
+              <span className="max-w-[54%] text-[11.5px] text-muted-foreground">
+                {agentsPreview.exists
+                  ? "合并只替换 <!-- lian:auto --> 区块，区块外手写内容保留；写入前备份为 AGENTS.md.bak-<时间戳>，只保留最近 5 份"
+                  : "将写入项目根目录"}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -442,12 +542,21 @@ export function CommandPalette() {
                 >
                   取消
                 </button>
+                {agentsPreview.exists && (
+                  <button
+                    onClick={() => void writeAgents("replace")}
+                    disabled={agentsBusy}
+                    className="rounded-lg border border-rose-500/40 px-3 py-1.5 text-[12.5px] text-rose-600 transition-colors hover:bg-rose-500/10 disabled:opacity-60 dark:text-rose-300"
+                  >
+                    覆盖写入（危险）
+                  </button>
+                )}
                 <button
-                  onClick={() => void writeAgents()}
+                  onClick={() => void writeAgents("merge")}
                   disabled={agentsBusy}
                   className="rounded-lg bg-foreground px-3 py-1.5 text-[12.5px] font-medium text-background transition-opacity disabled:opacity-60"
                 >
-                  {agentsBusy ? "写入中…" : agentsPreview.exists ? "覆盖并备份" : "写入"}
+                  {agentsBusy ? "写入中…" : agentsPreview.exists ? "合并写入" : "写入"}
                 </button>
               </div>
             </div>

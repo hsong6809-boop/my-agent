@@ -62,12 +62,18 @@ export interface UserProfile {
   updatedAt: string | null;
 }
 
+export type ProjectAgentsWriteMode = "merge" | "replace";
+
 export interface ProjectAgentsPreview {
   path: string;
   filename: string;
   exists: boolean;
   current: string | null;
   draft: string;
+  /** 默认「合并写入」真正会落盘的内容：draft 落在 lian:auto 区块内，current 手写部分保留 */
+  merged: string;
+  /** unified 文本：逐行 `+` / `-` / 空格 前缀，最多 400 行，超出带截断提示行（current → merged） */
+  diff: string;
   facts: {
     name: string;
     languages: string[];
@@ -78,6 +84,38 @@ export interface ProjectAgentsPreview {
     hasAgents: boolean;
     hasReadme: boolean;
   };
+}
+
+export interface ProjectAgentsWriteResult {
+  path: string;
+  written: boolean;
+  bytes: number;
+  /** 时间戳备份文件路径（`AGENTS.md.bak-YYYYMMDD-HHmmss`），首次写入为 null */
+  backup: string | null;
+  mode: ProjectAgentsWriteMode;
+  created: boolean;
+}
+
+/** 提示词播种状态：单个 prompt 文件的哈希与来源（builtin = 与内置一致，user = 用户编辑过） */
+export interface PromptFileInfo {
+  sha256: string;
+  source: "builtin" | "user";
+  /** 首次播种时标记来源，避免把内置文件误判成用户编辑 */
+  seededFrom?: "builtin";
+}
+
+/** 提示词版本与冲突信息（prompts:info / prompts:reload） */
+export interface PromptInfo {
+  name: string;
+  /** 当前生效版本；有用户编辑时为 `<builtinVersion>+local` */
+  version: string;
+  dir: string;
+  hashes: Record<string, string>;
+  builtinVersion: string;
+  effectiveVersion: string;
+  files: Record<string, PromptFileInfo>;
+  /** 有用户编辑且与内置版本不一致时为 true，内置新版另存为 <name>.upstream-<version> */
+  conflict: boolean;
 }
 
 export interface AgentMeta {
@@ -356,7 +394,11 @@ export interface AgentBridge {
   saveProjectAgents(
     projectId: string | undefined,
     content: string,
-  ): Promise<{ path: string; written: boolean; bytes: number; backup: string | null }>;
+    mode?: ProjectAgentsWriteMode,
+  ): Promise<ProjectAgentsWriteResult>;
+  getPromptInfo(): Promise<PromptInfo>;
+  /** 重新加载提示词并重启活动 sidecar，返回新的 PromptInfo */
+  reloadPrompts(): Promise<PromptInfo>;
 
   listMcpServers(): Promise<McpServerStatus[]>;
   saveMcpServer(config: McpServerConfig): Promise<McpServerStatus[]>;

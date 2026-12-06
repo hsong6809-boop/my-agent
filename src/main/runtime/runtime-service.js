@@ -287,6 +287,8 @@ class RuntimeService extends EventEmitter {
     }
     this.runner.close();
     this.engine.close?.();
+    // 退出前落盘：中间态走 200 ms 防抖，进程退出必须把队列写掉
+    this.store.flushNow();
   }
 }
 

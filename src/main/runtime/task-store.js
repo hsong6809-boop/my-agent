@@ -1,9 +1,21 @@
 const { AtomicJsonStore } = require("../lib/atomic-json");
 const { Logger } = require("../lib/logger");
 const { RuntimeError } = require("./errors");
-const { clone, createTask, deserializeTask, iso } = require("./models");
+const { clone, createTask, deserializeTask, iso, TERMINAL_TASK_STATUSES } = require("./models");
 
 const DEFAULT_FLUSH_INTERVAL_MS = 200;
+const TERMINAL_STATUS_SET = new Set(TERMINAL_TASK_STATUSES);
+
+/**
+ * 状态迁移决定落盘档位：终态与暂停立即写，其余中间态进 200 ms 防抖队列。
+ * @param {string} status
+ * @returns {"terminal" | "pause" | undefined}
+ */
+function dirtyKind(status) {
+  if (TERMINAL_STATUS_SET.has(status)) return "terminal";
+  if (status === "paused") return "pause";
+  return undefined;
+}
 
 class TaskStore {
   /**
@@ -30,10 +42,14 @@ class TaskStore {
     return this.document;
   }
 
-  _markDirty(defer) {
+  /**
+   * 分档落盘：终态/暂停立即写，其余进 200 ms 防抖队列。
+   * @param {"terminal" | "pause"} [kind]
+   */
+  _markDirty(kind) {
     this.dirty = true;
-    if (!defer) {
-      this.flush();
+    if (kind === "terminal" || kind === "pause") {
+      this.flushNow();
       return;
     }
     if (this.flushTimer) return;
@@ -60,13 +76,18 @@ class TaskStore {
     }
   }
 
-  close() {
+  /** 立即落盘（终态、暂停、进程退出、全局异常都走这里） */
+  flushNow() {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
+    return this.flush();
+  }
+
+  close() {
     try {
-      this.flush();
+      this.flushNow();
     } catch (error) {
       this.logger.error("task store flush on close failed", { error: error.message });
     }
@@ -95,7 +116,7 @@ class TaskStore {
       throw new RuntimeError("TASK_EXISTS", `任务已存在: ${task.id}`, { status: 409 });
     }
     document.tasks.push(clone(task));
-    this._markDirty(false);
+    this._markDirty(dirtyKind(task.status));
     this.logger.info("task.created", { taskId: task.id, projectId: task.projectId });
     return clone(task);
   }
@@ -106,7 +127,7 @@ class TaskStore {
     const index = document.tasks.findIndex((item) => item?.id === next.id);
     if (index < 0) throw new RuntimeError("TASK_NOT_FOUND", `任务不存在: ${next.id}`, { status: 404 });
     document.tasks[index] = clone(next);
-    this._markDirty(false);
+    this._markDirty(dirtyKind(next.status));
     return clone(next);
   }
 
@@ -115,14 +136,14 @@ class TaskStore {
     const index = document.tasks.findIndex((item) => item?.id === id);
     if (index < 0) return false;
     document.tasks.splice(index, 1);
-    this._markDirty(false);
+    this._markDirty();
     return true;
   }
 
   /**
    * @param {string} id
    * @param {(task: Record<string, *>) => Record<string, *>} mutator
-   * @param {{ at?: Date | number | string, defer?: boolean }} [options]
+   * @param {{ at?: Date | number | string, defer?: boolean }} [options] defer=true 强制防抖（高频中间态）
    */
   update(id, mutator, { at = new Date(), defer = false } = {}) {
     const document = this._load();
@@ -132,7 +153,7 @@ class TaskStore {
     const next = mutator(clone(current));
     const updated = createTask({ ...(next ?? current), updatedAt: iso(at) });
     document.tasks[index] = clone(updated);
-    this._markDirty(defer);
+    this._markDirty(defer ? undefined : dirtyKind(updated.status));
     return clone(updated);
   }
 }
