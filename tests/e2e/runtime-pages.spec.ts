@@ -147,14 +147,14 @@ test("runtime views render and autonomous task creation works", async ({ page })
   await page.goto("/");
   await expect(page.getByText("Lian code", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "任务", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "自主任务" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "自主任务", exact: true })).toBeVisible();
   await page.getByPlaceholder("任务标题").fill("Smoke task");
   await page.getByPlaceholder("目标与完成条件").fill("Verify the runtime UI");
   await page.getByRole("button", { name: "创建并运行" }).click();
   await expect(page.getByRole("heading", { name: "Smoke task", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "记忆", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "长期记忆" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "长期记忆", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "索引当前项目" }).click();
   await expect(page.getByText(/索引完成/)).toBeVisible();
 
@@ -244,7 +244,7 @@ test("send failures expose retry, reminder and abort feedback", async ({ page })
     engine({ type: "session.error", properties: { sessionID: "ses_0123456789ab", error: { data: { message: "连接中断，请重试" } } } });
     engine({ type: "session.status", properties: { sessionID: "ses_0123456789ab", status: { type: "busy" } } });
   });
-  const alert = page.getByRole("alert");
+  const alert = page.getByRole("alert").filter({ hasText: "连接中断，请重试" });
   await expect(alert).toContainText("连接中断，请重试");
   await expect(alert.getByRole("button", { name: "终止", exact: true })).toBeVisible();
   await alert.getByRole("button", { name: "终止", exact: true }).click();

@@ -11,7 +11,20 @@ import type {
   SubagentRun,
   TaskRecord,
 } from "./runtime-types";
-import type { SessionInfo, RecentFile, OpenedFile } from "./types";
+import type {
+  SessionInfo,
+  RecentFile,
+  OpenedFile,
+  ExpertSummary,
+  ExpertDefinition,
+  ExpertPreview,
+  ExpertTeamSummary,
+  ExpertUsageMap,
+  ExpertVersion,
+  ExpertMarketSource,
+  ExpertMarketCatalog,
+  ExpertMarketOperation,
+} from "./types";
 import type {
   ChainAsset,
   ChainCreateInput,
@@ -136,6 +149,9 @@ export interface MobilePairing {
   name: string;
   scheme?: string;
   certificateSha256?: string | null;
+  /** 远程/组网地址（Tailscale、ZeroTier 等）；配对二维码同时携带 */
+  remoteHost?: string | null;
+  remotePort?: number | null;
   warning?: string;
 }
 
@@ -419,6 +435,33 @@ export interface AgentBridge {
   getSkillMarketOperation(operationId: string): Promise<SkillMarketOperation>;
   rollbackSkill(input: { skillId: string; version: string; operationId?: string }): Promise<SkillMarketOperation>;
   uninstallSkill(input: { skillId: string; operationId?: string }): Promise<SkillMarketOperation>;
+
+  listExperts(): Promise<ExpertSummary[]>;
+  getExpert(id: string): Promise<ExpertDefinition>;
+  saveExpert(input: Partial<ExpertDefinition> & { id: string; name: string }): Promise<ExpertDefinition>;
+  deleteExpert(id: string): Promise<boolean>;
+  setExpertEnabled(id: string, enabled: boolean): Promise<ExpertDefinition>;
+  previewExpert(id: string): Promise<ExpertPreview>;
+  importExpert(json: string): Promise<ExpertDefinition>;
+  exportExpert(id: string): Promise<string>;
+  listExpertVersions(id: string): Promise<ExpertVersion[]>;
+  rollbackExpert(id: string, version: string): Promise<ExpertDefinition>;
+  getSessionAgent(sessionId: string): Promise<string | null>;
+  listSessionAgents(): Promise<Record<string, string>>;
+  bindSessionAgent(sessionId: string, agentName: string | null): Promise<string | null>;
+  getExpertUsage(): Promise<ExpertUsageMap>;
+  listExpertTeams(): Promise<ExpertTeamSummary[]>;
+  getExpertTeam(id: string): Promise<ExpertTeamSummary>;
+  saveExpertTeam(input: Partial<ExpertTeamSummary> & { id: string; name: string; leaderExpertId: string }): Promise<ExpertTeamSummary>;
+  deleteExpertTeam(id: string): Promise<boolean>;
+  setExpertTeamEnabled(id: string, enabled: boolean): Promise<ExpertTeamSummary>;
+  getExpertMarketSources(): Promise<{ enabled: boolean; sources: ExpertMarketSource[] }>;
+  getExpertMarketCatalog(sourceId: string): Promise<ExpertMarketCatalog>;
+  installMarketExpert(input: { sourceId: string; expertId: string; version: string }): Promise<ExpertMarketOperation>;
+  updateMarketExpert(input: { sourceId: string; expertId: string }): Promise<ExpertMarketOperation>;
+  getExpertMarketOperation(operationId: string): Promise<ExpertMarketOperation>;
+  rollbackMarketExpert(input: { expertId: string; version: string }): Promise<ExpertMarketOperation>;
+  uninstallMarketExpert(input: { expertId: string }): Promise<ExpertMarketOperation>;
 
   listSubagents(): Promise<SubagentInfo[]>;
   listSubagentRuns(): Promise<SubagentRun[]>;

@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,8 +32,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hsong.liancode.mobile.ui.theme.BrandGradient
 
 /** 脉冲圆点:连接状态指示(在线 = 主色呼吸,离线 = 灰) */
 @Composable
@@ -115,15 +122,17 @@ fun SectionCard(
     }
 }
 
-/** 空态:图标 + 标题 + 说明 */
+/** 空态:图标 + 标题 + 说明 + 可选操作 */
 @Composable
 fun EmptyState(
     title: String,
     hint: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 44.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -133,7 +142,11 @@ fun EmptyState(
                 .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Text("⛓️", style = MaterialTheme.typography.titleLarge)
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            } else {
+                BrandMark(size = 48.dp, corner = 16.dp)
+            }
         }
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(
@@ -141,6 +154,87 @@ fun EmptyState(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+        )
+        if (action != null) {
+            Spacer(Modifier.height(4.dp))
+            action()
+        }
+    }
+}
+
+/** 品牌标识:渐变圆角方块 + “链”,替代各处的 emoji,保证跨设备观感一致 */
+@Composable
+fun BrandMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    corner: Dp = 12.dp,
+) {
+    val fontSize = with(LocalDensity.current) { (size * 0.44f).toSp() }
+    Box(
+        modifier
+            .size(size)
+            .background(Brush.linearGradient(BrandGradient), RoundedCornerShape(corner)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("链", color = Color.White, fontSize = fontSize, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** 页面头部:大标题 + 可选副标题 + 右侧操作,统一各页视觉层级 */
+@Composable
+fun ScreenHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        actions()
+    }
+}
+
+/** 键值信息行:左侧说明、右侧数值,用于连接/设置信息 */
+@Composable
+fun InfoRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.labelMedium,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
         )
     }
 }

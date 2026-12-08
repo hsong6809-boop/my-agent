@@ -32,13 +32,24 @@ describe("移动端自签证书", () => {
     expect(parsed.checkHost("localhost")).toBeTruthy();
   });
 
-  it("主机集合变化时重新签发并更新指纹", () => {
+  it("主机集合变化时只重签证书、复用私钥，指纹保持稳定（不使已配对手机失配）", () => {
     const userData = tempDir();
     const first = ensureMobileCertificate({ userData, hosts: ["127.0.0.1"] });
     const second = ensureMobileCertificate({ userData, hosts: ["127.0.0.1", "192.168.77.77"] });
-    expect(second.certSha256).not.toBe(first.certSha256);
+    // 证书内容更新（SAN 覆盖新 IP），但公钥指纹不变，pin 仍能通过
+    expect(second.cert.toString()).not.toBe(first.cert.toString());
+    expect(second.key.toString()).toBe(first.key.toString());
+    expect(second.certSha256).toBe(first.certSha256);
     const parsed = new crypto.X509Certificate(second.cert);
     expect(parsed.checkIP("192.168.77.77")).toBeTruthy();
+  });
+
+  it("私钥缺失时重新生成新密钥并更新指纹（无法再复用）", () => {
+    const userData = tempDir();
+    const first = ensureMobileCertificate({ userData, hosts: ["127.0.0.1"] });
+    fs.rmSync(path.join(userData, "runtime", "mobile-tls", "key.pem"));
+    const second = ensureMobileCertificate({ userData, hosts: ["127.0.0.1"] });
+    expect(second.certSha256).not.toBe(first.certSha256);
   });
 
   it("规范化主机名：默认包含 localhost/127.0.0.1 且去重排序", () => {

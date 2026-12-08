@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,9 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hsong.liancode.mobile.ui.AppViewModel
 import com.hsong.liancode.mobile.ui.ConnectionState
+import com.hsong.liancode.mobile.ui.components.InfoRow
 import com.hsong.liancode.mobile.ui.components.PulsingDot
+import com.hsong.liancode.mobile.ui.components.ScreenHeader
 import com.hsong.liancode.mobile.ui.components.SectionCard
 import com.hsong.liancode.mobile.ui.theme.BrandGradient
+import com.hsong.liancode.mobile.ui.theme.MonoStyle
 
 /** 设置屏:当前连接、模型、断开确认、关于 */
 @Composable
@@ -51,6 +56,9 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val models by vm.models.collectAsState()
     val selectedModel by vm.selectedModel.collectAsState()
     val engineState by vm.engine.state.collectAsState()
+    val canApprove by vm.canApprove.collectAsState()
+    val activeHost by vm.activeHost.collectAsState()
+    val usingRemote by vm.usingRemote.collectAsState()
     var confirmDisconnect by remember { mutableStateOf(false) }
 
     Column(
@@ -60,7 +68,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("设置", style = MaterialTheme.typography.headlineMedium)
+        ScreenHeader(title = "设置", subtitle = "连接、权限与隐私")
 
         // ---- 品牌连接卡:渐变底 ----
         Surface(
@@ -69,7 +77,7 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         ) {
             Column(
                 Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .background(
                         Brush.linearGradient(
                             listOf(
@@ -111,10 +119,42 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                     }
                 }
                 Text(
-                    if (engineState.connected) "引擎在线 · 手机只是遥控器,任务都在电脑上执行" else "引擎离线,正在自动重连…",
+                    if (engineState.connected) "引擎在线 · 手机只是遥控器，任务都在电脑上执行" else "引擎离线，正在自动重连…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (desktop != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 2.dp))
+                    InfoRow("传输", "HTTPS · 证书指纹校验")
+                    val routeHost = activeHost
+                    InfoRow(
+                        "线路",
+                        when {
+                            routeHost == null -> "未知"
+                            usingRemote -> "远程组网 · $routeHost"
+                            else -> "局域网 · $routeHost"
+                        },
+                        valueColor = if (usingRemote) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    InfoRow(
+                        "审批权限",
+                        if (canApprove) "已开启" else "未开启",
+                        valueColor = if (canApprove) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    InfoRow(
+                        "引擎状态",
+                        if (engineState.connected) "在线" else "连接中",
+                        valueColor = if (engineState.connected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!canApprove) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "当前设备只读。需要在电脑端「设置 → 远程访问」开启远程审批，并重新配对后才能批准权限或任务。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 
@@ -136,11 +176,32 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         if (desktop != null) {
             SectionCard(title = "连接管理", icon = Icons.Filled.LinkOff) {
                 Text(
-                    "断开后会清除手机上的配对凭据;电脑端也会移除这台设备。想再连接需要重新配对。",
+                    "断开后会清除手机上的配对凭据；电脑端也会移除这台设备。想再连接需要重新配对。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(6.dp))
+                desktop?.let { device ->
+                    Spacer(Modifier.height(8.dp))
+                    InfoRow("设备 ID", device.id)
+                    InfoRow("配对时间", java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(device.pairedAt)))
+                    device.certificateSha256?.takeIf { it.isNotBlank() }?.let { fingerprint ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "证书指纹",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "${fingerprint.take(20)}…${fingerprint.takeLast(8)}",
+                            style = MonoStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.errorContainer,

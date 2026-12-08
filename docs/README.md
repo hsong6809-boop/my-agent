@@ -29,6 +29,7 @@
 | [compose/spec/autonomous-task-runtime.md](compose/spec/autonomous-task-runtime.md) | 自主任务 runtime 设计基线 |
 | [compose/spec/local-memory-rag.md](compose/spec/local-memory-rag.md) | 本地记忆/RAG 设计基线 |
 | [compose/spec/multi-agent-orchestration.md](compose/spec/multi-agent-orchestration.md) | 多 Agent 编排设计基线 |
+| [compose/spec/expert-system.md](compose/spec/expert-system.md) | 专家、专家团队与专家市场设计基线 |
 | [compose/spec/tool-extension-platform.md](compose/spec/tool-extension-platform.md) | 工具扩展平台设计基线 |
 | [compose/spec/reliable-secure-foundation.md](compose/spec/reliable-secure-foundation.md) | 可靠性与安全基础设计基线 |
 | [compose/spec/side-panel-preview-browser.md](compose/spec/side-panel-preview-browser.md) | 侧栏、文件预览与内置浏览器设计基线 |

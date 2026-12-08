@@ -28,7 +28,8 @@ import kotlin.coroutines.resumeWithException
 /** API 调用结果 */
 sealed class ApiResult {
     data class Success(val body: JsonObject) : ApiResult()
-    data class Failure(val code: Int, val message: String) : ApiResult()
+    /** code 为 HTTP 状态；errorCode 为服务端返回的机器可读错误码（如 REMOTE_APPROVALS_DISABLED） */
+    data class Failure(val code: Int, val message: String, val errorCode: String? = null) : ApiResult()
 }
 
 /**
@@ -69,7 +70,8 @@ class DesktopApi(
                     } else {
                         val message = (parsed?.get("error") as? JsonPrimitive)?.contentOrNull
                             ?: "HTTP ${response.code}"
-                        ApiResult.Failure(response.code, message)
+                        val errorCode = (parsed?.get("code") as? JsonPrimitive)?.contentOrNull
+                        ApiResult.Failure(response.code, message, errorCode)
                     }
                 }
             } catch (err: IOException) {

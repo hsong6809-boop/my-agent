@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Phone, RefreshCw, Smartphone, Trash2, X } from "lucide-react";
+import { Check, Copy, Phone, RefreshCw, Smartphone, Trash2, X } from "lucide-react";
 import type { MobileDevice, MobilePairing } from "@/lib/agent";
 import { pushEscapeHandler } from "@/lib/escape-stack";
 
@@ -23,6 +23,7 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [allowWrites, setAllowWrites] = useState(false);
+  const [copied, setCopied] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // onClose 是父组件的行内箭头函数，identity 每次都变；用 ref 取最新值，
   // 免得 Esc 注册和焦点归还在父组件重渲染时被反复拆装
@@ -91,6 +92,30 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
   if (!open) return null;
 
   const expired = pairing ? pairing.expiresAt <= now : false;
+
+  const copyPairingLink = async () => {
+    const text = pairing?.qr;
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // app:// 等非安全上下文里 navigator.clipboard 可能不可用，退回 textarea
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("复制失败，请手动复制配对链接");
+    }
+  };
 
   const revoke = async (id: string) => {
     setBusy(true);
@@ -163,7 +188,10 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
               <div className="flex-1 space-y-3">
                 <div>
                   <p className="text-body font-medium">1. 在手机上打开 Lian code，扫描二维码</p>
-                  <p className="mt-1 text-caption text-muted-foreground">或手动添加电脑：{pairing.host}:{pairing.port}</p>
+                  <p className="mt-1 text-caption text-muted-foreground">
+                    局域网 {pairing.host}:{pairing.port}
+                    {pairing.remoteHost ? ` · 远程 ${pairing.remoteHost}:${pairing.remotePort ?? pairing.port}` : ""}
+                  </p>
                 </div>
                 <div>
                   <p className="text-body font-medium">2. 在手机上输入配对码</p>
@@ -175,6 +203,29 @@ export function MobilePairDialog({ open, onClose }: { open: boolean; onClose: ()
                   </div>
                 </div>
                 <p className="text-caption text-muted-foreground">配对码 2 分钟内有效且只能使用一次。该设备仅授权当前项目，{allowWrites ? "可写入会话消息" : "默认只读"}。{pairing.warning}</p>
+                <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-caption font-medium">在外面连接？复制配对链接发到手机</p>
+                      <p className="mt-0.5 truncate font-mono text-caption text-muted-foreground">
+                        {pairing.remoteHost ? `${pairing.remoteHost}:${pairing.remotePort ?? pairing.port}` : `${pairing.host}:${pairing.port}（局域网）`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void copyPairingLink()}
+                      className="flex shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-caption hover:bg-accent"
+                    >
+                      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                      {copied ? "已复制" : "复制链接"}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-caption text-muted-foreground">
+                    {pairing.remoteHost
+                      ? "手机与电脑需处于同一组网（Tailscale / ZeroTier 等）；粘贴链接后输入上方配对码。"
+                      : "在设置里填写「远程 / 组网地址」后，链接会自动带上外网地址。"}
+                  </p>
+                </div>
               </div>
             </div>
           ) : (

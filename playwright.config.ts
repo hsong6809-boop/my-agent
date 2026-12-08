@@ -6,7 +6,8 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  timeout: 30_000,
+  // 本机可能同时跑 Electron E2E/真实引擎，首屏加载偶尔超过 30s。
+  timeout: 60_000,
   fullyParallel: false,
   use: {
     baseURL,

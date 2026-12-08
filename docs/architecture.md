@@ -44,6 +44,7 @@ Android (Compose) ── HTTPS + SPKI pin ──▶ Desktop Remote/Mobile Gatewa
 | `src/main/workflows/` | 主进程 Workflow MVP：模型、存储、runner；默认关闭 |
 | `src/main/memory/` | SQLite/FTS5/sqlite-vec、ACL、来源、embedding |
 | `src/main/tools/` | ToolRegistry、MCP、Skills、插件、HTTP connector、技能市场 |
+| `src/main/experts/` | 专家/团队存储、运行时 agent 注册、会话绑定、知识检索、使用统计、专家市场 |
 | `src/main/agents/` | 子 Agent 委派、子任务/会话、取消/重试与成本 |
 | `src/main/startup-coordinator.js` | 11 阶段启动状态机、watchdog、降级与重试 |
 | `src/main/browser/` | 内置浏览器控制、工具注册、URL/SSRF 安全策略 |
@@ -148,7 +149,7 @@ Windows 默认 userData 为 `%APPDATA%\lian-code`；首次启动会尝试迁移�
 6. **浏览器/webview**：清空 preload、关闭 Node、固定分区、持续拦截危险导航和私网地址。
 7. **HTTP 工具**：域名 allowlist、DNS/重定向/私网/云元数据校验。
 8. **记忆 ACL**：owner/tenant/project/agent 过滤在 SQL 查询前执行。
-9. **手机传输**：LAN 强制 HTTPS，QR/mDNS v2 下发 SPKI 指纹；Android 禁止 HTTP、缺指纹及 HTTP 重定向；新设备默认仅授权当前项目只读，会话写入需用户单独选择；撤销会关闭该设备的 SSE 长连接。
+9. **手机传输**：LAN 强制 HTTPS，QR/mDNS v2 下发 SPKI 指纹；Android 禁止 HTTP、缺指纹及 HTTP 重定向；外网通过 Tailscale / ZeroTier 等组网访问（二维码携带 `altHost`，手机按网络自动择路），不依赖公网端口映射；新设备默认仅授权当前项目只读，会话写入需用户单独选择；撤销会关闭该设备的 SSE 长连接。
 10. **市场信任**：renderer 不能提交任意 URL/公钥；目录先验签再解析，制品校验 SHA-256 与大小。
 11. **副作用重试**：引擎不支持幂等键时，不承诺外部 exactly-once。
 12. **密钥**：模型凭证由 OpenCode 管理；市场生产私钥不进入仓库。

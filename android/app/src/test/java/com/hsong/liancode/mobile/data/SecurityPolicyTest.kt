@@ -63,6 +63,21 @@ class SecurityPolicyTest {
     }
 
     @Test
+    fun `解析远程组网备用地址`() {
+        val raw = "liancode://pair?v=2&host=192.168.1.10&port=48215&altHost=100.101.102.103&altPort=48215&name=PC&id=p&scheme=https&fp=AAECAwQFBgcICQ"
+        val payload = QrParser.parse(raw)!!
+        assertEquals("100.101.102.103", payload.remoteHost)
+        assertEquals(48215, payload.remotePort)
+    }
+
+    @Test
+    fun `远程备用地址非法时拒绝整条链接`() {
+        assertNull(QrParser.parse(v2Qr().replace("&name=", "&altHost=bad host&altPort=1&name=")))
+        assertNull(QrParser.parse(v2Qr().replace("&name=", "&altHost=100.1.1.1&altPort=0&name=")))
+        assertNull(QrParser.parse(v2Qr().replace("&name=", "&altHost=100.1.1.1&name=")))
+    }
+
+    @Test
     fun `拒绝非配对链接与缺字段`() {
         assertNull(QrParser.parse("https://example.com/pair"))
         assertNull(QrParser.parse("liancode://pair"))

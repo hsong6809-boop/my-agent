@@ -89,12 +89,14 @@ function normalizedPermissions(value) {
 }
 
 class ChainService {
-  constructor({ userData, engine, manager, memoryStore, skills, mcpConfig, toolRegistry, emit, logger = silentLogger, defaultModel, store = null }) {
+  constructor({ userData, engine, manager, memoryStore, skills, experts = null, expertTeams = null, mcpConfig, toolRegistry, emit, logger = silentLogger, defaultModel, store = null }) {
     this.userData = userData;
     this.engine = engine;
     this.manager = manager;
     this.memoryStore = memoryStore;
     this.skills = skills;
+    this.experts = experts;
+    this.expertTeams = expertTeams;
     this.mcpConfig = mcpConfig;
     this.toolRegistry = toolRegistry;
     this.mcpBroker = mcpConfig ? new McpToolBroker({ configStore: mcpConfig, logger }) : null;
@@ -107,7 +109,7 @@ class ChainService {
     this.nodeExecution = new AsyncLocalStorage();
     this.auditedTerminalRuns = new Set();
     this.store = store ?? new ChainStore({ filePath: path.join(userData, "runtime", "chains-v2.json"), logger });
-    this.services = { engine, manager, memoryStore, skills, toolRegistry };
+    this.services = { engine, manager, memoryStore, skills, experts: this.experts, expertTeams: this.expertTeams, toolRegistry };
     this.context = {
       engine,
       manager,
@@ -194,6 +196,18 @@ class ChainService {
   setDefaultModel(model) {
     this.defaultModel = model;
     if (this.architect) this.architect.defaultModel = model;
+  }
+
+  /** 架构师只能引用启用中的专家；这里只给 id/名称/描述，避免把完整提示词灌进规划上下文。 */
+  expertCatalog() {
+    try {
+      return [
+        ...(this.experts?.summaries?.() ?? []),
+        ...(this.expertTeams?.summaries?.() ?? []),
+      ].filter((item) => item.enabled !== false);
+    } catch {
+      return [];
+    }
   }
 
   async ensureDefaultModel() {
@@ -517,6 +531,7 @@ class ChainService {
         requirement,
         currentDefinition: savedDraft.definition,
         source,
+        experts: this.expertCatalog(),
         projectId: asset.projectId,
         model: input.model ?? await this.ensureDefaultModel(),
         signal: input.signal,
@@ -641,6 +656,7 @@ class ChainService {
         requirement: message.trim(),
         currentDefinition: draft.definition,
         source: draft.source,
+        experts: this.expertCatalog(),
         sessionId: draft.conversationId ?? undefined,
         history: (draft.messages ?? []).slice(0, -1),
         projectId: options.projectId ?? draft.projectId ?? this.currentProjectId,

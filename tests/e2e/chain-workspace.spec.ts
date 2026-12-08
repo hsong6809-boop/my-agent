@@ -327,16 +327,16 @@ test("链路库、能力卡、运行时间线和三阶段设计工作台可实�
   await page.getByRole("button", { name: /继续设计/ }).first().click();
   await expect(page.getByLabel("链路设计工作台")).toBeVisible();
   await page.screenshot({ path: ".playwright-mcp/chain-design.png", fullPage: true });
-  await expect(page.getByRole("button", { name: "设计", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "测试", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "固定", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^\d+\s*设计$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^\d+\s*测试$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^\d+\s*固定$/ })).toBeVisible();
+  await page.getByRole("button", { name: /^\d+\s*测试$/ }).click();
   await expect(page.getByRole("heading", { name: "测试与验收" })).toBeVisible();
   await page.getByRole("button", { name: "配置测试输入" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: "开始真实测试" }).click();
   await expect(page.getByRole("heading", { name: "通过固定门槛" }).first()).toBeVisible();
-  await page.getByRole("button", { name: "固定", exact: true }).click();
+  await page.getByRole("button", { name: /^\d+\s*固定$/ }).click();
   await expect(page.getByRole("heading", { name: "固定检查清单" })).toBeVisible();
   await page.getByRole("checkbox", { name: /我已查看以上权限与脚本风险/ }).check();
   await page.getByRole("button", { name: "固定为链路" }).click();
@@ -455,7 +455,7 @@ test("失败报告可以直接交给架构师修复并完整回归", async ({ pa
   await page.goto("/");
   await page.getByRole("button", { name: "链路", exact: true }).click();
   await page.getByRole("button", { name: /继续设计/ }).first().click();
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: /^\d+\s*测试$/ }).click();
   await expect(page.getByRole("heading", { name: "尚未通过固定门槛" })).toBeVisible();
 
   await page.getByRole("button", { name: /让架构师修复并完整回归/ }).click();

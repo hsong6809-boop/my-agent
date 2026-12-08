@@ -247,7 +247,9 @@ describe("AppServices production runtime assembly", () => {
     expect(pairing.qr).toContain("scheme=https");
     expect(pairing.qr).toContain(`fp=${encodeURIComponent(instance.remoteGateway.certificateSha256)}`);
     const pairingRecord = [...instance.mobileHub.pairings.values()][0];
-    expect(pairingRecord.scope).toMatchObject({ projectIds: [first.id], actions: ["read"], capabilities: expect.arrayContaining(["tasks.read"]) });
+    // 配对 scope 始终带上审批动作；allowApprovals=false 时由 RemoteGateway.pairDevice 下发前剥离。
+    expect(pairingRecord.scope).toMatchObject({ projectIds: [first.id], capabilities: expect.arrayContaining(["tasks.read"]) });
+    expect(pairingRecord.scope.actions).toEqual(expect.arrayContaining(["read", "approve", "reject"]));
     expect(pairingRecord.scope.capabilities).not.toContain("sessions.write");
     const writablePairing = await instance.startMobilePairing({ allowWrites: true });
     expect(writablePairing.accessMode).toBe("read-write");

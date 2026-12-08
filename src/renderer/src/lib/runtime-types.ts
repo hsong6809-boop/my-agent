@@ -347,6 +347,10 @@ export interface RemoteAccessSettings {
   enabled: boolean;
   host: "127.0.0.1" | "0.0.0.0";
   port: number;
+  /** 远程/组网地址（Tailscale、ZeroTier 等）；为空表示只在内网使用 */
+  remoteHost?: string;
+  /** 本机检测到的组网网卡地址，用于设置页一键填入 */
+  detectedRemoteHosts?: string[];
   allowApprovals: boolean;
   token?: string;
   approvalToken?: string;

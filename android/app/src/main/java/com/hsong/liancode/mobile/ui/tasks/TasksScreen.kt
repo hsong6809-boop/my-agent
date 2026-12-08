@@ -20,10 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +48,7 @@ import com.hsong.liancode.mobile.domain.PlanStep
 import com.hsong.liancode.mobile.domain.TaskRecord
 import com.hsong.liancode.mobile.ui.AppViewModel
 import com.hsong.liancode.mobile.ui.components.EmptyState
+import com.hsong.liancode.mobile.ui.components.ScreenHeader
 import com.hsong.liancode.mobile.ui.components.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,21 +77,56 @@ private fun statusInfo(status: String): Pair<String, androidx.compose.ui.graphic
 fun TasksScreen(modifier: Modifier = Modifier) {
     val vm: AppViewModel = viewModel()
     val tasks by vm.tasks.collectAsState()
+    val canApprove by vm.canApprove.collectAsState()
+    val decidingTask by vm.decidingTask.collectAsState()
+    val waitingCount = tasks.count { it.status == "waiting_permission" }
 
     Column(modifier.fillMaxSize()) {
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("任务", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { vm.refreshTasks() }) {
-                Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            ScreenHeader(
+                title = "任务",
+                subtitle = if (waitingCount > 0) "$waitingCount 个任务等待你的审批" else "实时同步电脑端的自主任务",
+                actions = {
+                    IconButton(onClick = { vm.refreshTasks() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+            )
+            if (waitingCount > 0) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.PendingActions,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            if (canApprove) "有任务在等你批准，点下方按钮处理。" else "有任务等待审批，请在电脑端处理。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
             }
+            Spacer(Modifier.height(4.dp))
         }
         if (tasks.isEmpty()) {
             EmptyState(
                 title = "还没有任务",
-                hint = "在电脑端创建自主任务后,这里实时展示进度,等待审批时可直接在手机上决定。",
+                hint = "在电脑端创建自主任务后，这里会实时展示进度；等待审批时可直接在手机上决定。",
+                icon = Icons.Filled.Bolt,
+                action = {
+                    TextButton(onClick = { vm.refreshTasks() }) { Text("刷新") }
+                },
             )
         } else {
             LazyColumn(
@@ -97,7 +135,12 @@ fun TasksScreen(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(tasks, key = { it.id }) { task ->
-                    TaskCard(task, onDecide = { approve -> vm.decideTask(task.id, approve) })
+                    TaskCard(
+                        task = task,
+                        canApprove = canApprove,
+                        deciding = decidingTask == task.id,
+                        onDecide = { approve -> vm.decideTask(task.id, approve) },
+                    )
                 }
                 item { Spacer(Modifier.height(88.dp)) }
             }
@@ -106,8 +149,12 @@ fun TasksScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TaskCard(task: TaskRecord, onDecide: (Boolean) -> Unit) {
-    var deciding by remember { mutableStateOf(false) }
+private fun TaskCard(
+    task: TaskRecord,
+    canApprove: Boolean,
+    deciding: Boolean,
+    onDecide: (Boolean) -> Unit,
+) {
     var showPlan by remember { mutableStateOf(false) }
     val waiting = task.status == "waiting_permission"
     val (statusText, statusColor) = statusInfo(task.status)
@@ -176,15 +223,32 @@ private fun TaskCard(task: TaskRecord, onDecide: (Boolean) -> Unit) {
             task.error?.let { message ->
                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            if (waiting && !deciding) {
+            if (waiting && !canApprove) {
+                Text(
+                    "电脑端未开启远程审批，无法在此批准/拒绝。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (waiting && deciding) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                    Text(
+                        "正在提交审批…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (waiting && canApprove && !deciding) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.primary,
-                        onClick = {
-                            deciding = true
-                            onDecide(true)
-                        },
+                        onClick = { onDecide(true) },
                     ) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
@@ -194,10 +258,7 @@ private fun TaskCard(task: TaskRecord, onDecide: (Boolean) -> Unit) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.errorContainer,
-                        onClick = {
-                            deciding = true
-                            onDecide(false)
-                        },
+                        onClick = { onDecide(false) },
                     ) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))

@@ -27,9 +27,14 @@ class EventStreamClient(
     private val api: DesktopApi,
     private val onPayload: (JsonObject) -> Unit,
     private val onConnectionChange: (Boolean) -> Unit,
+    /** 设备凭据被撤销/失效（401/403）：停止重连，由上层提示重新配对 */
+    private val onAuthFailure: (Int) -> Unit = {},
+    /** 连续失败达到阈值（可能换了网络/走错地址）：交给上层探测备用地址 */
+    private val onRepeatedFailure: () -> Unit = {},
 ) {
     private val running = AtomicBoolean(false)
     private val lastSeq = AtomicLong(0)
+    private val consecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
     private var source: EventSource? = null
     private var job: Job? = null
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -79,6 +84,7 @@ class EventStreamClient(
         val listener = object : EventSourceListener() {
             override fun onOpen(eventSource: EventSource, response: Response) {
                 opened = true
+                consecutiveFailures.set(0)
                 onConnectionChange(true)
             }
 
@@ -90,6 +96,15 @@ class EventStreamClient(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                val status = response?.code
+                // 401/403 是设备凭据问题，继续重连只会无限刷失败；直接终止并交给上层提示重新配对。
+                if (status == 401 || status == 403) {
+                    running.set(false)
+                    onAuthFailure(status)
+                } else if (!opened && consecutiveFailures.incrementAndGet() == 3) {
+                    // 连续 3 次连不上：大概率是网络换了、当前地址不再可达
+                    onRepeatedFailure()
+                }
                 finish(opened)
             }
 

@@ -23,6 +23,9 @@ data class PairedDesktop(
     val certificateSha256: String? = null,
     /** 传输协议；v2 起仅支持 https */
     val scheme: String = "https",
+    /** 远程/组网地址（Tailscale、ZeroTier 等）；在家走 host，在外走这里 */
+    val remoteHost: String? = null,
+    val remotePort: Int? = null,
 )
 
 /**

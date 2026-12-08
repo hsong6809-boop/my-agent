@@ -139,6 +139,8 @@ class Sidecar {
     this.onLifecycle = onLifecycle;
     this.port = 0;
     this.child = null;
+    /** 当前 child 的 exit promise，stop 时等旧进程真正退出再让新进程启动 */
+    this.childExit = null;
     this.childGeneration = 0;
     this.generation = 0;
     this.state = "stopped";
@@ -273,6 +275,7 @@ class Sidecar {
     );
     this.child = child;
     this.childGeneration = generation;
+    this.childExit = new Promise((resolve) => child.once("exit", resolve));
     /** @type {Error | null} */
     let spawnError = null;
     let exited = false;
@@ -407,14 +410,17 @@ class Sidecar {
 
   #killCurrentChild() {
     const child = this.child;
-    if (!child) return;
+    if (!child) return null;
+    const exit = this.childExit;
     this.child = null;
+    this.childExit = null;
     try {
       if (this.killImpl) this.killImpl(child);
       else if (process.platform === "win32") {
         execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {});
       } else child.kill("SIGKILL");
     } catch {}
+    return exit;
   }
 
   /** @param {Buffer | string} chunk */
@@ -623,10 +629,15 @@ class Sidecar {
     this.restartPromise = null;
     this.resolveRestart = null;
     this.rejectRestart = null;
-    this.#killCurrentChild();
+    const exit = this.#killCurrentChild();
     const pending = this.startPromise;
     this.stopPromise = (async () => {
       if (pending) await pending.catch(() => {});
+      if (exit) {
+        // Windows 上 taskkill 是异步的；旧 opencode 进程没退干净就拉起新进程，
+        // 会因为锁/端口/配置目录竞争导致 /provider 探测失败。
+        await Promise.race([exit, sleep(3000)]);
+      }
       this.state = "stopped";
       this.stopping = false;
       this.#updateHealth();

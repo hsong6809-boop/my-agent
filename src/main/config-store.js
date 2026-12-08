@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { normalizeRemoteHost } = require("./mobile/remote-host");
 const {
   CONFIG_VERSION,
   DEFAULT_OPENCODE_CLI,
@@ -100,11 +101,16 @@ function createDefaultConfig() {
       // 技能市场默认开启；官方源（URL + 公钥）仍需配置后才可用
       market: { enabled: true, sources: [] },
     },
+    experts: {
+      // 专家市场默认关闭；官方源（URL + 公钥）需带外配置后才可用
+      market: { enabled: false, sources: [] },
+    },
     updates: {
       source: "stable",
     },
     remoteAccess: {
       enabled: false,
+      remoteHost: "",
       allowedOrigins: [],
     },
   };
@@ -220,6 +226,9 @@ function validateConfig(config) {
   }
   if (typeof config.remoteAccess.enabled !== "boolean" || !Array.isArray(config.remoteAccess.allowedOrigins)) {
     throw new AppError("INVALID_CONFIG", "remoteAccess 配置非法");
+  }
+  if (normalizeRemoteHost(config.remoteAccess.remoteHost) === null) {
+    throw new AppError("INVALID_CONFIG", "remoteAccess.remoteHost 不是合法的 IP 或域名");
   }
   for (const origin of config.remoteAccess.allowedOrigins) assertString(origin, "remoteAccess.allowedOrigins", { min: 1, max: 2048 });
   return config;

@@ -27,6 +27,11 @@ const { EmbeddingService } = require("./memory/client");
 const { McpConfigStore, OpencodeInlineConfig } = require("./tools/mcp-config");
 const { SkillsStore } = require("./tools/skills-store");
 const { SkillMarket } = require("./tools/skill-market");
+const { ExpertStore, ExpertService, ExpertMarket } = require("./experts");
+const { ExpertTeamStore } = require("./experts/team-store");
+const { ExpertTeamService } = require("./experts/team-service");
+const { SessionAgentStore } = require("./experts/session-store");
+const { ExpertUsageStore } = require("./experts/usage-store");
 const { PluginStore } = require("./tools/plugin-store");
 const { McpHttpServer } = require("./tools/mcp-server");
 const { ToolRegistry } = require("./tools/registry");
@@ -34,8 +39,10 @@ const { HttpConnector } = require("./tools/http-connector");
 const { RemoteGateway } = require("./remote-gateway");
 const { MobileHub } = require("./mobile/mobile-hub");
 const { createMobileExtension } = require("./mobile/mobile-routes");
-const { MdnsAdvertiser, lanAddresses, primaryLanAddress } = require("./mobile/mdns-advertiser");
+const { MdnsAdvertiser, lanAddresses, primaryLanAddress, overlayAddresses } = require("./mobile/mdns-advertiser");
 const { ensureMobileCertificate } = require("./mobile/tls-certificate");
+const { buildMobilePairingScope } = require("./mobile/pairing-scope");
+const { normalizeRemoteHost } = require("./mobile/remote-host");
 const { UpdateService } = require("./update-service");
 const { DataGovernanceService } = require("./data-governance");
 const { ConfigStore } = require("./config-store");
@@ -52,6 +59,24 @@ const { MAX_SYSTEM_CHARS, buildInjection, extractTextParts, mergeSystem } = requ
 const projectAgents = require("./project-agents");
 
 const LOCAL_ACTOR = Object.freeze({ ownerId: "local", tenantId: "local" });
+
+/** 从 /mcp 状态里尽量提取工具名，供专家级 MCP 工具过滤使用。 */
+function mcpToolsFromState(state) {
+  const tools = [];
+  if (!state || typeof state !== "object") return tools;
+  for (const [server, info] of Object.entries(state)) {
+    const list = info?.tools;
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        const name = typeof item === "string" ? item : (item?.name ?? item?.id);
+        if (typeof name === "string" && name) tools.push({ name, server });
+      }
+    } else if (list && typeof list === "object") {
+      for (const name of Object.keys(list)) tools.push({ name, server });
+    }
+  }
+  return tools;
+}
 
 function toUiUsage(value) {
   if (!value) return undefined;
@@ -370,6 +395,51 @@ class AppServices {
       onReconnect: () => this.restartActiveSidecar(),
     });
     this.skills = new SkillsStore({ root: path.join(userData, "tools", "skills"), logger: this.logger });
+    // 专家系统：角色包 = 人设 + 领域知识 + 技能 + 工具白名单 + 模型 + 交付规范。
+    // 启用的专家会注册成 opencode primary agent（expert-<id>），供会话和链路引用。
+    this.experts = new ExpertStore({ root: path.join(userData, "experts"), logger: this.logger });
+    this.expertService = new ExpertService({
+      store: this.experts,
+      skills: this.skills,
+      prompts: () => this.loadPromptBundle(),
+      mcpServers: () => this.mcpConfig.list().map((server) => server.name),
+      logger: this.logger,
+    });
+    this.expertTeamStore = new ExpertTeamStore({
+      filePath: path.join(userData, "experts", "teams.json"),
+      logger: this.logger,
+    });
+    this.expertTeams = new ExpertTeamService({
+      store: this.expertTeamStore,
+      experts: this.expertService,
+      logger: this.logger,
+    });
+    this.sessionAgents = new SessionAgentStore({
+      filePath: path.join(userData, "runtime", "session-experts.json"),
+      logger: this.logger,
+    });
+    this.expertUsage = new ExpertUsageStore({
+      filePath: path.join(userData, "runtime", "expert-usage.json"),
+      logger: this.logger,
+    });
+    /** MCP 工具索引缓存：每条消息都查 /mcp 太贵，15 秒内复用。 */
+    this._mcpToolsCache = { at: 0, tools: [] };
+    try {
+      this.expertMarket = this.buildExpertMarket();
+    } catch (error) {
+      // 市场配置坏了只降级，不阻断整个应用启动。
+      this.logger.warn("expert market config invalid", {
+        event: "experts.market_config_invalid",
+        error: error?.message ?? String(error),
+      });
+      this.expertMarket = new ExpertMarket({
+        root: path.join(userData, "experts"),
+        store: this.experts,
+        enabled: false,
+        sources: [],
+        logger: this.logger,
+      });
+    }
     // 1.2 技能市场试点：单一官方源 + Ed25519 目录签名，默认关闭（skills.market.enabled）。
     // 官方源 URL/公钥经配置带外注入；提交后刷新 sidecar 重新注入技能。
     this.skillMarket = this.buildSkillMarket();
@@ -381,6 +451,8 @@ class AppServices {
       manager: this.manager,
       memoryStore: this.memoryStore,
       skills: this.skills,
+      experts: this.expertService,
+      expertTeams: this.expertTeams,
       mcpConfig: this.mcpConfig,
       toolRegistry: null,
       emit: (type, properties) => this.emit(type, properties),
@@ -780,6 +852,8 @@ class AppServices {
       agents: {
         [READ_ONLY_AGENT_NAME]: READ_ONLY_AGENT_CONFIG,
         [LIAN_AGENT_NAME]: prompts.agentConfig,
+        ...(this.expertService?.agentDefinitions() ?? {}),
+        ...(this.expertTeams?.agentDefinitions() ?? {}),
       },
       permission: this.config.engine?.permission,
       compaction: this.config.engine?.compaction ?? { auto: true, prune: true },
@@ -849,22 +923,57 @@ class AppServices {
   }
 
   /**
-   * 给一条发往引擎的消息补上自动上下文（画像 + 记忆）。
+   * 给一条发往引擎的消息补上自动上下文（画像 + 记忆）、专家知识摘录和工具白名单。
    * @param {*} body
-   * @param {{ projectId?: string }} [options]
+   * @param {{ projectId?: string, sessionId?: string }} [options]
    */
-  async enrichMessage(body, { projectId } = {}) {
+  async enrichMessage(body, { projectId, sessionId } = {}) {
     if (!body || typeof body !== "object" || Array.isArray(body)) return body;
     const text = extractTextParts(body.parts);
     if (!text) return body;
     const base = typeof body.system === "string" ? body.system : "";
     // 注入额度按现有 system 的剩余空间算，保证合并后仍满足引擎侧 system ≤ 10000
     const maxChars = Math.max(0, MAX_SYSTEM_CHARS - base.length - (base ? 2 : 0));
-    if (maxChars <= 0) return body;
-    const injection = await this.buildAutoContext(text, { projectId, maxChars });
-    if (!injection) return body;
-    const system = mergeSystem(body.system, injection);
-    return system ? { ...body, system } : body;
+    const injection = maxChars > 0 ? await this.buildAutoContext(text, { projectId, maxChars }) : "";
+    let system = injection ? mergeSystem(body.system, injection) : body.system;
+
+    const agentName = typeof body.agent === "string" ? body.agent : null;
+    const teamInfo = agentName ? this.expertTeams?.resolveAgent(agentName) : null;
+    const expert = teamInfo?.leader ?? (agentName ? this.expertService.expertForAgent(agentName) : null);
+    let next = body;
+    if (expert) {
+      // 工具白名单、技能收紧和 MCP 过滤在每条消息上强制生效，专家无法通过切回默认 Agent 绕过。
+      const mcpTools = await this.mcpToolIndex();
+      const overrides = this.expertService.toolOverrides(expert, { mcpTools });
+      next = { ...next, tools: { ...(next.tools && typeof next.tools === "object" ? next.tools : {}), ...overrides } };
+      const remaining = Math.max(0, MAX_SYSTEM_CHARS - (system?.length ?? 0) - 2);
+      if (remaining > 0) {
+        const excerpt = this.expertService.knowledgeForExpert(expert, text, { maxChars: Math.min(6000, remaining) });
+        if (excerpt) system = mergeSystem(system, excerpt);
+      }
+      if (sessionId) {
+        this.expertUsage?.record(agentName, sessionId);
+        this.sessionAgents?.set(sessionId, agentName);
+      }
+    } else if (sessionId && agentName === LIAN_AGENT_NAME) {
+      // 用户明确切回默认 Agent 时解除会话绑定。
+      this.sessionAgents?.set(sessionId, null);
+    }
+    return system ? { ...next, system } : next;
+  }
+
+  async mcpToolIndex() {
+    const now = Date.now();
+    if (now - this._mcpToolsCache.at < 15_000) return this._mcpToolsCache.tools;
+    try {
+      const live = await this.manager.request("GET", "/mcp");
+      const tools = live?.ok ? mcpToolsFromState(live.data) : [];
+      this._mcpToolsCache = { at: now, tools };
+      return tools;
+    } catch {
+      this._mcpToolsCache = { at: now, tools: [] };
+      return [];
+    }
   }
 
   getProfile() {
@@ -1311,6 +1420,173 @@ class AppServices {
       parts: [{ type: "text", text: `${content}\n\nArguments: ${args}` }],
     });
     return { ok: result.ok, sessionId };
+  }
+
+  // ---- 专家系统 ----
+
+  listExperts() {
+    return this.expertService.list();
+  }
+
+  getExpert(id) {
+    return this.expertService.get(id);
+  }
+
+  previewExpert(id) {
+    return this.expertService.preview(id);
+  }
+
+  async saveExpert(input) {
+    const saved = this.expertService.save(input);
+    await this.restartActiveSidecar();
+    return saved;
+  }
+
+  async deleteExpert(id) {
+    const removed = this.expertService.delete(id);
+    await this.restartActiveSidecar();
+    return removed;
+  }
+
+  async setExpertEnabled(id, enabled) {
+    const saved = this.expertService.setEnabled(id, enabled);
+    await this.restartActiveSidecar();
+    return saved;
+  }
+
+  async importExpert(json) {
+    const imported = this.expertService.import(json);
+    await this.restartActiveSidecar();
+    return imported;
+  }
+
+  exportExpert(id) {
+    return this.expertService.export(id);
+  }
+
+  listExpertVersions(id) {
+    return this.expertService.versions(id);
+  }
+
+  async rollbackExpert(id, version) {
+    const saved = this.expertService.rollback(id, version);
+    await this.restartActiveSidecar();
+    return saved;
+  }
+
+  // ---- 专家市场（官方源签名目录；experts.market.enabled 默认关闭） ----
+
+  buildExpertMarket() {
+    return new ExpertMarket({
+      root: path.join(this.userData, "experts"),
+      store: this.experts,
+      enabled: this.config.experts?.market?.enabled === true,
+      sources: Array.isArray(this.config.experts?.market?.sources) ? this.config.experts.market.sources : [],
+      refreshEngine: async () => {
+        await this.restartActiveSidecar();
+      },
+      logger: this.logger,
+    });
+  }
+
+  applyExpertMarketConfig() {
+    this.expertMarket = this.buildExpertMarket();
+  }
+
+  expertMarketSources() {
+    return { enabled: this.expertMarket.enabled === true, sources: this.expertMarket.listSources() };
+  }
+
+  expertMarketCatalog(sourceId) {
+    return this.expertMarket.catalog(sourceId);
+  }
+
+  expertMarketInstall(input) {
+    return this.expertMarket.install(input);
+  }
+
+  expertMarketUpdate(input) {
+    return this.expertMarket.update(input);
+  }
+
+  expertMarketOperation(operationId) {
+    return this.expertMarket.operation(operationId);
+  }
+
+  expertMarketRollback(input) {
+    return this.expertMarket.rollback(input);
+  }
+
+  expertMarketUninstall(input) {
+    return this.expertMarket.uninstall(input);
+  }
+
+  // ---- 会话专家绑定 ----
+
+  getSessionAgent(sessionId) {
+    return this.sessionAgents?.get(sessionId) ?? null;
+  }
+
+  listSessionAgents() {
+    return this.sessionAgents?.stats()?.byAgent ?? {};
+  }
+
+  bindSessionAgent(sessionId, agentName) {
+    return this.sessionAgents?.set(sessionId, agentName) ?? null;
+  }
+
+  // ---- 专家团队 ----
+
+  listExpertTeams() {
+    return this.expertTeams.list();
+  }
+
+  getExpertTeam(id) {
+    return this.expertTeams.get(id);
+  }
+
+  async saveExpertTeam(input) {
+    const saved = this.expertTeams.save(input);
+    await this.restartActiveSidecar();
+    return saved;
+  }
+
+  async deleteExpertTeam(id) {
+    const removed = this.expertTeams.delete(id);
+    await this.restartActiveSidecar();
+    return removed;
+  }
+
+  async setExpertTeamEnabled(id, enabled) {
+    const saved = this.expertTeams.setEnabled(id, enabled);
+    await this.restartActiveSidecar();
+    return saved;
+  }
+
+  // ---- 专家使用统计 ----
+
+  expertUsageStats() {
+    const stats = this.expertUsage?.list() ?? {};
+    // metrics 已按 session 累计 usage；按当前会话绑定汇总到专家/团队维度。
+    const bindings = this.sessionAgents?.stats()?.byAgent ?? {};
+    const totals = {};
+    for (const [sessionId, agentName] of Object.entries(bindings)) {
+      if (typeof agentName !== "string" || !agentName.startsWith("expert-")) continue;
+      const usage = this.manager.metrics?.usageFor?.("task", sessionId);
+      if (!usage) continue;
+      const item = totals[agentName] ?? { tokens: 0, cost: 0 };
+      item.tokens += Number(usage.tokens) || 0;
+      item.cost += Number(usage.cost) || 0;
+      totals[agentName] = item;
+    }
+    for (const [agentName, item] of Object.entries(totals)) {
+      stats[agentName] = {
+        ...(stats[agentName] ?? { runs: 0, sessions: 0, lastUsedAt: null }),
+        tokens: item.tokens,
+        cost: Math.round(item.cost * 1e6) / 1e6,
+      };
+    }
+    return stats;
   }
 
   // ---- 技能市场（官方源试点；skills.market.enabled 默认关闭） ----
@@ -1760,6 +2036,8 @@ class AppServices {
         enabled: remote.enabled === true,
         host: remote.host === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1",
         port: remote.port ?? 0,
+        remoteHost: typeof remote.remoteHost === "string" ? remote.remoteHost : "",
+        detectedRemoteHosts: overlayAddresses(),
         allowApprovals: remote.allowApprovals === true,
         tokenConfigured: typeof remote.token === "string" && remote.token.length >= 32,
         approvalTokenConfigured: typeof remote.approvalToken === "string" && remote.approvalToken.length >= 32,
@@ -1772,14 +2050,15 @@ class AppServices {
 
   /** @param {Record<string, *>} [patch] */
   async saveSettings(patch = {}, { applyRemote = true, allowCredentials = false } = {}) {
-    const allowed = ["updateUrl", "updates", "dataRetention", "logRetentionDays", "taskRetentionDays", "memoryRetentionDays", "tools", "remoteAccess", "skills"];
+    const allowed = ["updateUrl", "updates", "dataRetention", "logRetentionDays", "taskRetentionDays", "memoryRetentionDays", "tools", "remoteAccess", "skills", "experts"];
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new AppError("INVALID_CONFIG", "设置必须是对象", { status: 400 });
     const unknown = Object.keys(patch).filter((key) => !allowed.includes(key));
     if (unknown.length) throw new AppError("INVALID_CONFIG", `设置包含未允许字段: ${unknown.join(", ")}`, { status: 400 });
     if (patch.updates && Object.keys(patch.updates).some((key) => key !== "url")) throw new AppError("INVALID_CONFIG", "updates 只允许修改 url", { status: 400 });
     if (patch.tools && Object.keys(patch.tools).some((key) => key !== "nativeAutoApprove" && key !== "httpAllowedDomains")) throw new AppError("INVALID_CONFIG", "tools 包含未允许字段", { status: 400 });
-    if (patch.remoteAccess && Object.keys(patch.remoteAccess).some((key) => !["enabled", "host", "port", "allowApprovals", ...(allowCredentials ? ["token", "approvalToken"] : [])].includes(key))) throw new AppError("INVALID_CONFIG", "remoteAccess 凭证只能通过远程访问配置流程管理", { status: 400 });
+    if (patch.remoteAccess && Object.keys(patch.remoteAccess).some((key) => !["enabled", "host", "port", "remoteHost", "allowApprovals", ...(allowCredentials ? ["token", "approvalToken"] : [])].includes(key))) throw new AppError("INVALID_CONFIG", "remoteAccess 凭证只能通过远程访问配置流程管理", { status: 400 });
     if (patch.skills && (Object.keys(patch.skills).length !== 1 || !patch.skills.market || Object.keys(patch.skills.market).some((key) => key !== "enabled"))) throw new AppError("INVALID_CONFIG", "技能市场信任根只能通过带外配置管理", { status: 400 });
+    if (patch.experts && (Object.keys(patch.experts).length !== 1 || !patch.experts.market || Object.keys(patch.experts.market).some((key) => key !== "enabled"))) throw new AppError("INVALID_CONFIG", "专家市场信任根只能通过带外配置管理", { status: 400 });
     const currentRemote = this.config.remoteAccess ?? {};
     const next = { ...patch };
     if (patch.remoteAccess) {
@@ -1812,6 +2091,7 @@ class AppServices {
     if (this.manager.budget) this.manager.budget.config = saved.budget;
     this.updateService.config = { updateUrl: saved.updates?.url };
     if (patch.skills?.market !== undefined) this.applySkillMarketConfig();
+    if (patch.experts?.market !== undefined) this.applyExpertMarketConfig();
     if (patch.remoteAccess && applyRemote) await this.applyRemoteAccess();
     return this.getSettings();
   }
@@ -1823,10 +2103,12 @@ class AppServices {
     const port = Number.isInteger(settings.port) && settings.port >= 0 && settings.port <= 65535 ? settings.port : 0;
     const tokenCreated = typeof current.token !== "string" || current.token.length < 32;
     const token = tokenCreated ? crypto.randomBytes(32).toString("base64url") : current.token;
+    const remoteHost = normalizeRemoteHost(settings.remoteHost);
+    if (remoteHost === null) throw new AppError("INVALID_CONFIG", "远程/组网地址不是合法的 IP 或域名", { status: 400 });
     const allowApprovals = settings.allowApprovals === true;
     const approvalTokenCreated = allowApprovals && (typeof current.approvalToken !== "string" || current.approvalToken.length < 32);
     const approvalToken = allowApprovals ? (approvalTokenCreated ? crypto.randomBytes(32).toString("base64url") : current.approvalToken) : undefined;
-    const saved = await this.saveSettings({ remoteAccess: { enabled, host, port, token, allowApprovals, approvalToken } }, { applyRemote: false, allowCredentials: true });
+    const saved = await this.saveSettings({ remoteAccess: { enabled, host, port, remoteHost, token, allowApprovals, approvalToken } }, { applyRemote: false, allowCredentials: true });
     await this.applyRemoteAccess();
     return {
       ...saved.remoteAccess,
@@ -1835,7 +2117,7 @@ class AppServices {
       certificateSha256: this.remoteGateway?.certificateSha256 ?? null,
       token: tokenCreated ? token : undefined,
       approvalToken: approvalTokenCreated ? approvalToken : undefined,
-      ...(host === "0.0.0.0" ? { warning: "监听 0.0.0.0 时局域网内为自签 HTTPS，手机端必须按二维码/发现信息校验证书指纹；任何拿到令牌的人仍能读取任务，请仅在可信网络使用。" } : {}),
+      ...(host === "0.0.0.0" ? { warning: `监听 0.0.0.0 时局域网内为自签 HTTPS，手机端必须按二维码/发现信息校验证书指纹。${remoteHost ? `远程地址 ${remoteHost} 需要手机与电脑处于同一组网（Tailscale / ZeroTier 等）内才可达，不要为此做公网端口映射。` : "要在外网使用，请在「远程 / 组网地址」填 Tailscale/ZeroTier 的 IP 或域名。"}` } : {}),
     };
   }
 
@@ -1884,13 +2166,17 @@ class AppServices {
     try {
       version = require("electron").app?.getVersion?.() ?? "";
     } catch {}
+    const port = this.remoteGateway?.port ?? this.config.remoteAccess?.port ?? 0;
+    const remoteHost = normalizeRemoteHost(this.config.remoteAccess?.remoteHost) || null;
     return {
       host: primaryLanAddress(),
-      port: this.remoteGateway?.port ?? this.config.remoteAccess?.port ?? 0,
+      port,
       name: os.hostname(),
       version,
       scheme: this.remoteGateway?.scheme ?? "http",
       certificateSha256: this.remoteGateway?.certificateSha256 ?? null,
+      remoteHost,
+      remotePort: remoteHost ? port : null,
     };
   }
 
@@ -1905,28 +2191,18 @@ class AppServices {
       throw new AppError("REMOTE_LOCAL_ONLY", "当前仅监听本机，请先把监听地址切换为“局域网”", { status: 409 });
     }
     this.ensureMobileServices();
+    const endpoint = this.mobileEndpoint();
     this.mobileMdns.start({
       port: this.remoteGateway.port,
       scheme: this.remoteGateway.scheme,
       fingerprint: this.remoteGateway.certificateSha256,
+      remoteHost: endpoint.remoteHost,
+      remotePort: endpoint.remotePort,
     });
-    const endpoint = this.mobileEndpoint();
     const projectId = this.manager.activeProject?.id;
     if (!projectId) throw new AppError("PROJECT_NOT_FOUND", "当前没有可授权的项目", { status: 404 });
-    const pairing = this.mobileHub.startPairing(endpoint, {
-      projectIds: [projectId],
-      actions: allowWrites ? ["read", "write"] : ["read"],
-      capabilities: [
-        "mobile.info",
-        "projects.read",
-        "sessions.read",
-        ...(allowWrites ? ["sessions.write"] : []),
-        "models.read",
-        "agents.read",
-        "tasks.read",
-        "events.read",
-      ],
-    });
+    const pairing = this.mobileHub.startPairing(endpoint, buildMobilePairingScope(projectId, { allowWrites }));
+    const approvals = this.config.remoteAccess?.allowApprovals === true;
     return {
       ...pairing,
       host: endpoint.host,
@@ -1934,8 +2210,10 @@ class AppServices {
       name: endpoint.name,
       scheme: endpoint.scheme,
       certificateSha256: endpoint.certificateSha256,
+      remoteHost: endpoint.remoteHost,
+      remotePort: endpoint.remotePort,
       accessMode: allowWrites ? "read-write" : "read-only",
-      warning: `新设备默认只读，授权项目：${this.manager.activeProject.name}。${allowWrites ? "已授予该项目会话写入权限。" : "需要写入时请单独开启该项目写入权限并重新配对。"} 局域网内已启用自签 HTTPS；手机端必须校验证书指纹（SPKI SHA-256）。`,
+      warning: `新设备默认只读，授权项目：${this.manager.activeProject.name}。${allowWrites ? "已授予该项目会话写入权限。" : "需要写入时请单独开启该项目写入权限并重新配对。"} ${approvals ? "已开启远程审批，手机端可处理权限申请与任务决策。" : "远程审批未开启，手机端只能查看执行过程。"} ${endpoint.remoteHost ? `二维码包含远程地址 ${endpoint.remoteHost}；手机在外网需与电脑处于同一组网内。` : "要在外网连接，请先在设置中填写「远程 / 组网地址」并重新生成配对码。"} 手机端必须校验证书指纹（SPKI SHA-256）。`,
     };
   }
 
@@ -1966,10 +2244,15 @@ class AppServices {
       this.remoteGateway = null;
     }
     const lanReachable = settings.host === "0.0.0.0";
+    // 远程/组网地址也要进证书 SAN（手机指纹 pin 不依赖 SAN，但排查与浏览器访问更直观）
+    const remoteHost = normalizeRemoteHost(settings.remoteHost) || null;
     // 局域网暴露必须走自签 HTTPS（SPKI 指纹随二维码/mDNS 下发）；仅本机监听保留 HTTP。
     const tls = lanReachable
       ? (() => {
-        const certificate = ensureMobileCertificate({ userData: this.userData, hosts: lanAddresses() });
+        const certificate = ensureMobileCertificate({
+          userData: this.userData,
+          hosts: [...lanAddresses(), ...(remoteHost ? [remoteHost] : [])],
+        });
         return { key: certificate.key, cert: certificate.cert };
       })()
       : null;
@@ -2020,6 +2303,8 @@ class AppServices {
         port: this.remoteGateway.port,
         scheme: this.remoteGateway.scheme,
         fingerprint: this.remoteGateway.certificateSha256,
+        remoteHost,
+        remotePort: remoteHost ? this.remoteGateway.port : null,
       });
     } else {
       this.mobileMdns.stop();

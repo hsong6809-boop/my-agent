@@ -41,6 +41,18 @@ function isUnknownAgent(error) {
   return /agent not found|unknown agent|agent 不存在/i.test(String(error?.message ?? ""));
 }
 
+/** 链路节点引用专家/团队时，按同一套白名单收紧工具；MCP 工具名在链路上下文里无法枚举，保持默认。 */
+function expertToolOverrides(agentName, services) {
+  if (typeof agentName !== "string" || !agentName.startsWith("expert-")) return undefined;
+  try {
+    const team = services?.expertTeams?.resolveAgent?.(agentName);
+    const expert = team?.leader ?? services?.experts?.expertForAgent?.(agentName);
+    return expert ? services.experts.toolOverrides(expert) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 class AgentExecutor {
   async execute(node, input, context, signal) {
     throwIfAborted(signal);
@@ -60,6 +72,7 @@ class AgentExecutor {
     let fallbackFrom = null;
 
     const runOnce = async (agent) => {
+      const tools = expertToolOverrides(agent, context.services);
       const session = await engine.createSession({
         title: `Chain ${node.name ?? node.id}`,
         model,
@@ -91,6 +104,7 @@ class AgentExecutor {
         model,
         agent,
         skills,
+        ...(tools ? { tools } : {}),
       }, {
         signal,
         projectId,

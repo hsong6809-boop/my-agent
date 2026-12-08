@@ -38,6 +38,15 @@ function SessionRow({
   const openSessionIn = useApp((s) => s.openSessionIn);
   const renameSession = useApp((s) => s.renameSession);
   const deleteSession = useApp((s) => s.deleteSession);
+  const sessionAgents = useApp((s) => s.sessionAgents);
+  const experts = useApp((s) => s.experts);
+  const teams = useApp((s) => s.teams);
+  const boundAgent = sessionAgents[session.id];
+  const agentBadge = boundAgent?.startsWith("expert-team-")
+    ? teams.find((item) => item.id === boundAgent.slice("expert-team-".length))?.name ?? "团队"
+    : boundAgent?.startsWith("expert-")
+      ? experts.find((item) => item.id === boundAgent.slice("expert-".length))?.name ?? "专家"
+      : null;
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(session.title ?? "");
@@ -95,6 +104,11 @@ function SessionRow({
         >
           {session.title || "未命名会话"}
         </span>
+        {agentBadge && (
+          <span className="shrink-0 rounded bg-brand-soft px-1 py-0.5 text-meta text-brand">
+            {agentBadge}
+          </span>
+        )}
         <span className="shrink-0 text-caption text-muted-foreground group-hover:hidden">
           {relativeTime(session.time?.updated)}
         </span>

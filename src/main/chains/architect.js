@@ -418,7 +418,7 @@ class ArchitectService {
   }
 
   async generate(options = {}) {
-    const { requirement, currentDefinition, source, maxNodes = 50, model, signal, projectId, timeoutMs, sessionId } = options;
+    const { requirement, currentDefinition, source, maxNodes = 50, model, signal, projectId, timeoutMs, sessionId, experts = [] } = options;
     const historyText = formatHistory(options.history);
     if (options.history !== undefined && options.history !== null && !Array.isArray(options.history)) {
       throw new AppError("ARCHITECT_HISTORY_INVALID", "history 必须是消息数组", { status: 400 });
@@ -450,7 +450,13 @@ class ArchitectService {
       "普通依赖不能形成环；回边必须使用 kind:\"loop\"，并提供 condition 与 maxIterations。",
       "validate 节点不得再指回 finalize 或更早的生成节点；必须至少有一个入口和一个出口节点。",
       "节点数控制在 3–10 个；确实需要更多时再说明理由。",
-      "config.agent 默认留空；不要发明 research-architect、report-writer 这类 Agent 模板名。",
+      Array.isArray(experts) && experts.length
+        ? [
+          "config.agent 只能填写下列专家 id（expert-xxx），或留空使用默认 Agent；不要发明其他名字。",
+          "## 可用专家",
+          ...experts.map((item) => `- ${item.agentName}：${item.name}${item.description ? ` — ${item.description}` : ""}`),
+        ].join("\n")
+        : "config.agent 默认留空；不要发明 research-architect、report-writer 这类 Agent 模板名。",
       "Retrieval 只检索本地记忆/知识库，不是联网搜索；需要联网或抓网页请使用 tool 节点（如 browser / web）。",
       "Map 的 itemsFrom 使用上游输出的直接字段路径（如 researchQuestions），不要写节点 id 或 result 前缀；子流程内引用当前条目用 {{item.xxx}}。",
       "tests 必须带 id；expected 只写完整的期望输出；不要写 {valid:true}、{error:true} 这类元断言，不确定就省略 expected。",

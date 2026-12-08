@@ -133,6 +133,21 @@ describe("MobileHub 配对码", () => {
     expect(withoutTls.qr).not.toContain("fp=");
   });
 
+  it("配置远程组网地址时二维码携带 altHost/altPort", () => {
+    hub = new MobileHub();
+    const pairing = hub.startPairing({
+      host: "192.168.1.10",
+      port: 12345,
+      name: "DESKTOP",
+      remoteHost: "100.101.102.103",
+      remotePort: 12345,
+    });
+    expect(pairing.qr).toContain("altHost=100.101.102.103");
+    expect(pairing.qr).toContain("altPort=12345");
+    const sameAddress = hub.startPairing({ host: "192.168.1.10", port: 1, name: "n", remoteHost: "192.168.1.10", remotePort: 1 });
+    expect(sameAddress.qr).not.toContain("altHost");
+  });
+
   it("配对成功后配对码作废，签发的设备 token 存盘只留 hash", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mobile-pair-"));
     const storePath = path.join(dir, "devices.json");

@@ -49,6 +49,62 @@ test("链路库在真实 Electron + IPC 下可打开并读取数据", async () =
   }
 });
 
+test("专家库能读取内置专家并带入会话选择器", async () => {
+  const sandbox = createSandbox();
+  const { app, page, mainLogs } = await launchApp(sandbox);
+  try {
+    await waitForReady(page);
+
+    await page.getByRole("button", { name: "专家", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "专家", exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/公文写作专家/).first()).toBeVisible({ timeout: 30_000 });
+
+    await page.getByRole("button", { name: "使用", exact: true }).first().click();
+    await expect(page.getByTitle("选择专家、团队或 Agent 模式")).toHaveValue(/^expert:/, { timeout: 30_000 });
+    await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
+  } catch (error) {
+    throw new Error(`${String(error)}\n\n${await diagnose(sandbox, page)}\n\n主进程日志:\n${mainLogs.join("")}`);
+  } finally {
+    await closeApp(app);
+  }
+});
+
+test("专家团队可创建并带入会话选择器", async () => {
+  const sandbox = createSandbox();
+  const { app, page, mainLogs } = await launchApp(sandbox);
+  try {
+    await waitForReady(page);
+
+    await page.evaluate(async () => {
+      const bridge = (window as unknown as {
+        agent: {
+          saveExpertTeam: (input: Record<string, unknown>) => Promise<unknown>;
+        };
+      }).agent;
+      await bridge.saveExpertTeam({
+        id: "e2e-team",
+        name: "E2E 团队",
+        description: "端到端测试团队",
+        category: "general",
+        leaderExpertId: "code-review",
+        memberExpertIds: ["gov-writing"],
+        instructions: "负责人拆题，成员执行。",
+        enabled: true,
+      });
+    });
+
+    await page.getByRole("button", { name: "专家", exact: true }).click();
+    await page.getByRole("button", { name: /^团队/ }).click();
+    await expect(page.getByText(/E2E 团队/).first()).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "使用", exact: true }).first().click();
+    await expect(page.getByTitle("选择专家、团队或 Agent 模式")).toHaveValue(/^team:/, { timeout: 30_000 });
+  } catch (error) {
+    throw new Error(`${String(error)}\n\n${await diagnose(sandbox, page)}\n\n主进程日志:\n${mainLogs.join("")}`);
+  } finally {
+    await closeApp(app);
+  }
+});
+
 test("引擎请求授权后能在界面批准并回传到 sidecar", async () => {
   const sandbox = createSandbox();
   const { app, page, mainLogs } = await launchApp(sandbox);

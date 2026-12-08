@@ -6,7 +6,7 @@ import { MobilePairDialog } from "@/components/MobilePairDialog";
 interface Settings {
   updateUrl?: string;
   tools?: { nativeAutoApprove?: boolean; httpAllowedDomains?: string[] };
-  remoteAccess?: { enabled: boolean; host: "127.0.0.1" | "0.0.0.0"; port: number; allowApprovals: boolean; tokenConfigured?: boolean; approvalTokenConfigured?: boolean };
+  remoteAccess?: { enabled: boolean; host: "127.0.0.1" | "0.0.0.0"; port: number; remoteHost?: string; detectedRemoteHosts?: string[]; allowApprovals: boolean; tokenConfigured?: boolean; approvalTokenConfigured?: boolean };
   logRetentionDays?: number;
   taskRetentionDays?: number;
   memoryRetentionDays?: number;
@@ -20,7 +20,7 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
   const [confirmDeleteLogs, setConfirmDeleteLogs] = useState(false);
   const [showRemoteToken, setShowRemoteToken] = useState(false);
   const [remoteToken, setRemoteToken] = useState<string | null>(null);
-  const remote = settings.remoteAccess ?? { enabled: false, host: "127.0.0.1" as const, port: 0, allowApprovals: false };
+  const remote = settings.remoteAccess ?? { enabled: false, host: "127.0.0.1" as const, port: 0, remoteHost: "", allowApprovals: false };
 
   useEffect(() => {
     window.agent.getSettings().then((value) => setSettings(value as Settings)).catch((err) => setMessage(String(err)));
@@ -53,6 +53,7 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
         enabled: remote.enabled,
         host: remote.host,
         port: remote.port,
+        remoteHost: remote.remoteHost ?? "",
         allowApprovals: remote.allowApprovals,
       });
       setSettings((previous) => ({
@@ -120,11 +121,23 @@ export function SettingsPage({ onOpenStatus, onOpenCommands }: { onOpenStatus: (
         <section className="rounded-xl border border-border bg-background p-4">
           <h2 className="text-body font-semibold">远程访问</h2>
           <label className="mt-3 flex items-center gap-2 text-body"><input type="checkbox" checked={remote.enabled} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, enabled: e.target.checked } }))} />启用局域网任务查看</label>
+          <label className="mt-3 flex items-start gap-2 text-body"><input type="checkbox" checked={remote.allowApprovals === true} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, allowApprovals: e.target.checked } }))} /><span>允许已配对手机远程审批<span className="block text-caption text-muted-foreground">开启后手机端可批准/拒绝工具权限申请与自主任务决策，关闭时只能查看执行过程。变更后需重新配对已连接的手机。</span></span></label>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="text-caption text-muted-foreground">监听地址<select value={remote.host} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, host: e.target.value as "127.0.0.1" | "0.0.0.0" } }))} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2"><option value="127.0.0.1">仅本机</option><option value="0.0.0.0">局域网</option></select></label>
             <label className="text-caption text-muted-foreground">端口<input type="number" value={remote.port} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, port: Number(e.target.value) } }))} className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2" /></label>
           </div>
-          <p className="mt-2 text-caption text-muted-foreground">公网访问请自行配置 TLS 或 VPN；应用不会自动建立隧道。新手机默认只读并限制到当前项目。</p>
+          <label className="mt-3 block text-caption text-muted-foreground">远程 / 组网地址（可选）
+            <input value={remote.remoteHost ?? ""} onChange={(e) => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, remoteHost: e.target.value } }))} placeholder="例如 100.101.102.103 或 my-pc.tailxxxx.ts.net" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-caption outline-none" />
+          </label>
+          {Boolean(remote.detectedRemoteHosts?.length) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+              <span>检测到组网地址：</span>
+              {(remote.detectedRemoteHosts ?? []).map((host) => (
+                <button key={host} type="button" onClick={() => setSettings((prev) => ({ ...prev, remoteAccess: { ...remote, remoteHost: host } }))} className="rounded border border-border px-2 py-0.5 font-mono hover:bg-accent">{host}</button>
+              ))}
+            </div>
+          )}
+          <p className="mt-2 text-caption text-muted-foreground">在外网使用时，手机和电脑需加入同一 Tailscale / ZeroTier 等组网，并填入电脑在该组网中的地址；二维码会自动附带。不要为此把端口映射到公网。新手机默认只读并限制到当前项目。</p>
           {remote.tokenConfigured && <div className="mt-3 flex items-center gap-2 text-caption text-muted-foreground"><span>访问令牌已加密保存</span><button type="button" disabled={!remoteToken} onClick={() => setShowRemoteToken((value) => !value)} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><Eye className="size-3" />显示本次新生成令牌</button>{showRemoteToken && <button type="button" onClick={() => { setShowRemoteToken(false); setRemoteToken(null); }} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><EyeOff className="size-3" />隐藏</button>}</div>}
           {showRemoteToken && remoteToken && <pre className="mt-2 select-all overflow-auto rounded border border-border bg-muted/40 p-2 text-caption">{remoteToken}</pre>}
           <div className="mt-3 flex flex-wrap items-center gap-2">

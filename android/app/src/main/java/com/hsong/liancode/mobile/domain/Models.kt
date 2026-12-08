@@ -198,6 +198,14 @@ object PartParser {
 @Serializable
 data class OkEnvelope(val ok: Boolean = false)
 
+/** 设备授权范围（/mobile/info 的 scope） */
+@Serializable
+data class DeviceScope(
+    val projectIds: List<String> = emptyList(),
+    val actions: List<String> = emptyList(),
+    val capabilities: List<String> = emptyList(),
+)
+
 /** /mobile/info */
 @Serializable
 data class DesktopInfo(
@@ -208,6 +216,7 @@ data class DesktopInfo(
     val deviceId: String = "",
     val activeProjectId: String? = null,
     val connected: Boolean = false,
+    val scope: DeviceScope? = null,
 )
 
 /** /mobile/projects */

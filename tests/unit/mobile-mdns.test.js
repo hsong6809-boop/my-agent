@@ -1,6 +1,6 @@
 const publishCalls = [];
 
-const { MdnsAdvertiser, SERVICE_TYPE } = require("../../src/main/mobile/mdns-advertiser");
+const { MdnsAdvertiser, isVirtualInterfaceName, SERVICE_TYPE } = require("../../src/main/mobile/mdns-advertiser");
 
 function fakeAdvertiser() {
   return new MdnsAdvertiser({
@@ -34,11 +34,35 @@ describe("MdnsAdvertiser TXT 记录", () => {
     expect(advertiser.active).toBe(false);
   });
 
+  it("配置远程地址时 TXT 携带 altHost/altPort", () => {
+    const advertiser = fakeAdvertiser();
+    advertiser.start({ port: 48217, scheme: "https", fingerprint: "fp", remoteHost: "100.101.102.103", remotePort: 48217 });
+    expect(publishCalls[0].txt).toMatchObject({
+      altHost: "100.101.102.103",
+      altPort: "48217",
+    });
+    advertiser.stop();
+  });
+
   it("无指纹时不携带 fp 字段", () => {
     const advertiser = fakeAdvertiser();
     advertiser.start({ port: 48216 });
     expect(publishCalls[0].txt).toMatchObject({ v: "2", scheme: "http" });
     expect(publishCalls[0].txt.fp).toBeUndefined();
     advertiser.stop();
+  });
+});
+
+describe("首选局域网地址", () => {
+  it("识别常见虚拟网卡", () => {
+    for (const name of ["vEthernet (WSL)", "VMware Network Adapter VMnet8", "VirtualBox Host-Only", "Tailscale", "WireGuard", "TAP-Windows Adapter"]) {
+      expect(isVirtualInterfaceName(name), name).toBe(true);
+    }
+  });
+
+  it("不把物理网卡误判为虚拟网卡", () => {
+    for (const name of ["WLAN", "Ethernet", "以太网", "Wi-Fi", "en0", "eth0"]) {
+      expect(isVirtualInterfaceName(name), name).toBe(false);
+    }
   });
 });

@@ -9,6 +9,9 @@ import type {
   AgentDefinition,
   CommandDefinition,
   EngineEvent,
+  ExpertSummary,
+  ExpertTeamSummary,
+  ExpertUsageMap,
   Message,
   SessionDiffEntry,
   SessionInfo,
@@ -67,6 +70,15 @@ export interface AppState {
   model: ModelChoice | null;
   agents: AgentDefinition[];
   agent: string | null;
+  experts: ExpertSummary[];
+  /** 当前选中的专家 id；null 表示使用默认 Agent（Lian） */
+  expert: string | null;
+  teams: ExpertTeamSummary[];
+  /** 当前选中的专家团队 id */
+  team: string | null;
+  expertUsage: ExpertUsageMap;
+  /** sessionId -> agentName，用于会话列表展示专家/团队标识 */
+  sessionAgents: Record<string, string>;
   commands: CommandDefinition[];
 
   engine: EngineState;
@@ -122,6 +134,12 @@ export interface AppState {
   clearLastRequest(sessionId?: string): void;
   selectModel(key: string): void;
   selectAgent(name: string): void;
+  selectExpert(id: string | null): void;
+  selectTeam(id: string | null): void;
+  refreshExperts(): Promise<void>;
+  refreshTeams(): Promise<void>;
+  refreshExpertUsage(): Promise<void>;
+  refreshSessionAgents(): Promise<void>;
   setTheme(mode: ThemeMode): void;
   send(text: string, attachments?: PendingAttachment[]): Promise<void>;
   runCommand(name: string, args: string): Promise<void>;
@@ -145,6 +163,34 @@ function writePref(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {}
+}
+
+function removePref(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+
+/** 当前会话存在时，把专家/团队/默认 Agent 绑定到会话；发送时也会再兜底绑定一次。 */
+function bindCurrentSession(agentName: string | null) {
+  const sessionId = useApp.getState().sessionId;
+  if (!sessionId || typeof window.agent.bindSessionAgent !== "function") return;
+  useApp.setState((state) => {
+    const sessionAgents = { ...state.sessionAgents };
+    if (agentName) sessionAgents[sessionId] = agentName;
+    else delete sessionAgents[sessionId];
+    return { sessionAgents };
+  });
+  void window.agent.bindSessionAgent(sessionId, agentName).catch(() => {});
+}
+
+function resetAgentSelection() {
+  removePref("lian.expert");
+  removePref("lian.team");
+  const state = useApp.getState();
+  const fallback = state.agents.find((item) => item.name === "lian")?.name ?? state.agents[0]?.name ?? null;
+  useApp.setState({ expert: null, team: null, agent: fallback });
+  bindCurrentSession(null);
 }
 
 const modelKey = (m: ModelChoice) => `${m.providerID}/${m.modelID}`;
@@ -226,6 +272,12 @@ export const useApp = create<AppState>()((set, get) => ({
   model: null,
   agents: [],
   agent: null,
+  experts: [],
+  expert: null,
+  teams: [],
+  team: null,
+  expertUsage: {},
+  sessionAgents: {},
   commands: [],
 
   engine: initialEngineState,
@@ -408,14 +460,51 @@ export const useApp = create<AppState>()((set, get) => ({
 
     const INTERNAL_AGENTS = new Set(["compaction", "summary", "title"]);
     const agentRes = await window.agent.get<AgentDefinition[]>("/agent");
+    let preferredAgent: string | null = null;
     if (agentRes.ok) {
+      // 专家也注册成 primary agent（expert-<id>）；从普通 Agent 下拉里剔除，改由专家选择器入口进入。
       const usable = (agentRes.data ?? []).filter(
-        (a) => a.mode !== "subagent" && !INTERNAL_AGENTS.has(a.name),
+        (a) => a.mode !== "subagent" && !INTERNAL_AGENTS.has(a.name) && !a.name.startsWith("expert-"),
       );
       const preferred = ["lian", "build"]
         .map((name) => usable.find((a) => a.name === name))
         .find(Boolean);
-      set({ agents: usable, agent: preferred?.name ?? usable[0]?.name ?? null });
+      preferredAgent = preferred?.name ?? usable[0]?.name ?? null;
+      set({ agents: usable });
+    }
+    // 专家/团队列表与当前选择；旧 preload 没有这些方法时保持默认 Agent，不影响启动。
+    if (typeof window.agent.listExperts === "function") {
+      try {
+        const [experts, teams, expertUsage, sessionAgents] = await Promise.all([
+          window.agent.listExperts(),
+          typeof window.agent.listExpertTeams === "function" ? window.agent.listExpertTeams() : Promise.resolve([]),
+          typeof window.agent.getExpertUsage === "function" ? window.agent.getExpertUsage() : Promise.resolve({}),
+          typeof window.agent.listSessionAgents === "function" ? window.agent.listSessionAgents() : Promise.resolve({}),
+        ]);
+        const savedExpert = readPref("lian.expert", "");
+        const savedTeam = readPref("lian.team", "");
+        const pickedExpert = savedExpert ? experts.find((item) => item.id === savedExpert && item.enabled) : undefined;
+        const pickedTeam = !pickedExpert && savedTeam ? teams.find((item) => item.id === savedTeam && item.enabled) : undefined;
+        if (savedExpert && !pickedExpert) removePref("lian.expert");
+        if (savedTeam && !pickedTeam) removePref("lian.team");
+        set({
+          experts,
+          teams,
+          expertUsage,
+          sessionAgents,
+          expert: pickedExpert?.id ?? null,
+          team: pickedTeam?.id ?? null,
+          agent: pickedExpert
+            ? `expert-${pickedExpert.id}`
+            : pickedTeam
+              ? `expert-team-${pickedTeam.id}`
+              : preferredAgent,
+        });
+      } catch {
+        set({ agent: preferredAgent });
+      }
+    } else {
+      set({ agent: preferredAgent });
     }
 
     const commandRes = await window.agent.get<CommandDefinition[]>("/command");
@@ -802,6 +891,29 @@ export const useApp = create<AppState>()((set, get) => ({
       sending: Boolean(s.sessionBusy[id]),
       notice: s.sessionId === id ? s.notice : null,
     }));
+    // 每个会话有自己的专家/团队绑定；没有绑定的历史会话回到默认 Agent。
+    if (typeof window.agent.getSessionAgent === "function") {
+      try {
+        const bound = await window.agent.getSessionAgent(id);
+        const teamId = bound?.startsWith("expert-team-") ? bound.slice("expert-team-".length) : null;
+        const expertId = bound && !teamId && bound.startsWith("expert-") ? bound.slice("expert-".length) : null;
+        const boundTeam = teamId ? get().teams.find((item) => item.id === teamId && item.enabled) : undefined;
+        const boundExpert = expertId ? get().experts.find((item) => item.id === expertId && item.enabled) : undefined;
+        const sessionAgents = { ...get().sessionAgents };
+        if (boundTeam || boundExpert) sessionAgents[id] = bound as string;
+        else delete sessionAgents[id];
+        if (boundTeam) {
+          set({ agent: bound, team: boundTeam.id, expert: null, sessionAgents });
+        } else if (boundExpert) {
+          set({ agent: bound, expert: boundExpert.id, team: null, sessionAgents });
+        } else {
+          const fallback = get().agents.find((item) => item.name === "lian")?.name ?? get().agents[0]?.name ?? null;
+          set({ agent: fallback, expert: null, team: null, sessionAgents });
+        }
+      } catch {
+        // 绑定读取失败不影响会话历史加载，保持当前选择。
+      }
+    }
     const projectId = get().projectId;
     if (projectId) void window.agent.markProjectSession(projectId, id);
 
@@ -880,7 +992,93 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   selectAgent(name) {
-    set({ agent: name });
+    removePref("lian.expert");
+    removePref("lian.team");
+    set({ agent: name, expert: null, team: null });
+    bindCurrentSession(name === "lian" ? null : name);
+  },
+
+  selectExpert(id) {
+    if (!id) {
+      const { agents } = get();
+      const fallback = agents.find((item) => item.name === "lian")?.name ?? agents[0]?.name ?? null;
+      removePref("lian.expert");
+      set({ expert: null, team: null, agent: fallback });
+      bindCurrentSession(null);
+      return;
+    }
+    const target = get().experts.find((item) => item.id === id && item.enabled);
+    if (!target) return;
+    writePref("lian.expert", id);
+    removePref("lian.team");
+    const sessionId = get().sessionId;
+    const hasHistory = Boolean(sessionId && (get().engine.messages[sessionId]?.length ?? 0) > 0);
+    set({
+      expert: id,
+      team: null,
+      agent: `expert-${id}`,
+      ...(hasHistory ? { notice: "已切换专家；已有上下文可能带有上一角色的语气，建议新开会话。" } : {}),
+    });
+    bindCurrentSession(`expert-${id}`);
+  },
+
+  selectTeam(id) {
+    if (!id) {
+      resetAgentSelection();
+      return;
+    }
+    const target = get().teams.find((item) => item.id === id && item.enabled);
+    if (!target) return;
+    writePref("lian.team", id);
+    removePref("lian.expert");
+    const sessionId = get().sessionId;
+    const hasHistory = Boolean(sessionId && (get().engine.messages[sessionId]?.length ?? 0) > 0);
+    set({
+      team: id,
+      expert: null,
+      agent: `expert-team-${id}`,
+      ...(hasHistory ? { notice: "已切换到专家团队；已有上下文可能带有上一角色的语气，建议新开会话。" } : {}),
+    });
+    bindCurrentSession(`expert-team-${id}`);
+  },
+
+  async refreshExperts() {
+    if (typeof window.agent.listExperts !== "function") return;
+    const [experts, teams, expertUsage] = await Promise.all([
+      window.agent.listExperts(),
+      typeof window.agent.listExpertTeams === "function" ? window.agent.listExpertTeams() : Promise.resolve(get().teams),
+      typeof window.agent.getExpertUsage === "function" ? window.agent.getExpertUsage() : Promise.resolve(get().expertUsage),
+    ]);
+    const currentExpert = get().expert;
+    const currentTeam = get().team;
+    const stillExpert = currentExpert ? experts.find((item) => item.id === currentExpert && item.enabled) : undefined;
+    const stillTeam = currentTeam ? teams.find((item) => item.id === currentTeam && item.enabled) : undefined;
+    set({ experts, teams, expertUsage });
+    if (currentExpert && !stillExpert) {
+      if (stillTeam) get().selectTeam(stillTeam.id);
+      else resetAgentSelection();
+    } else if (currentTeam && !stillTeam) {
+      resetAgentSelection();
+    }
+  },
+
+  async refreshTeams() {
+    if (typeof window.agent.listExpertTeams !== "function") return;
+    const teams = await window.agent.listExpertTeams();
+    const current = get().team;
+    const stillValid = current ? teams.find((item) => item.id === current && item.enabled) : undefined;
+    set({ teams });
+    if (current && !stillValid) resetAgentSelection();
+  },
+
+  async refreshExpertUsage() {
+    if (typeof window.agent.getExpertUsage !== "function") return;
+    set({ expertUsage: await window.agent.getExpertUsage() });
+  },
+
+  async refreshSessionAgents() {
+    if (typeof window.agent.listSessionAgents !== "function") return;
+    set({ sessionAgents: await window.agent.listSessionAgents() });
   },
 
   setTheme(mode) {
@@ -965,13 +1163,25 @@ export const useApp = create<AppState>()((set, get) => ({
           return;
         }
         sessionId = created.data.id;
-        set({ sessionId });
+        const agentName = get().agent;
+        set({
+          sessionId,
+          ...(agentName ? { sessionAgents: { ...get().sessionAgents, [sessionId]: agentName } } : {}),
+        });
+        if (agentName && typeof window.agent.bindSessionAgent === "function") {
+          void window.agent.bindSessionAgent(sessionId, agentName).catch(() => {});
+        }
         await get().refreshSessions();
       } finally {
         set((s) => ({ sending: s.sessionId ? Boolean(s.sessionBusy[s.sessionId]) : false }));
       }
     }
     if (!sessionId || get().sessionBusy[sessionId]) return;
+    const selectedAgent = get().agent;
+    if (selectedAgent && typeof window.agent.bindSessionAgent === "function") {
+      set({ sessionAgents: { ...get().sessionAgents, [sessionId]: selectedAgent } });
+      void window.agent.bindSessionAgent(sessionId, selectedAgent).catch(() => {});
+    }
 
     set((s) => {
       const stopping = { ...s.stopping };

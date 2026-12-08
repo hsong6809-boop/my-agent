@@ -195,10 +195,10 @@ class OpenCodeEngineAdapter extends EventEmitter {
 
   /**
    * @param {string} sessionId
-   * @param {{ text: string, model?: *, agent?: string, idempotencyKey?: string, readOnly?: boolean, system?: string }} message
+   * @param {{ text: string, model?: *, agent?: string, idempotencyKey?: string, readOnly?: boolean, system?: string, tools?: Record<string, boolean> }} message
    * @param {{ signal?: AbortSignal, timeoutMs?: number, projectId?: string }} [options]
    */
-  async sendMessage(sessionId, { text, model, agent, idempotencyKey, readOnly = false, system }, { signal, timeoutMs, projectId } = {}) {
+  async sendMessage(sessionId, { text, model, agent, idempotencyKey, readOnly = false, system, tools }, { signal, timeoutMs, projectId } = {}) {
     if (!sessionId || typeof text !== "string") {
       throw new RuntimeError("INVALID_ENGINE_REQUEST", "sendMessage 需要 sessionId 和 text", { status: 400 });
     }
@@ -256,7 +256,7 @@ class OpenCodeEngineAdapter extends EventEmitter {
       ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}),
       ...(readOnly ? { agent: READ_ONLY_AGENT_NAME } : (agent ? { agent } : {})),
       ...(system ? { system } : {}),
-      ...(readOnly ? { tools: READ_ONLY_TOOLS } : {}),
+      ...(readOnly ? { tools: READ_ONLY_TOOLS } : (tools && typeof tools === "object" ? { tools } : {})),
       parts: [{ type: "text", text }],
     };
     const request = this._call("POST", `/session/${encodeURIComponent(sessionId)}/message`, body, {

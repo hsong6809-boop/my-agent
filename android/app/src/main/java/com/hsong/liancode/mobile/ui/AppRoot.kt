@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -25,6 +27,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,7 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hsong.liancode.mobile.data.QrParser
 import com.hsong.liancode.mobile.ui.chat.ChatScreen
@@ -61,6 +67,16 @@ fun AppRoot(deepLink: String? = null) {
         if (deepLink != null && QrParser.parse(deepLink) != null) pendingPairQr = deepLink
     }
 
+    // 从家里到外面（或反向）后回到前台，按当前网络重新择路
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.onForeground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
         val message = notice ?: return@LaunchedEffect
@@ -82,40 +98,57 @@ fun AppRoot(deepLink: String? = null) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
+                // 进入聊天详情时让出整屏给消息流,返回列表再恢复底栏
+                AnimatedVisibility(
+                    visible = !(chatOpen && tab == Tab.Sessions.name),
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(120)),
                 ) {
-                    NavigationBarItem(
-                        selected = tab == Tab.Sessions.name,
-                        onClick = { tab = Tab.Sessions.name },
-                        icon = { Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null) },
-                        label = { Text("会话") },
-                        colors = navColors(),
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.Tasks.name,
-                        onClick = {
-                            tab = Tab.Tasks.name
-                            vm.refreshTasks()
-                        },
-                        icon = {
-                            BadgedBox(badge = {
-                                if (waitingCount > 0) Badge { Text("$waitingCount") }
-                            }) {
-                                Icon(Icons.Filled.TaskAlt, contentDescription = null)
-                            }
-                        },
-                        label = { Text("任务") },
-                        colors = navColors(),
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.Settings.name,
-                        onClick = { tab = Tab.Settings.name },
-                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                        label = { Text("设置") },
-                        colors = navColors(),
-                    )
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp,
+                        ) {
+                            NavigationBarItem(
+                                selected = tab == Tab.Sessions.name,
+                                onClick = {
+                                    if (tab == Tab.Sessions.name && chatOpen) chatOpen = false
+                                    tab = Tab.Sessions.name
+                                },
+                                icon = { Icon(Icons.Filled.ChatBubbleOutline, contentDescription = null) },
+                                label = { Text("会话") },
+                                colors = navColors(),
+                            )
+                            NavigationBarItem(
+                                selected = tab == Tab.Tasks.name,
+                                onClick = {
+                                    chatOpen = false
+                                    tab = Tab.Tasks.name
+                                    vm.refreshTasks()
+                                },
+                                icon = {
+                                    BadgedBox(badge = {
+                                        if (waitingCount > 0) Badge { Text("$waitingCount") }
+                                    }) {
+                                        Icon(Icons.Filled.TaskAlt, contentDescription = null)
+                                    }
+                                },
+                                label = { Text("任务") },
+                                colors = navColors(),
+                            )
+                            NavigationBarItem(
+                                selected = tab == Tab.Settings.name,
+                                onClick = {
+                                    chatOpen = false
+                                    tab = Tab.Settings.name
+                                },
+                                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                label = { Text("设置") },
+                                colors = navColors(),
+                            )
+                        }
+                    }
                 }
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },

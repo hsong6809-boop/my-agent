@@ -150,7 +150,7 @@ class MobileHub {
   /**
    * 生成一次性配对码。二维码不包含配对码，配对码由用户在手机上手动输入。
    * v2 二维码携带 scheme 与证书 SPKI SHA-256 指纹（fp），手机端必须按指纹绑定校验 TLS。
-   * @param {{ host: string, port: number, name: string, scheme?: string, certificateSha256?: string | null }} endpoint
+   * @param {{ host: string, port: number, name: string, scheme?: string, certificateSha256?: string | null, remoteHost?: string | null, remotePort?: number | null }} endpoint
    */
   startPairing(endpoint, scope = DEFAULT_DEVICE_SCOPE) {
     this.#prunePairings();
@@ -179,6 +179,11 @@ class MobileHub {
     });
     if (endpoint.scheme) params.set("scheme", endpoint.scheme);
     if (endpoint.certificateSha256) params.set("fp", endpoint.certificateSha256);
+    // 备用地址：手机在外网（已加入同一 Tailscale/ZeroTier 组网）时优先尝试
+    if (endpoint.remoteHost && endpoint.remoteHost !== endpoint.host) {
+      params.set("altHost", endpoint.remoteHost);
+      params.set("altPort", String(endpoint.remotePort ?? endpoint.port));
+    }
     const qr = `liancode://pair?${params.toString()}`;
     this.logger.info("mobile pairing started", {
       event: "mobile.pairing_started",

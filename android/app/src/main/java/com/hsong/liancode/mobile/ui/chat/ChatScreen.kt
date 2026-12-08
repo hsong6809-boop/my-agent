@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,31 +24,38 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +66,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,11 +81,14 @@ import com.hsong.liancode.mobile.domain.Message
 import com.hsong.liancode.mobile.domain.Part
 import com.hsong.liancode.mobile.domain.PermissionRequest
 import com.hsong.liancode.mobile.ui.AppViewModel
+import com.hsong.liancode.mobile.ui.components.BrandMark
+import com.hsong.liancode.mobile.ui.components.EmptyState
 import com.hsong.liancode.mobile.ui.components.PulsingDot
 import com.hsong.liancode.mobile.ui.components.StatusPill
 import com.hsong.liancode.mobile.ui.components.TypingIndicator
 import com.hsong.liancode.mobile.ui.theme.BrandGradient
 import com.hsong.liancode.mobile.ui.theme.MonoStyle
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.text.SimpleDateFormat
@@ -119,6 +131,7 @@ fun ChatScreen(
     val sessions by vm.sessions.collectAsState()
     val agents by vm.agents.collectAsState()
     val agent by vm.agent.collectAsState()
+    val canApprove by vm.canApprove.collectAsState()
 
     val sid = sessionId
     val messages = remember(engine.messages, echoes, sid) {
@@ -135,9 +148,12 @@ fun ChatScreen(
             last == null || last.index >= listState.layoutInfo.totalItemsCount - 3
         }
     }
-    LaunchedEffect(messages.size, messages.lastOrNull()?.parts?.size) {
-        if (autoScroll.value) listState.animateScrollToItem((messages.size * 2).coerceAtLeast(0))
+    val lastIndex = messages.size + if (busy) 1 else 0
+    LaunchedEffect(messages.size, messages.lastOrNull()?.parts?.size, busy) {
+        if (autoScroll.value) listState.animateScrollToItem(lastIndex.coerceAtLeast(0))
     }
+    val coroutineScope = rememberCoroutineScope()
+    val showJumpToBottom = messages.isNotEmpty() && !autoScroll.value
 
     var input by remember { mutableStateOf("") }
     var agentMenu by remember { mutableStateOf(false) }
@@ -154,14 +170,7 @@ fun ChatScreen(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .background(Brush.linearGradient(com.hsong.liancode.mobile.ui.theme.BrandGradient), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("链", color = Color.White, style = MaterialTheme.typography.titleSmall)
-                }
+                BrandMark(size = 36.dp, corner = 12.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -185,11 +194,24 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         onClick = { agentMenu = !agentMenu },
                     ) {
-                        Text(
-                            "🤖 ${agent ?: "默认"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.SmartToy,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                agent ?: "默认",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     if (agentMenu) {
                         Card(
@@ -216,6 +238,7 @@ fun ChatScreen(
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // ---- 历史加载失败横幅(重试) ----
         val historyError by vm.historyError.collectAsState()
@@ -254,14 +277,37 @@ fun ChatScreen(
         }
 
         // ---- 消息流 ----
-        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
-            items(messages, key = { it.info.id }) { message ->
-                MessageBubble(message)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                if (messages.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyState(
+                            title = "开始对话",
+                            hint = "消息会发到电脑端的 Agent，执行过程、工具调用和审批都会实时同步到这里。",
+                            icon = Icons.Filled.ChatBubbleOutline,
+                        )
+                    }
+                }
+                items(messages, key = { it.info.id }) { message ->
+                    MessageBubble(message)
+                }
+                if (busy) {
+                    item(key = "typing") { TypingIndicator() }
+                }
+                item { Spacer(Modifier.height(12.dp)) }
             }
-            if (busy) {
-                item(key = "typing") { TypingIndicator() }
+            if (showJumpToBottom) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        coroutineScope.launch { listState.animateScrollToItem(lastIndex.coerceAtLeast(0)) }
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "跳到最新")
+                }
             }
-            item { Spacer(Modifier.height(10.dp)) }
         }
 
         // ---- 权限审批 ----
@@ -269,12 +315,14 @@ fun ChatScreen(
             engine.permissions.values.filter { it.sessionID == currentSession }.forEach { permission ->
                 PermissionDialog(
                     permission = permission,
+                    canApprove = canApprove,
                     onReply = { response -> vm.replyPermission(permission.id, response) },
                 )
             }
         }
 
         // ---- 输入区 ----
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
                 Modifier
@@ -318,7 +366,7 @@ fun ChatScreen(
                         Modifier
                             .size(44.dp)
                             .background(
-                                Brush.linearGradient(com.hsong.liancode.mobile.ui.theme.BrandGradient).let {
+                                Brush.linearGradient(BrandGradient).let {
                                     if (canSend) it else Brush.linearGradient(listOf(Color.Gray, Color.Gray))
                                 },
                                 CircleShape,
@@ -461,7 +509,11 @@ private fun ReasoningCard(part: Part.Reasoning) {
                     part.text,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp),
+                    modifier = Modifier
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp)
+                        .padding(bottom = 8.dp),
                 )
             }
         }
@@ -529,9 +581,13 @@ private fun ToolCard(part: Part.Tool) {
                     state.output?.takeIf { it.isNotBlank() }?.let { output ->
                         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.extraSmall) {
                             Text(
-                                output.take(1200),
+                                output.take(2000),
                                 style = MonoStyle,
-                                modifier = Modifier.padding(8.dp).fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(8.dp),
                             )
                         }
                     }
@@ -588,12 +644,16 @@ private fun PatchCard(part: Part.Patch) {
 @Composable
 private fun PermissionDialog(
     permission: PermissionRequest,
+    canApprove: Boolean,
     onReply: (String) -> Unit,
 ) {
+    // 只读设备没有审批权限时允许关闭弹窗（电脑端仍可处理），避免对话框把页面卡死。
+    var dismissed by remember(permission.id) { mutableStateOf(false) }
+    if (dismissed) return
     val detail = (permission.metadata?.get("command") as? JsonPrimitive)?.contentOrNull
         ?: (permission.metadata?.get("path") as? JsonPrimitive)?.contentOrNull
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = { dismissed = true },
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("需要你的批准") },
         text = {
@@ -625,19 +685,27 @@ private fun PermissionDialog(
                     )
                 }
                 Text(
-                    "电脑端请求执行以上操作,批准后由电脑完成。",
+                    if (canApprove) {
+                        "电脑端请求执行以上操作,批准后由电脑完成。"
+                    } else {
+                        "电脑端未开启远程审批或未授权本设备，请到电脑端处理。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onReply("reject") }) {
-                    Text("拒绝", color = MaterialTheme.colorScheme.error)
+            if (canApprove) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { onReply("reject") }) {
+                        Text("拒绝", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { onReply("always") }) { Text("总是允许") }
+                    TextButton(onClick = { onReply("once") }) { Text("允许一次") }
                 }
-                TextButton(onClick = { onReply("always") }) { Text("总是允许") }
-                TextButton(onClick = { onReply("once") }) { Text("允许一次") }
+            } else {
+                TextButton(onClick = { dismissed = true }) { Text("知道了") }
             }
         },
     )

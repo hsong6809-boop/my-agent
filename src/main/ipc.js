@@ -119,15 +119,20 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
   secureHandle(IPC.REQUEST, async (_event, payload, { requestId, win }) => {
     const request = validateEngineRequest(payload, limits);
     let body = request.body;
-    // 统一身份：所有 UI 消息默认落到 lian agent，避免自由会话/未选 agent 时退回引擎默认人格。
-    if (request.route.name === "message-create" && !body?.agent) {
-      body = { ...body, agent: LIAN_AGENT_NAME };
-    }
-    // 发消息前自动补画像 + 相关长期记忆；失败时保留已注入的 agent，不阻断发送。
-    if (request.route.name === "message-create" && services?.enrichMessage) {
-      try {
-        body = await services.enrichMessage(body, { projectId: manager.activeProject?.id });
-      } catch {}
+    // 统一身份：优先使用会话绑定的专家/团队，其次落到 lian，避免退回引擎默认人格。
+    if (request.route.name === "message-create") {
+      if (!body?.agent) {
+        const bound = services?.getSessionAgent?.(request.params.sessionId);
+        body = { ...body, agent: bound || LIAN_AGENT_NAME };
+      }
+      if (services?.enrichMessage) {
+        try {
+          body = await services.enrichMessage(body, {
+            projectId: manager.activeProject?.id,
+            sessionId: request.params.sessionId,
+          });
+        } catch {}
+      }
     }
     return manager.request(request.method, request.path, body, {
       requestId,
@@ -402,6 +407,78 @@ function registerIpc({ manager, services = null, getWindow, dev = false, logger 
     const value = requireObject(payload);
     requireString(value.skillId, "skillId");
     return services.skillMarketUninstall(value);
+  });
+
+  // ---- 专家系统 ----
+  serviceHandle(IPC.EXPERTS_LIST, () => services.listExperts());
+  serviceHandle(IPC.EXPERTS_GET, (_event, id) => services.getExpert(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_SAVE, (_event, input) => services.saveExpert(requireObject(input, "专家定义")));
+  serviceHandle(IPC.EXPERTS_DELETE, (_event, id) => services.deleteExpert(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_TOGGLE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    if (typeof value.enabled !== "boolean") throw new AppError("INVALID_SCHEMA", "enabled 必须是布尔值");
+    return services.setExpertEnabled(value.id, value.enabled);
+  });
+  serviceHandle(IPC.EXPERTS_PREVIEW, (_event, id) => services.previewExpert(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_IMPORT, (_event, json) => {
+    const value = requireString(json, "json");
+    if (Buffer.byteLength(value, "utf8") > 2 * 1024 * 1024) throw new AppError("INVALID_SCHEMA", "专家文件过大");
+    return services.importExpert(value);
+  });
+  serviceHandle(IPC.EXPERTS_EXPORT, (_event, id) => services.exportExpert(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_VERSIONS, (_event, id) => services.listExpertVersions(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_ROLLBACK, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    requireString(value.version, "version");
+    return services.rollbackExpert(value.id, value.version);
+  });
+  serviceHandle(IPC.EXPERTS_SESSION_GET, (_event, id) => services.getSessionAgent(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_SESSIONS, () => services.listSessionAgents());
+  serviceHandle(IPC.EXPERTS_SESSION_BIND, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.sessionId, "sessionId");
+    if (value.agentName !== null && value.agentName !== undefined) requireString(value.agentName, "agentName");
+    return services.bindSessionAgent(value.sessionId, value.agentName ?? null);
+  });
+  serviceHandle(IPC.EXPERTS_USAGE, () => services.expertUsageStats());
+  serviceHandle(IPC.EXPERTS_TEAMS_LIST, () => services.listExpertTeams());
+  serviceHandle(IPC.EXPERTS_TEAMS_GET, (_event, id) => services.getExpertTeam(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_TEAMS_SAVE, (_event, input) => services.saveExpertTeam(requireObject(input, "专家团队定义")));
+  serviceHandle(IPC.EXPERTS_TEAMS_DELETE, (_event, id) => services.deleteExpertTeam(requireString(id, "id")));
+  serviceHandle(IPC.EXPERTS_TEAMS_TOGGLE, (_event, payload) => {
+    const value = requireObject(payload);
+    requireString(value.id, "id");
+    if (typeof value.enabled !== "boolean") throw new AppError("INVALID_SCHEMA", "enabled 必须是布尔值");
+    return services.setExpertTeamEnabled(value.id, value.enabled);
+  });
+  serviceHandle(IPC.EXPERTS_MARKET_SOURCES, () => services.expertMarketSources());
+  serviceHandle(IPC.EXPERTS_MARKET_CATALOG, (_event, sourceId) => services.expertMarketCatalog(requireString(sourceId, "sourceId")));
+  serviceHandle(IPC.EXPERTS_MARKET_INSTALL, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.sourceId, "sourceId");
+    requireString(value.expertId, "expertId");
+    requireString(value.version, "version");
+    return services.expertMarketInstall(value);
+  });
+  serviceHandle(IPC.EXPERTS_MARKET_UPDATE, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.sourceId, "sourceId");
+    requireString(value.expertId, "expertId");
+    return services.expertMarketUpdate(value);
+  });
+  serviceHandle(IPC.EXPERTS_MARKET_OPERATION, (_event, operationId) => services.expertMarketOperation(requireString(operationId, "operationId")));
+  serviceHandle(IPC.EXPERTS_MARKET_ROLLBACK, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.expertId, "expertId");
+    requireString(value.version, "version");
+    return services.expertMarketRollback(value);
+  });
+  serviceHandle(IPC.EXPERTS_MARKET_UNINSTALL, (_event, input) => {
+    const value = requireObject(input);
+    requireString(value.expertId, "expertId");
+    return services.expertMarketUninstall(value);
   });
 
   serviceHandle(IPC.AGENTS_LIST, () => services.listSubagents());

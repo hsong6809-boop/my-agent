@@ -3,11 +3,10 @@ package com.hsong.liancode.mobile.data
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.callbackFlow
 
 /** mDNS 发现的桌面端条目（TXT v2 携带 scheme 与证书指纹） */
 data class DiscoveredDesktop(
@@ -16,6 +15,9 @@ data class DiscoveredDesktop(
     val port: Int,
     val scheme: String? = null,
     val certificateSha256: String? = null,
+    /** 桌面端配置的远程/组网地址（Tailscale 等），首次在局域网配对时一并保存 */
+    val remoteHost: String? = null,
+    val remotePort: Int? = null,
 )
 
 /**
@@ -28,22 +30,41 @@ class NsdDiscovery(context: Context) {
 
     private val discovered = mutableMapOf<String, DiscoveredDesktop>()
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var stopped = true
+    private var retryAttempt = 0
 
     fun start() {
-        if (discoveryListener != null) return
+        if (!stopped) return
+        stopped = false
+        retryAttempt = 0
+        beginDiscovery()
+    }
+
+    /**
+     * NsdManager 的发现会随网络切换失效，失败后按 1s/2s/…/5s 退避重试，
+     * 避免切 WiFi 后必须退出页面才能重新发现。
+     */
+    private fun beginDiscovery() {
+        if (stopped || discoveryListener != null) return
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStarted(serviceType: String) {
+                retryAttempt = 0
+            }
+
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 discoveryListener = null
+                scheduleRetry()
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
                 discoveryListener = null
+                scheduleRetry()
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceName.startsWith("lian code")) return
+                if (stopped || !isLianCodeServiceName(serviceInfo.serviceName)) return
                 nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
                     override fun onServiceResolved(info: NsdServiceInfo) {
@@ -52,12 +73,16 @@ class NsdDiscovery(context: Context) {
                         val host = (address as? java.net.Inet4Address)?.hostAddress ?: return
                         fun txt(key: String): String? =
                             info.attributes[key]?.toString(Charsets.UTF_8)?.trim()?.takeIf { it.isNotEmpty() }
+                        val altPort = txt("altPort")?.toIntOrNull()?.takeIf { it in 1..65535 }
+                        val altHost = txt("altHost")?.takeIf { isValidHostName(it) }
                         val entry = DiscoveredDesktop(
                             serviceName = info.serviceName,
                             host = host,
                             port = info.port,
                             scheme = txt("scheme"),
                             certificateSha256 = txt("fp"),
+                            remoteHost = altHost,
+                            remotePort = if (altHost != null) altPort else null,
                         )
                         synchronized(discovered) { discovered[info.serviceName] = entry }
                         _services.value = synchronized(discovered) { discovered.values.toList() }
@@ -71,10 +96,27 @@ class NsdDiscovery(context: Context) {
             }
         }
         discoveryListener = listener
-        nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (_: Exception) {
+            discoveryListener = null
+            scheduleRetry()
+        }
+    }
+
+    private fun scheduleRetry() {
+        if (stopped) return
+        retryAttempt += 1
+        val delayMs = (1000L * retryAttempt).coerceAtMost(5000L)
+        mainHandler.postDelayed({
+            if (!stopped && discoveryListener == null) beginDiscovery()
+        }, delayMs)
     }
 
     fun stop() {
+        stopped = true
+        retryAttempt = 0
+        mainHandler.removeCallbacksAndMessages(null)
         discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
         discoveryListener = null
         synchronized(discovered) { discovered.clear() }
@@ -94,8 +136,6 @@ class NsdDiscovery(context: Context) {
  * host 只接受 IPv4 或合法 DNS 名（深链是外部导出入口，输入不可信，非法值会导致 URL 构造抛异常）。
  */
 object QrParser {
-    private val HOST_PATTERN = Regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
-
     fun parse(raw: String): QrPairPayload? {
         if (!raw.startsWith("liancode://pair")) return null
         val query = raw.substringAfter("?", "")
@@ -110,13 +150,27 @@ object QrParser {
             params[parts[0]] = decoded
         }
         val host = params["host"]?.trim() ?: return null
-        if (host.isEmpty() || host.length > 253 || !HOST_PATTERN.matches(host)) return null
+        if (!isValidHostName(host)) return null
         val port = params["port"]?.toIntOrNull() ?: return null
         if (port !in 1..65535) return null
         val pairId = params["id"] ?: return null
         if (params["v"] != "2") return null
         if (params["scheme"] != "https") return null
         val fingerprint = params["fp"]?.takeIf { it.isNotBlank() } ?: return null
+        // 可选备用地址（组网地址）：给了就必须合法，避免半损坏链接被静默接受
+        val altHost = params["altHost"]?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+            if (!isValidHostName(value)) return null
+            value
+        }
+        val altPort = params["altPort"]?.toIntOrNull()?.let { value ->
+            if (value !in 1..65535) return null
+            value
+        }
+        if (altHost != null && altPort == null) return null
+        val remoteEndpoint = altHost?.let { hostValue ->
+            val portValue = altPort!!
+            if (hostValue == host && portValue == port) null else hostValue to portValue
+        }
         return QrPairPayload(
             host = host,
             port = port,
@@ -124,6 +178,8 @@ object QrParser {
             pairId = pairId,
             version = "2",
             certificateSha256 = fingerprint,
+            remoteHost = remoteEndpoint?.first,
+            remotePort = remoteEndpoint?.second,
         )
     }
 }
@@ -135,4 +191,6 @@ data class QrPairPayload(
     val pairId: String,
     val version: String,
     val certificateSha256: String,
+    val remoteHost: String? = null,
+    val remotePort: Int? = null,
 )

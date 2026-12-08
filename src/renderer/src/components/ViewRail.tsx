@@ -8,11 +8,12 @@ import {
   Settings,
   Sparkles,
   ListTodo,
+  Users,
   Workflow,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type MainView = "chat" | "tasks" | "chain" | "workflows" | "memory" | "agents" | "skills" | "mcp" | "observability" | "settings";
+export type MainView = "chat" | "tasks" | "chain" | "workflows" | "memory" | "agents" | "experts" | "skills" | "mcp" | "observability" | "settings";
 
 const ITEMS: Array<{ id: MainView; label: string; icon: typeof MessageSquare }> = [
   { id: "chat", label: "会话", icon: MessageSquare },
@@ -21,6 +22,7 @@ const ITEMS: Array<{ id: MainView; label: string; icon: typeof MessageSquare }> 
   { id: "workflows", label: "工作流", icon: GitBranch },
   { id: "memory", label: "记忆", icon: Database },
   { id: "agents", label: "子 Agent", icon: Bot },
+  { id: "experts", label: "专家", icon: Users },
   { id: "skills", label: "技能", icon: Sparkles },
   { id: "mcp", label: "MCP", icon: Puzzle },
   { id: "observability", label: "可观测性", icon: Activity },

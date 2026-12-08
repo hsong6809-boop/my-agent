@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -36,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +55,8 @@ import com.hsong.liancode.mobile.domain.Part
 import com.hsong.liancode.mobile.domain.SessionInfo
 import com.hsong.liancode.mobile.ui.AppViewModel
 import com.hsong.liancode.mobile.ui.components.EmptyState
+import com.hsong.liancode.mobile.ui.components.PulsingDot
+import com.hsong.liancode.mobile.ui.components.ScreenHeader
 import com.hsong.liancode.mobile.ui.components.StatusPill
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -106,9 +111,15 @@ fun SessionsScreen(
     }
     val activeProject = projects.firstOrNull { it.id == projectId }
 
+    val projectLabel = activeProject?.let { project ->
+        project.name.ifBlank { project.path.substringAfterLast('\\').substringAfterLast('/') }
+    }
+    val subtitle = if (!allMode && projectLabel != null) projectLabel else "全部项目 · ${sessions.size} 个会话"
+
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
@@ -125,30 +136,36 @@ fun SessionsScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             // ---- 头部 ----
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("会话", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        vm.refreshProjects()
-                        projectId?.let { vm.refreshSessions(it) }
-                    }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (activeProject != null) {
-                    Text(
-                        activeProject.name.ifBlank { activeProject.path.substringAfterLast('\\').substringAfterLast('/') },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                ScreenHeader(
+                    title = "会话",
+                    subtitle = subtitle,
+                    actions = {
+                        PulsingDot(online = engineState.connected, modifier = Modifier.padding(end = 6.dp))
+                        IconButton(onClick = {
+                            vm.refreshProjects()
+                            projectId?.let { vm.refreshSessions(it) }
+                        }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("搜索会话", style = MaterialTheme.typography.bodyMedium) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清空搜索", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     shape = MaterialTheme.shapes.extraLarge,
                     singleLine = true,
                 )
@@ -191,13 +208,34 @@ fun SessionsScreen(
             // ---- 会话列表 ----
             when {
                 filtered.isEmpty() && query.isBlank() -> EmptyState(
-                    title = "还没有会话",
-                    hint = "点右下角 + 开始第一个对话,或在电脑端创建后下拉刷新。",
+                    title = if (projects.isEmpty()) "电脑端还没有项目" else "还没有会话",
+                    hint = if (projects.isEmpty()) {
+                        "在电脑端打开一个项目后，这里会出现会话。"
+                    } else {
+                        "点右下角 + 开始第一个对话，或在电脑端创建后刷新。"
+                    },
+                    icon = Icons.Filled.ChatBubbleOutline,
+                    action = if (projectId != null) {
+                        {
+                            TextButton(onClick = {
+                                vm.newSession { created ->
+                                    vm.selectSession(created, vm.projectId.value)
+                                    onOpenSession()
+                                }
+                            }) { Text("新建会话") }
+                        }
+                    } else {
+                        null
+                    },
                 )
 
                 filtered.isEmpty() -> EmptyState(
                     title = "没有匹配「$query」的会话",
                     hint = "换个关键词试试。",
+                    icon = Icons.Filled.Search,
+                    action = {
+                        TextButton(onClick = { query = "" }) { Text("清空搜索") }
+                    },
                 )
 
                 else -> LazyColumn(Modifier.fillMaxSize()) {

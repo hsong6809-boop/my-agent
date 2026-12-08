@@ -121,6 +121,24 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** 轻量专家推荐：按中文 bigram / 英文词与专家名称、描述的重合度打分，只推一个高置信结果。 */
+function recommendExpert(text: string, experts: Array<{ id: string; name: string; description: string; category: string; enabled: boolean }>) {
+  const value = text.trim().toLowerCase();
+  if (value.length < 4) return null;
+  const terms = new Set<string>(value.match(/[a-z0-9_]{2,}/g) ?? []);
+  const cjk = value.replace(/[^\u4e00-\u9fff]/g, "");
+  for (let index = 0; index < cjk.length - 1; index += 1) terms.add(cjk.slice(index, index + 2));
+  let best: { expert: (typeof experts)[number]; score: number } | null = null;
+  for (const expert of experts) {
+    if (!expert.enabled) continue;
+    const haystack = `${expert.name} ${expert.description} ${expert.category}`.toLowerCase();
+    let score = 0;
+    for (const term of terms) if (haystack.includes(term)) score += 1;
+    if (score >= 2 && (!best || score > best.score)) best = { expert, score };
+  }
+  return best?.expert ?? null;
+}
+
 /** 输入框按内容增高，上限跟着视口走：写长文时框要能长起来，固定 240px 会把整段话压成一条缝 */
 function resizeTextarea(el: HTMLTextAreaElement) {
   el.style.height = "auto";
@@ -152,6 +170,12 @@ export function Composer() {
   const agents = useApp((s) => s.agents);
   const agent = useApp((s) => s.agent);
   const selectAgent = useApp((s) => s.selectAgent);
+  const experts = useApp((s) => s.experts);
+  const expert = useApp((s) => s.expert);
+  const selectExpert = useApp((s) => s.selectExpert);
+  const teams = useApp((s) => s.teams);
+  const team = useApp((s) => s.team);
+  const selectTeam = useApp((s) => s.selectTeam);
   const messages = useApp((s) =>
     s.sessionId ? (s.engine.messages[s.sessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES,
   );
@@ -182,6 +206,10 @@ export function Composer() {
   const attachments = draft.attachments;
   const queued = queuedTurns(queues, draftKey);
   const hasPending = Boolean(text.trim()) || attachments.length > 0;
+  const recommendedExpert = useMemo(
+    () => (expert || team ? null : recommendExpert(text, experts)),
+    [text, experts, expert, team],
+  );
 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -596,6 +624,19 @@ export function Composer() {
             </div>
           )}
 
+          {recommendedExpert && !running && (
+            <div className="px-3.5 pb-1 text-meta text-muted-foreground">
+              推荐专家：
+              <button
+                onClick={() => selectExpert(recommendedExpert.id)}
+                className="text-brand hover:underline"
+                title={recommendedExpert.description}
+              >
+                {recommendedExpert.name}
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 px-3 pb-2.5">
             {models.length > 0 && (
               <select
@@ -611,18 +652,45 @@ export function Composer() {
                 ))}
               </select>
             )}
-            {agents.length > 0 && (
+            {(agents.length > 0 || experts.length > 0 || teams.length > 0) && (
               <select
-                value={agent ?? ""}
-                onChange={(e) => selectAgent(e.target.value)}
-                title="Agent 模式"
-                className="rounded-md border border-border bg-background px-1.5 py-0.5 text-caption outline-none"
+                value={team ? `team:${team}` : expert ? `expert:${expert}` : `agent:${agent ?? ""}`}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value.startsWith("team:")) selectTeam(value.slice("team:".length));
+                  else if (value.startsWith("expert:")) selectExpert(value.slice("expert:".length));
+                  else selectAgent(value.slice("agent:".length));
+                }}
+                title="选择专家、团队或 Agent 模式"
+                className="max-w-[160px] truncate rounded-md border border-border bg-background px-1.5 py-0.5 text-caption outline-none"
               >
-                {agents.map((a) => (
-                  <option key={a.name} value={a.name}>
-                    {a.name}
-                  </option>
-                ))}
+                {teams.some((item) => item.enabled) && (
+                  <optgroup label="专家团队">
+                    {teams.filter((item) => item.enabled).map((item) => (
+                      <option key={item.id} value={`team:${item.id}`}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {experts.some((item) => item.enabled) && (
+                  <optgroup label="专家">
+                    {experts.filter((item) => item.enabled).map((item) => (
+                      <option key={item.id} value={`expert:${item.id}`}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {agents.length > 0 && (
+                  <optgroup label="Agent 模式">
+                    {agents.map((a) => (
+                      <option key={a.name} value={`agent:${a.name}`}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             )}
 

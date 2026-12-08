@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useChains } from "@/store/chain-store";
+import { useApp } from "@/store/app-store";
 import {
   CHAIN_NODE_LABELS,
   normalizePermissions,
@@ -314,6 +315,8 @@ function nodeSnapshot(node: ChainNode): ChainNode {
 export function NodeInspector({ draft, node, onClose }: NodeInspectorProps) {
   const updateDefinition = useChains((state) => state.updateDefinition);
   const validateDraft = useChains((state) => state.validateDraft);
+  const experts = useApp((state) => state.experts);
+  const agents = useApp((state) => state.agents);
   const [form, setForm] = useState<ChainNode>(() => nodeSnapshot(node));
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -522,8 +525,21 @@ export function NodeInspector({ draft, node, onClose }: NodeInspectorProps) {
                 <input value={form.config.model?.modelID ?? ""} onChange={(event) => updateConfig("model", { providerID: form.config.model?.providerID ?? "", modelID: event.target.value })} className={INPUT_CLASS} />
               </Field>
             </div>
-            <Field label="Agent 模板引用">
-              <input value={form.config.agent ?? ""} onChange={(event) => updateConfig("agent", event.target.value)} className={INPUT_CLASS} />
+            <Field label="Agent 模板 / 专家引用" hint="留空使用默认 Agent；专家以 expert-&lt;id&gt; 引用。">
+              <input
+                list="chain-agent-options"
+                value={form.config.agent ?? ""}
+                onChange={(event) => updateConfig("agent", event.target.value)}
+                className={INPUT_CLASS}
+              />
+              <datalist id="chain-agent-options">
+                {experts.filter((expert) => expert.enabled).map((expert) => (
+                  <option key={expert.id} value={`expert-${expert.id}`}>{expert.name}</option>
+                ))}
+                {agents.map((agent) => (
+                  <option key={agent.name} value={agent.name}>{agent.description || agent.name}</option>
+                ))}
+              </datalist>
             </Field>
             <ListField label="工具" values={form.config.tools ?? []} onChange={(tools) => updateConfig("tools", tools)} placeholder="每行一个工具名" />
             <ListField label="Skill" values={form.config.skills ?? []} onChange={(skills) => updateConfig("skills", skills)} placeholder="每行一个 Skill" />

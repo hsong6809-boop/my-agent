@@ -256,6 +256,131 @@ export interface AgentDefinition {
   permission?: unknown;
 }
 
+/** 专家摘要：专家库列表使用，不含完整人设与知识正文 */
+export interface ExpertSummary {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  version: string;
+  source: { type: string; id?: string };
+  skillCount: number;
+  toolCount: number;
+  updatedAt: string;
+  /** 注册到引擎的 agent 名：expert-<id> */
+  agentName?: string;
+}
+
+export interface ExpertKnowledge {
+  name: string;
+  content: string;
+}
+
+export interface ExpertSkillRef {
+  id: string;
+  version?: string;
+}
+
+export interface ExpertTools {
+  allow: string[];
+  deny: string[];
+}
+
+export interface ExpertModelRef {
+  providerID: string;
+  modelID: string;
+}
+
+/** 专家完整定义 */
+export interface ExpertDefinition extends ExpertSummary {
+  schemaVersion: number;
+  persona: string;
+  knowledge: ExpertKnowledge[];
+  skills: ExpertSkillRef[];
+  mcpServers?: string[];
+  tools: ExpertTools;
+  model: ExpertModelRef | null;
+  outputContract: string;
+  createdAt: string;
+}
+
+/** 专家团队 */
+export interface ExpertTeamSummary {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  version: string;
+  leaderExpertId: string;
+  memberExpertIds: string[];
+  instructions: string;
+  leaderName?: string;
+  memberNames?: string[];
+  agentName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpertUsage {
+  runs: number;
+  sessions: number;
+  lastUsedAt: string | null;
+  tokens?: number;
+  cost?: number;
+}
+
+export type ExpertUsageMap = Record<string, ExpertUsage>;
+
+export interface ExpertVersion {
+  version: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  sizeBytes: number;
+  current: boolean;
+}
+
+export interface ExpertMarketSource {
+  id: string;
+  keyId: string;
+  lastSequence: number;
+  enabled: boolean;
+}
+
+export interface ExpertMarketCatalog {
+  sourceId: string;
+  sequence: number;
+  issuedAt: string;
+  experts: Array<{
+    id: string;
+    name: string;
+    description: string;
+    revoked: boolean;
+    versions: Array<{ version: string; sha256: string; sizeBytes: number }>;
+  }>;
+}
+
+export interface ExpertMarketOperation {
+  operationId: string;
+  action: "install" | "rollback" | "uninstall";
+  sourceId: string | null;
+  expertId: string | null;
+  version: string | null;
+  phase: "queued" | "downloading" | "verifying" | "committing" | "ready" | "failed";
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 解析后的 agent 配置预览 */
+export interface ExpertPreview {
+  agentName: string;
+  prompt: string;
+  model?: string;
+  tools?: Record<string, boolean>;
+}
+
 /** /command 返回的命令定义 */
 export interface CommandDefinition {
   name: string;
